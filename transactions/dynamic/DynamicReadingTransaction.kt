@@ -1,5 +1,8 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result
+import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result.Status
+
 import com.freedom.transactions.page.PageTree
 import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.walkNodes
@@ -167,7 +170,7 @@ internal class DynamicReadingTransaction(
     private val awaitChange: (Long, Long?) -> Boolean
 ) : DynamicDetailTransaction {
 
-    override fun execute(departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?): DynamicDetailTransaction.Result {
+    override fun execute(departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?): Result {
         var entered: ReadingKind? = null
         var started = 0L
         var deadline = 0L
@@ -192,28 +195,28 @@ internal class DynamicReadingTransaction(
                 }
                 try {
                     if (page == null) {
-                        if (!waitFor("ROOT_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                        if (!waitFor("ROOT_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
                     }
                     if (page.packageName?.toString()?.let { it != MOMO } == true) return detailScopeLeft(false)
                     if (activeBounds(page) == null) {
-                        if (!waitFor("ACTIVE_BOUNDS_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                        if (!waitFor("ACTIVE_BOUNDS_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
                     }
                     if (entered == null) {
                         val regions = locateRegions(page)
                         if (regions == null) {
                             RuntimeLog.normal("动态详情", "事务结果", "ENTRY_TARGET_UNAVAILABLE")
-                            return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE")
+                            return Result(Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE")
                         }
                         if (regions.isEmpty()) {
-                            if (!waitFor("ENTRY_REGION_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                            if (!waitFor("ENTRY_REGION_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                             continue
                         }
                         RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
                         val before = currentChange()
                         val status = gestureTool.tap(service, page, regions.random(random))
-                        if (status != GestureStatus.COMPLETED) return detailUnknown("DYNAMIC_ENTRY_" + status.name)
+                        if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_ENTRY_" + status.name)
                         release()
                         awaitDetailPage(service, sourceMatches, null, departureConfirmed, currentChange, awaitChange,
                             before, "DETAIL_ENTRY_UNCONFIRMED") { _, actual ->
@@ -231,14 +234,14 @@ internal class DynamicReadingTransaction(
                     if (surface == null || surface.kind != entered) {
                         if (surface != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
                             return detailScopeLeft(false)
-                        if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return detailCancelled("WAIT_ENDED")
+                        if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
                     }
                     if (surface.kind != ReadingKind.VIDEO && facts == null) {
                         val native = DynamicText.nativeCounts(surface.body, surface.comments)
                         val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
                         val richness = ReadingPolicy.assess(content)
-                        if (Thread.currentThread().isInterrupted) return detailCancelled("INTERRUPTED")
+                        if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
                         facts = content
                         initial = richness
                         started = clock()
@@ -273,7 +276,7 @@ internal class DynamicReadingTransaction(
                             }
                         }
                     }
-                    if (Thread.currentThread().isInterrupted) return detailCancelled("INTERRUPTED")
+                    if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
                     val actualNow = clock()
                     val remaining = minOf(interval - (actualNow - since), deadline - actualNow)
                     if (surface.kind != ReadingKind.VIDEO && remaining > 0L) {
@@ -286,66 +289,69 @@ internal class DynamicReadingTransaction(
                         retire()
                         val close = surface.close
                         if (close == null) {
-                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                             continue
                         }
                         if (surface.kind != ReadingKind.VIDEO)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${surface.bottom}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
-                        return finishDetail(service, gestureTool, page, close, sourceMatches, { it == entered }, departureConfirmed,
-                            currentChange, awaitChange, ::release)
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        val before = currentChange()
+                        val status = gestureTool.tap(service, page, close)
+                        if (status != GestureStatus.COMPLETED)
+                            return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
+                        release()
+                        awaitDetailPage(service, sourceMatches, entered, departureConfirmed, currentChange, awaitChange,
+                            before, "SOURCE_RETURN_UNCONFIRMED") { atSource, _ -> atSource }?.let { return it }
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
+                        return Result(Status.COMPLETED, true)
                     }
                     val viewport = surface.viewport
                     if (viewport == null) {
-                        if (!waitFor("READING_VIEWPORT_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                        if (!waitFor("READING_VIEWPORT_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
                     }
                     since = clock()
                     interval = (deadline - since).coerceAtLeast(0L) / (planned - completed)
                     val status = gestureTool.swipeUp(service, page, viewport, "dynamic-vertical")
-                    if (status != GestureStatus.COMPLETED) return detailUnknown("DYNAMIC_VERTICAL_" + status.name)
+                    if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_VERTICAL_" + status.name)
                     completed++
                     RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$completed; planned=$planned; actionElapsedMs=${clock() - since}; elapsedMs=${clock() - started}")
                 } finally { release() }
             }
-            return detailCancelled("INTERRUPTED")
+            return Result(Status.CANCELLED, false, "INTERRUPTED")
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
-            return detailCancelled("INTERRUPTED")
+            return Result(Status.CANCELLED, false, "INTERRUPTED")
         } finally { retire() }
     }
 }
 
-internal fun detailCancelled(reason: String) =
-    DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, reason)
-
-internal fun detailUnknown(reason: String) =
-    DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
-
-internal fun waitDetailChange(awaitChange: (Long, Long?) -> Boolean, boundary: Long, reason: String): Boolean {
+private fun waitDetailChange(awaitChange: (Long, Long?) -> Boolean, boundary: Long, reason: String): Boolean {
     RuntimeLog.normal("动态详情", "节点等待", reason)
     val changed = awaitChange(boundary, null)
     if (!changed && Thread.currentThread().isInterrupted) throw InterruptedException()
     return changed
 }
 
-internal fun detailScopeLeft(returned: Boolean): DynamicDetailTransaction.Result {
+private fun detailScopeLeft(returned: Boolean): Result {
     RuntimeLog.normal("动态详情", "事务结果", "DYNAMIC_SCOPE_LEFT")
-    return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
+    return Result(Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
 }
 
 // Existing native-event wait and source confirmation, shared without task state.
-internal fun awaitDetailPage(
+private fun awaitDetailPage(
     service: AccessibilityService,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    owns: ((ReadingKind) -> Boolean)?,
+    entered: ReadingKind?,
     departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?,
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean,
     after: Long,
     reason: String,
     accept: (Boolean, ReadingSurface?) -> Boolean
-): DynamicDetailTransaction.Result? {
+): Result? {
     var boundary = after
     while (!Thread.currentThread().isInterrupted) {
         val observed = currentChange()
@@ -358,10 +364,10 @@ internal fun awaitDetailPage(
                     val surface = if (atSource) null else DynamicReadingPage.read(page)
                     if (accept(atSource, surface)) return null
                     if (atSource) {
-                        if (owns != null) return detailScopeLeft(true)
+                        if (entered != null) return detailScopeLeft(true)
                     } else {
-                        val owned = surface != null && owns?.invoke(surface.kind) == true
-                        if (surface != null && owns != null && !owned) return detailScopeLeft(false)
+                        val owned = surface != null && surface.kind == entered
+                        if (surface != null && entered != null && !owned) return detailScopeLeft(false)
                         if (!owned && (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)) return detailScopeLeft(false)
                     }
                 }
@@ -371,35 +377,10 @@ internal fun awaitDetailPage(
             boundary = observed
             continue
         }
-        if (!waitDetailChange(awaitChange, boundary, reason)) return detailCancelled("WAIT_ENDED")
+        if (!waitDetailChange(awaitChange, boundary, reason)) return Result(Status.CANCELLED, false, "WAIT_ENDED")
         boundary = currentChange()
     }
-    return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
-}
-
-internal fun finishDetail(
-    service: AccessibilityService,
-    gestureTool: GestureApi,
-    page: AccessibilityNodeInfo,
-    target: Rect,
-    sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    owns: (ReadingKind) -> Boolean,
-    departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?,
-    currentChange: () -> Long,
-    awaitChange: (Long, Long?) -> Boolean,
-    releasePage: () -> Unit
-): DynamicDetailTransaction.Result {
-    if (Thread.currentThread().isInterrupted) throw InterruptedException()
-    val boundary = currentChange()
-    val status = gestureTool.tap(service, page, target)
-    if (status != GestureStatus.COMPLETED)
-        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
-    releasePage()
-    awaitDetailPage(service, sourceMatches, owns, departureConfirmed, currentChange, awaitChange,
-        boundary, "SOURCE_RETURN_UNCONFIRMED") { atSource, _ -> atSource }?.let { return it }
-    if (Thread.currentThread().isInterrupted) throw InterruptedException()
-    RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
-    return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, true)
+    return Result(Status.CANCELLED, false, "INTERRUPTED")
 }
 
 internal fun completedDetailCounts(service: AccessibilityService, clock: () -> Long, deadline: Long,

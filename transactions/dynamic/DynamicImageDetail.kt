@@ -1,5 +1,8 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result
+import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result.Status
+
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.intersection
@@ -135,14 +138,61 @@ internal fun executeImageDetail(
     navigationPause: (Long) -> Unit,
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean
-): DynamicDetailTransaction.Result {
-    fun unknown(reason: String, fault: Boolean = false): DynamicDetailTransaction.Result {
-        if (fault) RuntimeLog.fault("动态详情", "事务结果", reason, service)
-        return detailUnknown(reason)
+): Result {
+    fun fault(reason: String): Result {
+        RuntimeLog.fault("动态详情", "事务结果", reason, service)
+        return Result(Status.UNKNOWN, false, reason)
+    }
+
+    fun scopeLeft(returned: Boolean): Result {
+        RuntimeLog.normal("动态详情", "事务结果", "DYNAMIC_SCOPE_LEFT")
+        return Result(Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
+    }
+
+    fun waitForChange(boundary: Long, reason: String): Boolean {
+        RuntimeLog.normal("动态详情", "节点等待", reason)
+        val changed = awaitChange(boundary, null)
+        if (!changed && Thread.currentThread().isInterrupted) throw InterruptedException()
+        return changed
+    }
+
+    fun confirm(after: Long, comments: Boolean): Result? {
+        var boundary = after
+        val reason = if (comments) "COMMENT_ENTRY_UNCONFIRMED" else "SOURCE_RETURN_UNCONFIRMED"
+        while (!Thread.currentThread().isInterrupted) {
+            val observed = currentChange()
+            val root = service.rootInActiveWindow
+            try {
+                if (root != null) {
+                    if (root.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
+                    if (activeBounds(root) != null) {
+                        if (sourceMatches(root)) {
+                            if (comments) return scopeLeft(true)
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
+                            return Result(Status.COMPLETED, true)
+                        }
+                        val actual = DynamicReadingPage.read(root)
+                        if (comments && actual?.kind == ReadingKind.IMAGE_COMMENTS) return null
+                        if (actual != null && !isImageDetail(actual.kind)) return scopeLeft(false)
+                        if (actual == null && (selectedMainTab(root) != null || departureConfirmed?.invoke(root) == true))
+                            return scopeLeft(false)
+                    }
+                }
+            } finally { root?.recycle() }
+            if (observed != boundary) {
+                boundary = observed
+                continue
+            }
+            if (!waitForChange(boundary, reason))
+                return Result(Status.CANCELLED, false, "WAIT_ENDED")
+            boundary = currentChange()
+        }
+        return Result(Status.CANCELLED, false, "INTERRUPTED")
     }
 
     // Null is only the successful transition from image to comments.
-    fun readStage(kind: ReadingKind): DynamicDetailTransaction.Result? {
+    fun readStage(kind: ReadingKind): Result? {
         var content: ReadingContent? = null
         var initial: ContentRichness? = null
         var future: FutureTask<Pair<Int?, Int?>>? = null
@@ -164,36 +214,42 @@ internal fun executeImageDetail(
                 fun release() { if (!released) { page?.recycle(); released = true } }
                 fun waitFor(reason: String): Boolean {
                     release()
-                    return waitDetailChange(awaitChange, boundary, reason)
+                    return waitForChange(boundary, reason)
                 }
                 try {
                     if (page == null) {
-                        if (!waitFor("ROOT_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                        if (!waitFor("ROOT_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
                     }
-                    if (page.packageName?.toString()?.let { it != MOMO } == true) return detailScopeLeft(false)
+                    if (page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
                     if (activeBounds(page) == null) {
-                        if (!waitFor("ACTIVE_BOUNDS_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                        if (!waitFor("ACTIVE_BOUNDS_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
                     }
-                    if (sourceMatches(page)) return detailScopeLeft(true)
+                    if (sourceMatches(page)) return scopeLeft(true)
                     val surface = DynamicReadingPage.read(page)
                     if (surface == null || !isImageDetail(surface.kind)) {
                         if (surface != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
-                            return detailScopeLeft(false)
-                        if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return detailCancelled("WAIT_ENDED")
+                            return scopeLeft(false)
+                        if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
                     }
-                    fun finish(target: Rect): DynamicDetailTransaction.Result {
+                    fun finish(target: Rect): Result {
                         retire()
-                        return finishDetail(service, gestureTool, page, target, sourceMatches, ::isImageDetail,
-                            departureConfirmed, currentChange, awaitChange, ::release)
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        val before = currentChange()
+                        val status = gestureTool.tap(service, page, target)
+                        if (status != GestureStatus.COMPLETED)
+                            return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
+                        release()
+                        return confirm(before, comments = false)
+                            ?: fault("DYNAMIC_EXECUTION_UNCONFIRMED")
                     }
                     if ((surface.kind == ReadingKind.IMAGE && surface.imageCountUnknown()) ||
                         (kind == ReadingKind.IMAGE_COMMENTS && surface.kind == ReadingKind.IMAGE)) {
                         val close = surface.close
                         if (close == null) {
-                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                             continue
                         }
                         if (surface.imageCountUnknown()) RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
@@ -201,7 +257,7 @@ internal fun executeImageDetail(
                     }
                     if (surface.kind != kind) {
                         // The existing comment surface may be reached by a manual transition.
-                        return if (surface.kind == ReadingKind.IMAGE_COMMENTS) null else detailScopeLeft(false)
+                        return if (surface.kind == ReadingKind.IMAGE_COMMENTS) null else scopeLeft(false)
                     }
                     if (content == null) {
                         val native = DynamicText.nativeCounts(surface.body, surface.comments)
@@ -209,11 +265,11 @@ internal fun executeImageDetail(
                         val richness = ReadingPolicy.assess(facts)
                         content = facts
                         initial = richness
-                        if (Thread.currentThread().isInterrupted) return detailCancelled("INTERRUPTED")
+                        if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
                         started = clock()
                         if (kind == ReadingKind.IMAGE) {
                             readComments = richness.readComments
-                            val plan = ReadingPolicy.imagePlan(surface.images, surface.position, random) ?: return unknown("DYNAMIC_EXECUTION_UNCONFIRMED", true)
+                            val plan = ReadingPolicy.imagePlan(surface.images, surface.position, random) ?: return fault("DYNAMIC_EXECUTION_UNCONFIRMED")
                             planned = plan.targetImages - 1
                             direction = plan.direction
                             deadline = started + plan.totalMs
@@ -254,7 +310,7 @@ internal fun executeImageDetail(
                             }
                         }
                     }
-                    if (Thread.currentThread().isInterrupted) return detailCancelled("INTERRUPTED")
+                    if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
                     val actualNow = clock()
                     val remaining = minOf(interval - (actualNow - since), deadline - actualNow)
                     if (remaining > 0L) {
@@ -269,7 +325,7 @@ internal fun executeImageDetail(
                         retire()
                         val comment = if (kind == ReadingKind.IMAGE && readComments) surface.commentControl else null
                         if (comment == null && surface.close == null) {
-                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                             continue
                         }
                         if (atBoundary) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$horizontal; completed=$completed; planned=$planned")
@@ -277,17 +333,16 @@ internal fun executeImageDetail(
                         if (comment != null) {
                             val before = currentChange()
                             val status = gestureTool.tap(service, page, comment)
-                            if (status != GestureStatus.COMPLETED) return unknown("DYNAMIC_COMMENT_ENTRY_" + status.name)
+                            if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
                             release()
-                            awaitDetailPage(service, sourceMatches, ::isImageDetail, departureConfirmed, currentChange, awaitChange,
-                                before, "COMMENT_ENTRY_UNCONFIRMED") { _, actual -> actual?.kind == ReadingKind.IMAGE_COMMENTS }?.let { return it }
+                            confirm(before, comments = true)?.let { return it }
                             return null
                         }
                         return finish(requireNotNull(surface.close))
                     }
                     val viewport = surface.viewport
                     if (viewport == null) {
-                        if (!waitFor("READING_VIEWPORT_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
+                        if (!waitFor("READING_VIEWPORT_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
                     }
                     since = clock()
@@ -295,15 +350,15 @@ internal fun executeImageDetail(
                     val status = if (horizontal != null) swipeImage(service, gestureTool, page, viewport, horizontal)
                         else gestureTool.swipeUp(service, page, viewport, "dynamic-vertical")
                     val action = if (horizontal != null) "HORIZONTAL" else "VERTICAL"
-                    if (status == null) return unknown("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE", true)
-                    if (status != GestureStatus.COMPLETED) return unknown("DYNAMIC_${action}_" + status.name)
+                    if (status == null) return fault("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
+                    if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_${action}_" + status.name)
                     completed++
                     RuntimeLog.normal("动态详情", "动作推进", "direction=${horizontal ?: "UP"}; completed=$completed; planned=$planned; actionElapsedMs=${clock() - since}; elapsedMs=${clock() - started}")
                 } finally { release() }
             }
-            return detailCancelled("INTERRUPTED")
+            return Result(Status.CANCELLED, false, "INTERRUPTED")
         } finally { retire() }
     }
     return readStage(ReadingKind.IMAGE) ?: readStage(ReadingKind.IMAGE_COMMENTS)
-        ?: unknown("DYNAMIC_EXECUTION_UNCONFIRMED", true)
+        ?: fault("DYNAMIC_EXECUTION_UNCONFIRMED")
 }
