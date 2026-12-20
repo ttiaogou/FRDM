@@ -16,7 +16,6 @@ import com.freedom.transactions.page.subtract
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.visibleRegion
-import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.id
 import android.os.Build
 import android.os.SystemClock

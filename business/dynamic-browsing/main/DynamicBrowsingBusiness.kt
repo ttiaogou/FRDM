@@ -103,10 +103,6 @@ class DynamicBrowsingBusiness(
             return
         }
         try {
-            if (!nativeActive(page)) {
-                finishTask("ROUND_DEFERRED")
-                return
-            }
             val category = DynamicFeed.category(page)
             if (category == "附近") {
                 finishTask("ROUND_COMPLETE")
@@ -135,7 +131,7 @@ class DynamicBrowsingBusiness(
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
     internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean =
-        nativeActive(page) && departureConfirmed(page, DynamicFeed.category(page))
+        departureConfirmed(page, DynamicFeed.category(page))
 
     private fun departureConfirmed(page: AccessibilityNodeInfo, category: String?): Boolean =
         category == "附近" || category == "AI小陌" ||

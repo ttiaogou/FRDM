@@ -6,6 +6,7 @@ import com.freedom.transactions.dynamic.dynamicObstacles
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.NodeUnavailable
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.kind
@@ -30,38 +31,35 @@ internal object DynamicFeed {
     }
 
     // Read the actual selected category once, without action geometry.
-    private fun selectedCategory(page: AccessibilityNodeInfo, owned: MutableSet<AccessibilityNodeInfo>): String? {
-        val mainTab = page.findAccessibilityNodeInfosByViewId("$MOMO:id/maintab_layout_nearby").also { owned.addAll(it) }
-            .singleOrNull { it.inWindow(page) } ?: return null
-        if (!mainTab.isSelected) return null
-        val tabs = tabs(page, owned) ?: return null
-        val active = tabs.findAccessibilityNodeInfosByViewId("$MOMO:id/tab_title").also { owned.addAll(it) }
-            .singleOrNull { it.inWindow(page) && it.kind("TextView") && it.isSelected && !it.protected() } ?: return null
-        active.text?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
-        // Preserve the first-tab fallback; obtain both structural facts in one traversal.
-        var firstTab: AccessibilityNodeInfo? = null
-        var firstTitle: AccessibilityNodeInfo? = null
-        for (node in walkNodes(tabs, { it }, { it.inWindow(page) && !it.protected() }, { it.childCount }) { parent, index ->
-            (parent.getChild(index) ?: throw NodeUnavailable()).also { owned.add(it) }
-        }) {
-            if (!node.inWindow(page)) continue
-            if (firstTab == null && node.kind("ActionBar\$Tab")) firstTab = node
-            if (firstTitle == null && node.id("tab_title") && node.kind("TextView")) firstTitle = node
-            if (firstTab != null && firstTitle != null) break
-        }
-        if (firstTitle != active) return null
-        val first = firstTab ?: return null
-        return "动态".takeIf {
-            first.findAccessibilityNodeInfosByViewId("$MOMO:id/tab_title").also { owned.addAll(it) }
-                .any { it.inWindow(page) && it == active }
-        }
-    }
-
     fun category(page: AccessibilityNodeInfo): String? {
-        if (activeBounds(page) == null) return null
+        if (!nativeActive(page)) return null
         val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-        return try { selectedCategory(page, owned) }
-        catch (_: NodeUnavailable) { null }
+        return try {
+            val mainTab = page.findAccessibilityNodeInfosByViewId("$MOMO:id/maintab_layout_nearby").also { owned.addAll(it) }
+                .singleOrNull { it.inWindow(page) } ?: return null
+            if (!mainTab.isSelected) return null
+            val tabs = tabs(page, owned) ?: return null
+            val active = tabs.findAccessibilityNodeInfosByViewId("$MOMO:id/tab_title").also { owned.addAll(it) }
+                .singleOrNull { it.inWindow(page) && it.kind("TextView") && it.isSelected && !it.protected() } ?: return null
+            active.text?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
+            // Preserve the first-tab fallback; obtain both structural facts in one traversal.
+            var firstTab: AccessibilityNodeInfo? = null
+            var firstTitle: AccessibilityNodeInfo? = null
+            for (node in walkNodes(tabs, { it }, { it.inWindow(page) && !it.protected() }, { it.childCount }) { parent, index ->
+                (parent.getChild(index) ?: throw NodeUnavailable()).also { owned.add(it) }
+            }) {
+                if (!node.inWindow(page)) continue
+                if (firstTab == null && node.kind("ActionBar\$Tab")) firstTab = node
+                if (firstTitle == null && node.id("tab_title") && node.kind("TextView")) firstTitle = node
+                if (firstTab != null && firstTitle != null) break
+            }
+            if (firstTitle != active) return null
+            val first = firstTab ?: return null
+            return "动态".takeIf {
+                first.findAccessibilityNodeInfosByViewId("$MOMO:id/tab_title").also { owned.addAll(it) }
+                    .any { it.inWindow(page) && it == active }
+            }
+        } catch (_: NodeUnavailable) { null }
         finally { owned.forEach { if (it !== page) it.recycle() } }
     }
 
