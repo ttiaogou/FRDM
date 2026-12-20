@@ -18,6 +18,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.conversation.ConversationEntry
+import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
@@ -151,7 +152,7 @@ class ReceivedGreetingsBusiness(
     private val gesture: GestureApi,
     private val visits: VisitRounds,
     private val configuration: () -> GreetingSettings?,
-    private val createProfile: (String?) -> com.freedom.transactions.profile.ProfileVisitTransaction,
+    private val createProfile: (String?) -> ProfileVisitTransaction,
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val currentChange: () -> Long,
@@ -361,55 +362,64 @@ class ReceivedGreetingsBusiness(
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
                 row.nameKey, row.rowKey))
         }.getOrNull() ?: run { RuntimeLog.fault("招呼", "访问记录", "目标访问记录未取得", service); return false }
-        val avatar = row.avatarRegion ?: return false
-        if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED) return false
-        val profile = createProfile(visit.contactId)
-        val identity = profile.captureIdentity { GreetingList.matches(it) }
-        val contact = identity.contactId ?: return false
-        visits.bindVisit(visit, contact)
-        val dynamics = profile.browsePersonalDynamics(10) { GreetingList.matches(it) }
-        if (dynamics.status != com.freedom.transactions.profile.ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent) return false
-        if (profile.returnFromProfile().status != com.freedom.transactions.profile.ProfileVisitTransaction.Status.COMPLETED) return false
-        val fresh = service.rootInActiveWindow ?: return false
-        try {
-            val current = GreetingList.read(fresh) ?: return false
-            val selectedRow = current.rows.singleOrNull { it.rowKey == row.rowKey } ?: return false
-            val region = selectedRow.targetRegion ?: return false
-            if (gesture.tap(service, fresh, region) != GestureStatus.COMPLETED) return false
-        } finally { fresh.recycle() }
-        val entry = ConversationEntry(row.name, contact)
-        val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
-            false)
-        val child = createConversation(entry)
-        val (target, failure) = child.enter()
-        if (failure?.reason == "DYNAMIC_SCOPE_LEFT") {
-            work.defer()
-            stopRound("ROUND_DEFERRED")
-            return false
-        }
-        if (failure?.reason == "SOURCE_NOT_CONFIRMED") {
-            // The child did not enter; preserve the never-opened intent rule.
-            if (existing == null) runCatching { visits.clearVisit(visit) }
-            return false
-        }
-        val outcome: MessageOutcome
-        val returned: Boolean
-        if (failure != null) {
-            outcome = MessageOutcome.valueOf(failure.outcome.name)
-            returned = failure.returnedToParent
-        } else if (target != null) {
-            val result = createMessage(target).execute(request)
-            outcome = result.outcome
-            returned = result.outcome !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) &&
-                result.outcome != MessageOutcome.SEND_UNKNOWN &&
+        var contact: String? = null
+        val (outcome, returned) = run visitWork@{
+            val avatar = row.avatarRegion ?: run {
+                report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
+                return@visitWork MessageOutcome.RETRYABLE to false
+            }
+            if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
+                return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+            val profile = createProfile(visit.contactId)
+            val identity = profile.captureIdentity { GreetingList.matches(it) || selectedMainTab(it) != null }
+            if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
+                return@visitWork MessageOutcome.CANCELLED to false
+            val captured = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
+            try {
+                visits.bindVisit(visit, captured)
+            } catch (_: RuntimeException) {
+                report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
+                return@visitWork MessageOutcome.RETRYABLE to false
+            }
+            contact = captured
+            val dynamics = profile.browsePersonalDynamics(10) { GreetingList.matches(it) || selectedMainTab(it) != null }
+            if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
+                return@visitWork MessageOutcome.CANCELLED to false
+            if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent)
+                return@visitWork MessageOutcome.RETRYABLE to false
+            val back = profile.returnFromProfile()
+            if (back.status != ProfileVisitTransaction.Status.COMPLETED)
+                return@visitWork (if (back.status == ProfileVisitTransaction.Status.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+            val fresh = service.rootInActiveWindow ?: run {
+                report("SOURCE_NOT_CONFIRMED", "FAULT")
+                return@visitWork MessageOutcome.RETRYABLE to false
+            }
+            try {
+                val current = GreetingList.read(fresh)
+                val changed = existing != null && existing.rowKey != row.rowKey
+                val selectedRow = current?.rows?.singleOrNull { it.rowKey == row.rowKey }
+                val region = selectedRow?.targetRegion
+                if (region == null || (changed && current?.rows?.count { it.nameKey == row.nameKey } != 1)) {
+                    report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
+                    return@visitWork MessageOutcome.RETRYABLE to false
+                }
+                if (gesture.tap(service, fresh, region) != GestureStatus.COMPLETED)
+                    return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+            } finally { fresh.recycle() }
+            val child = createConversation(ConversationEntry(row.name, captured))
+            val (target, failure) = child.enter()
+            if (failure != null)
+                return@visitWork MessageOutcome.valueOf(failure.outcome.name) to failure.returnedToParent
+            if (target == null) return@visitWork MessageOutcome.FAILED to false
+            val result = createMessage(target).execute(MessageRequest(visit.replyTaskId ?: visit.taskId, false))
+            val returned = result.outcome !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&
                 !Thread.currentThread().isInterrupted && child.returnToList() == true
-        } else {
-            outcome = MessageOutcome.FAILED
-            returned = false
+            result.outcome to returned
         }
         val recorded = run {
             val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
             if (successful) {
+                val contact = contact ?: return@run false
                 val saved = runCatching {
                     visits.pendingVisits(id, "com.immomo.momo").singleOrNull { it.taskId == visit.taskId }
                 }
