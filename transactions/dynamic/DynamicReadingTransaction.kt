@@ -46,7 +46,7 @@ interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): Result?
+    fun execute(): Result?
 }
 
 fun createDynamicDetailTransaction(
@@ -119,7 +119,7 @@ internal class DynamicReadingTransaction(
         else RuntimeLog.normal("动态详情", "事务结果", reason)
     }
 
-    override fun execute(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): DynamicDetailTransaction.Result? {
+    override fun execute(): DynamicDetailTransaction.Result? {
         try {
             if (interrupted()) {
                 RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
