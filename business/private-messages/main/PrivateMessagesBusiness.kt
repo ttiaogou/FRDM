@@ -13,6 +13,8 @@ import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationResult
+import com.freedom.transactions.profile.ProfileVisitTransaction
+import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.message.MessageTarget
@@ -25,10 +27,11 @@ import java.util.UUID
 
 /** Selected row and its durable visit intent have one owner: this traversal. */
 internal class SessionSelection(
-    val hint: RowHint,
+    val row: InboxRow,
     val visit: VisitCheckpoint?,
     val historical: Boolean
 ) {
+    val hint get() = row.hint
     val taskId = visit?.taskId ?: UUID.randomUUID().toString()
 }
 
@@ -39,7 +42,7 @@ class PrivateMessagesBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
     private val data: ConversationVisits,
-    private val createProfile: (String?) -> com.freedom.transactions.profile.ProfileVisitTransaction,
+    private val createProfile: (String?) -> ProfileVisitTransaction,
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val followUps: PrivateReplyFollowUps,
@@ -97,7 +100,7 @@ class PrivateMessagesBusiness(
                     if (matches.size > 1) {
                         report("VISIT_HINT_AMBIGUOUS", FactNature.FAULT)
                         null
-                    } else if (processVisit(inbox, SessionSelection(row.hint, matches.singleOrNull(), false))) true
+                    } else if (processVisit(inbox, SessionSelection(row, matches.singleOrNull(), false))) true
                     else null
                 } else if (inbox.top) {
                     if (inbox.rows.any { it.badge.status == Unread.UNREAD }) {
@@ -138,7 +141,7 @@ class PrivateMessagesBusiness(
                 report("HISTORY_IDENTITY_UNCONFIRMED", FactNature.FAULT)
                 return null
             }
-            return if (processVisit(inbox, SessionSelection(row.hint, visit, true))) true else null
+            return if (processVisit(inbox, SessionSelection(row, visit, true))) true else null
         }
         if (!inbox.bottom) return if (submitScroll(inbox, VerticalSwipeDirection.UP)) true else null
         if (inbox.anonymous) {
@@ -274,14 +277,6 @@ class PrivateMessagesBusiness(
         return true
     }
 
-    /** Do not retain old nodes/coordinates. Reuse the already parsed current snapshot. */
-    private fun locateSelectedRow(current: SessionSelection, inbox: Inbox): InboxRow? {
-        // The selected immutable row identity is bound to this direct child invocation.
-        // Do not read the mutable traversal from the gesture dispatch thread.
-        return inbox.rows.singleOrNull { it.hint == current.hint }
-            ?.takeIf { it.target != null }
-    }
-
     private fun processVisit(inbox: Inbox, selected: SessionSelection): Boolean {
         RuntimeLog.normal("私聊", "会话目标", "historical=${selected.historical}; rowKey=${selected.hint.rowKey}")
         return try {
@@ -298,42 +293,59 @@ class PrivateMessagesBusiness(
                 visit.replyTaskId ?: visit.taskId,
                 true
             )
-            val child = try {
-                // A changed historical row must recapture the expected ID; a local name hit
-                // must not replace an already bound visit or choose between visible same-name rows.
+            val (outcome, returned) = run visitWork@{
                 val matched = if (changedHistoricalRow || !inbox.uniqueNickname(selected.hint.name)) null
                 else data.lookupContactId(visit.platform, selected.hint.name)
                     ?.takeIf { visit.contactId == null || visit.contactId == it }
-                var contact = matched
-                var entryRegion = locateSelectedRow(selected, inbox)?.target ?: return false
-                if (contact != null) data.bindVisit(visit, contact)
-                else {
-                    val avatar = locateSelectedRow(selected, inbox)?.avatarRegion ?: return false
-                    if (gesture.tap(service, inbox.page, avatar) != GestureStatus.COMPLETED) return false
+                val contact: String
+                if (matched != null) {
+                    contact = matched
+                    data.bindVisit(visit, contact)
+                    val region = selected.row.target ?: return@visitWork MessageOutcome.RETRYABLE to false
+                    if (gesture.tap(service, inbox.page, region) != GestureStatus.COMPLETED)
+                        return@visitWork MessageOutcome.RETRYABLE to false
+                } else {
+                    val avatar = selected.row.avatarRegion ?: run {
+                        report("PROFILE_AVATAR_UNAVAILABLE", FactNature.FAULT)
+                        return@visitWork MessageOutcome.RETRYABLE to false
+                    }
+                    if (gesture.tap(service, inbox.page, avatar) != GestureStatus.COMPLETED)
+                        return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                     val profile = createProfile(visit.contactId)
-                    val identity = profile.captureIdentity { Inbox.matches(it) }
-                    contact = identity.contactId ?: return false
+                    val identity = profile.captureIdentity { selectedMainTab(it) != null || Inbox.matches(it) }
+                    if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
+                        return@visitWork MessageOutcome.CANCELLED to false
+                    contact = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
                     data.bindVisit(visit, contact)
                     data.rememberIdentity(visit.platform, selected.hint.name, contact)
-                    val dynamics = profile.browsePersonalDynamics(10) { Inbox.matches(it) }
-                    if (dynamics.status != com.freedom.transactions.profile.ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent) return false
-                    if (profile.returnFromProfile().status != com.freedom.transactions.profile.ProfileVisitTransaction.Status.COMPLETED) return false
-                    val fresh = service.rootInActiveWindow ?: return false
+                    val dynamics = profile.browsePersonalDynamics(10) { selectedMainTab(it) != null || Inbox.matches(it) }
+                    if (dynamics.reason == "DYNAMIC_SCOPE_LEFT") return false
+                    if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
+                        return@visitWork MessageOutcome.CANCELLED to false
+                    if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent)
+                        return@visitWork MessageOutcome.RETRYABLE to false
+                    val back = profile.returnFromProfile()
+                    if (back.status != ProfileVisitTransaction.Status.COMPLETED)
+                        return@visitWork (if (back.status == ProfileVisitTransaction.Status.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+                    val fresh = service.rootInActiveWindow ?: run {
+                        report("SOURCE_NOT_CONFIRMED", FactNature.FAULT)
+                        return@visitWork MessageOutcome.RETRYABLE to false
+                    }
                     try {
-                        val current = Inbox.read(fresh) ?: return false
-                        entryRegion = locateSelectedRow(selected, current)?.target ?: return false
-                        if (gesture.tap(service, fresh, entryRegion) != GestureStatus.COMPLETED) return false
+                        val current = Inbox.read(fresh)
+                        val region = current?.rows?.singleOrNull { it.hint == selected.hint }?.target
+                        if (region == null) {
+                            report("SELECTED_ROW_NOT_ACTIONABLE", FactNature.FAULT)
+                            return@visitWork MessageOutcome.RETRYABLE to false
+                        }
+                        if (gesture.tap(service, fresh, region) != GestureStatus.COMPLETED)
+                            return@visitWork MessageOutcome.RETRYABLE to false
                     } finally { fresh.recycle() }
                 }
-                if (matched != null && gesture.tap(service, inbox.page, entryRegion) != GestureStatus.COMPLETED) return false
-                createConversation(ConversationEntry(selected.hint.name, checkNotNull(contact)))
-            } catch (failure: RuntimeException) {
-                RuntimeLog.fault("私聊", "会话事务准备", failure.javaClass.simpleName, service)
-                return false
+                val child = createConversation(ConversationEntry(selected.hint.name, contact))
+                val (target, failure) = child.enter()
+                executeVisit(child, request, target, failure)
             }
-            val (target, failure) = child.enter()
-            if (failure?.reason == "DYNAMIC_SCOPE_LEFT") return false
-            val (outcome, returned) = executeVisit(child, request, target, failure)
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
             val cleared = if (completedVisit || (selected.historical &&
                 outcome != MessageOutcome.CANCELLED && outcome != MessageOutcome.SEND_UNKNOWN)) {
@@ -344,8 +356,7 @@ class PrivateMessagesBusiness(
                     if (!it) report("VISIT_CLEAR_UNCONFIRMED", FactNature.FAULT)
                 }
             } else false
-            if (!returned) RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=false")
-            else RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=true")
+            RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=$returned")
             if (selected.historical && cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true")
             return returned
         } catch (_: RuntimeException) {
