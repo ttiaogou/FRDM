@@ -14,7 +14,6 @@ internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    private val parentDeparted: (AccessibilityNodeInfo) -> Boolean,
 
 
     private val currentChange: () -> Long,
@@ -41,7 +40,7 @@ internal class InterceptionTransaction(
         val page = service.rootInActiveWindow ?: return null
         var kept = false
         try {
-            if (!active() || !nativeActive(page) || !accept(page) || !active()) return null
+            if (!nativeActive(page) || !accept(page)) return null
             kept = true
             return page.owned()
         } finally { if (!kept) page.recycle() }
@@ -56,7 +55,7 @@ internal class InterceptionTransaction(
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
                 val usable = !otherApplication && nativeActive(page)
                 if (usable && accept(page)) return page
-                val departed = otherApplication || (usable && (selectedMainTab(page) != null || parentDeparted(page)))
+                val departed = otherApplication || (usable && (selectedMainTab(page) != null))
                 roots.remove(page)
                 page.recycle()
                 if (departed) {
@@ -128,7 +127,7 @@ internal class InterceptionTransaction(
                 return handBack(chat, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
-            var settings = move(chat, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
+            var settings = move(chat, InterceptionPage::avatar,
                 { InterceptionPage.settings(it) != null }) { return departed(it) }
                 ?: return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
             if (InterceptionPage.settingsOn(settings) != true) {
