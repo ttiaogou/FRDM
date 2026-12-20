@@ -56,7 +56,10 @@ internal class InterceptionTransaction(
                      arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (!click(page, locate)) return null
         releaseRoots()
-        return readRoot(arrived)
+        return readRoot(arrived) ?: run {
+            if (active()) RuntimeLog.fault("拦截", "节点识别", "NEXT_CONTROL_UNAVAILABLE", service)
+            null
+        }
     }
 
     private fun handBack(result: PrivateFollowUpResult = PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
