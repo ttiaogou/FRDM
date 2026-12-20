@@ -370,7 +370,6 @@ internal class ProfileTransaction(
         }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
-            RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_ACTION_UNCONFIRMED", service)
             return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PROFILE_RETURN_ACTION_UNCONFIRMED")
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
