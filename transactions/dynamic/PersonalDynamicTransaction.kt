@@ -102,8 +102,6 @@ internal class PersonalDynamicTransaction(
     private val createDetail: (List<Rect>) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean,
     private val departureConfirmed: (AccessibilityNodeInfo) -> Boolean
 ) {
     private val time = ListActiveTime()
@@ -197,7 +195,6 @@ internal class PersonalDynamicTransaction(
             readingDurationMs = personalListReadingTime(count)
             RuntimeLog.normal("个人动态", "阅读开始", "count=$count")
         }
-        val observed = currentChange()
         val preferSwipe = random.nextInt(100) < 70
         val (page, facts) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
             PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
@@ -224,8 +221,7 @@ internal class PersonalDynamicTransaction(
                 return false
             }
             // The confirmed personal-list page owns this active time, not its local
-            // scroll/card geometry. Temporary absence of that geometry cannot stop
-            // the clock or veto the independently due return.
+            // scroll/card geometry. A due return takes priority over further reading actions.
             time.resume(clock())
             val total = checkNotNull(readingDurationMs)
             val elapsed = time.elapsed(clock())
@@ -236,17 +232,9 @@ internal class PersonalDynamicTransaction(
                 done(finish())
             }
             if (list == null || (list.scroll == null && list.regions.isEmpty())) {
-                roots.remove(page)
-                page.recycle()
-                val remaining = (total - time.elapsed(clock())).coerceAtLeast(0L)
-                if (remaining > 0L && awaitChange(observed, remaining)) return true
-                if (interrupted()) throw InterruptedException()
-                if (time.elapsed(clock()) < total) {
-                    report("WAIT_ENDED", "NORMAL")
-                    done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED"))
-                }
-                time.pause(clock())
-                done(finish())
+                val reason = "PERSONAL_DYNAMIC_ACTION_TARGET_UNAVAILABLE"
+                report(reason, "FAULT")
+                done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, reason))
             }
             val scrollRegion = list.scroll
             val canClick = list.regions.isNotEmpty()
