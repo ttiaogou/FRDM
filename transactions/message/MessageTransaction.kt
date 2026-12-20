@@ -365,14 +365,8 @@ internal class MessageTransactionImpl(
                     else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
                     val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
                         else ReplyTask.Generation.REMOTE
-                    val draft = decision.draft
-                        .lines()
-                        .filter { it.isNotBlank() }
-                        .map { it.trim() }
-                    segments = data
-                        .prepare(
-                            scope, taskId, draft, generation = generation
-                        ).segments
+                    val draft = decision.draft.lines().map(String::trim).filter(String::isNotEmpty)
+                    segments = data.prepare(scope, taskId, draft, generation = generation).segments
                 }
                 for (segment in segments) {
                     val index = segment.index
