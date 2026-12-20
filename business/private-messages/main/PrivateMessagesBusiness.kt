@@ -80,6 +80,7 @@ class PrivateMessagesBusiness(
     fun execute() {
         var admitted = false
         var complete = false
+        var historyCoverage = true
         try {
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
@@ -100,8 +101,11 @@ class PrivateMessagesBusiness(
             }
             while (step { page, tree, entry, owned ->
                 val list = entry.node
-                val unread = conversationNodes(list, owned).any { unreadState(it, list, owned) == Unread.UNREAD }
-                if (!unread || list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) false
+                val readBoundary = conversationNodes(list, owned).all {
+                    val state = unreadState(it, list, owned)
+                    state == null || state == Unread.READ
+                }
+                if (readBoundary || list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) false
                 else if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
             } ?: return) { }
             while (step { page, tree, entry, owned ->
@@ -122,11 +126,11 @@ class PrivateMessagesBusiness(
                 val history = visits()
                 if (history.isEmpty()) return@step false
                 val list = entry.node
-                val rows = conversationNodes(list, owned).toList()
+                val rows = conversationNodes(list, owned) { historyCoverage = false }.toList()
                 for (row in rows) {
                     if (unreadState(row, list, owned) == null) continue
                     val name = label(rowField(row, "chatlist_item_tv_name", owned))
-                    if (name.isBlank()) continue
+                    if (name.isBlank()) { historyCoverage = false; continue }
                     val sameName = history.filter { it.nameKey == lookupKey(name) }
                     if (sameName.isEmpty()) continue
                     val key = rowKey(row, name, owned)
@@ -143,8 +147,7 @@ class PrivateMessagesBusiness(
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
                     return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
-                if (rows.any { unreadState(it, list, owned) != null &&
-                        label(rowField(it, "chatlist_item_tv_name", owned)).isBlank() }) {
+                if (!historyCoverage) {
                     report("HISTORY_ROWS_UNAVAILABLE", FactNature.FAULT)
                     return@step null
                 }
@@ -188,15 +191,19 @@ class PrivateMessagesBusiness(
     }
 
     private fun conversationNodes(list: AccessibilityNodeInfo,
-                                  owned: MutableSet<AccessibilityNodeInfo>): Sequence<AccessibilityNodeInfo> =
+                                  owned: MutableSet<AccessibilityNodeInfo>,
+                                  missing: () -> Unit = {}): Sequence<AccessibilityNodeInfo> =
         walkNodes(list, identity = { it },
             descend = { !it.protectedText() && (it === list ||
                 (!it.kind("RecyclerView") && !it.id("item_layout"))) },
             childCount = { it.childCount }) { parent, index ->
-            val child = parent.getChild(index) ?: return@walkNodes null
+            val child = parent.getChild(index) ?: run { missing(); return@walkNodes null }
             if (child !== list) owned.add(child)
             child.takeIf { it.packageName == list.packageName && it.windowId == list.windowId }
+                .also { if (it == null) missing() }
         }.filter { it.id("item_layout") && it.isVisibleToUser && !it.protectedText() }
+
+    private val countLabel = Regex("^(?:(\\d{1,4})条?(?:未读(?:消息)?|新消息|新信息)|(?:未读(?:消息)?|新消息|新信息)(\\d{1,4}))$")
 
     private fun unreadState(row: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
                             owned: MutableSet<AccessibilityNodeInfo>): Unread? {
@@ -218,18 +225,24 @@ class PrivateMessagesBusiness(
             if (node.id("chatlist_item_iv_face") && node.kind("FrameLayout") &&
                 !node.isClickable && !node.isFocusable &&
                 node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_CLICK }) return null
-            if (!node.isVisibleToUser || node.bounds.intersection(list.bounds) == null) continue
+            if (!node.id("chatlist_item_iv_status_point") && !node.id("chatlist_item_tv_status_new")) continue
+            if (!node.isVisibleToUser || node.bounds.intersection(list.bounds) == null) {
+                if (state != Unread.UNREAD) state = Unread.UNKNOWN
+                continue
+            }
             if (node.id("chatlist_item_iv_status_point")) state = Unread.UNREAD
-            if (node.id("chatlist_item_tv_status_new")) {
-                val value = node.text?.toString().orEmpty().replace(Regex("\\s+"), "")
-                val positive = Regex("^[1-9]\\d*\\+?$").matches(value) ||
-                    Regex("^(?:[1-9]\\d{0,3}条?(?:未读(?:消息)?|新消息|新信息)|(?:未读(?:消息)?|新消息|新信息)[1-9]\\d{0,3})$").matches(value)
-                if (positive) state = Unread.UNREAD
-                else if (state != Unread.UNREAD && value !in setOf("", "0", "已读", "无未读", "没有未读"))
-                    state = Unread.UNKNOWN
+            else {
+                val value = node.text?.toString().orEmpty().trim().replace(Regex("\\s+"), "")
+                val exact = if (Regex("^\\d+$").matches(value)) value.toIntOrNull()
+                    else countLabel.matchEntire(value)?.groupValues?.drop(1)
+                        ?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
+                if (Regex("^[1-9]\\d*\\+$").matches(value) || (exact != null && exact > 0))
+                    state = Unread.UNREAD
+                else if (state != Unread.UNREAD && exact != 0 &&
+                    value !in setOf("", "已读", "无未读", "没有未读")) state = Unread.UNKNOWN
             }
         }
-        return state
+        return if (state == Unread.READ && !list.bounds.contains(row.bounds)) Unread.UNKNOWN else state
     }
 
     private fun rowField(row: AccessibilityNodeInfo, id: String,
