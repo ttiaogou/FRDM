@@ -390,7 +390,7 @@ class ReceivedGreetingsBusiness(
             { current -> GreetingList.selection(current, ::locate) },
             false,
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
-            dynamicCountThreshold = if (visit.contactId == null) 10 else null)
+            dynamicCountThreshold = 10)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             false)
         val child = createConversation(entry)
