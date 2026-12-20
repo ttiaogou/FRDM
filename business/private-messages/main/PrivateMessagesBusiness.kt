@@ -114,7 +114,7 @@ class PrivateMessagesBusiness(
                 val row = rows.firstOrNull { unreadState(it, list, owned) == Unread.UNREAD }
                 if (row != null) {
                     val name = label(rowField(row, "chatlist_item_tv_name", owned))
-                    val region = row.bounds.intersection(list.bounds)
+                    val region = row.bounds.intersection(list.bounds)?.takeIf { row.isEnabled }
                     if (name.isBlank() || region == null) {
                         report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
                         null
@@ -138,7 +138,7 @@ class PrivateMessagesBusiness(
                     if (sameName.isEmpty()) continue
                     val key = rowKey(row, name, owned)
                     val visit = sameName.filter { it.rowKey == key || it.contactId != null }.singleOrNull()
-                    val region = row.bounds.intersection(list.bounds)
+                    val region = row.bounds.intersection(list.bounds)?.takeIf { row.isEnabled }
                     val peers = named.filter { it.second == name }
                     if (visit == null || region == null || peers.any { (other, _) ->
                             other !== row && (visit.contactId != null || rowKey(other, name, owned) == visit.rowKey)
@@ -265,14 +265,32 @@ class PrivateMessagesBusiness(
                              direction: VerticalSwipeDirection): Boolean {
         val list = entry.node
         val bounds = list.bounds.intersection(tree.window) ?: return false
-        val blocked = tree.walk(entry) { e ->
-            e.node == list || (!e.node.kind("RecyclerView") && !e.node.id("notice_layout_content_root"))
-        }.filter { e ->
-            e.node != list && e.node.isVisibleToUser &&
-                (e.node.kind("RecyclerView") || e.node.id("notice_layout_content_root") || e.node.id("mf_view"))
-        }.map { it.node.bounds }.toList()
-        val floating = tree.find("mf_view") ?: return false
-        val exclusions = (blocked + floating.filter { it.node.isVisibleToUser }.map { it.node.bounds }).distinct()
+        val blocked = mutableListOf<Rect>()
+        val refs = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+        try {
+            for (node in walkNodes(list, identity = { it },
+                descend = { it === list || (!it.protectedText() && !it.id("item_layout") &&
+                    !it.kind("RecyclerView") && !it.id("notice_layout_content_root")) },
+                childCount = { it.childCount }) { parent, index ->
+                    val child = parent.getChild(index) ?: return@walkNodes null
+                    if (child !== list) refs.add(child)
+                    child.takeIf { it.packageName == list.packageName && it.windowId == list.windowId }
+                }) {
+                if (node !== list && node.isVisibleToUser &&
+                    (node.kind("RecyclerView") || node.id("notice_layout_content_root")))
+                    blocked.add(node.bounds)
+            }
+            for (id in listOf("mf_view", "active_rv", "notice_layout_content_root")) {
+                val nodes = page.findAccessibilityNodeInfosByViewId("${page.packageName}:id/$id")
+                nodes.forEach { if (it !== page && it !== list) refs.add(it) }
+                for (node in nodes) {
+                    if (node.packageName != page.packageName || node.windowId != page.windowId) continue
+                    if (node.isVisibleToUser) blocked.add(node.bounds)
+                }
+            }
+        } finally { refs.forEach { it.recycle() } }
+        val exclusions = blocked.distinct()
         val region = exclusions.fold(listOf(bounds)) { regions, obstacle ->
             regions.flatMap { it.subtract(obstacle) }.filter {
                 it.width() >= bounds.width() / 2 && it.height() >= bounds.height() / 4
@@ -423,9 +441,7 @@ class PrivateMessagesBusiness(
         val preview = label(rowField(row, "chatlist_item_tv_content", owned))
         val time = label(rowField(row, "chatlist_item_tv_timestamp", owned))
         val fire = if (clock.matches(time.replace(" ", ""))) false
-            else rowField(row, "session_fire", owned)?.let {
-                it.isEnabled && row.bounds.contains(it.bounds)
-            } == true
+            else rowField(row, "session_fire", owned) != null
         return lookupKey(name, preview, if (fire) "fire" else time)
     }
 
@@ -484,7 +500,8 @@ class PrivateMessagesBusiness(
                         return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                 } else {
                     val avatar = rowField(row, "chatlist_item_iv_face", owned)
-                        ?.bounds?.intersection(row.bounds)?.intersection(list.bounds)
+                        ?.takeIf { it.isEnabled && row.bounds.contains(it.bounds) && list.bounds.contains(it.bounds) }
+                        ?.bounds?.intersection(list.bounds)
                         ?: run {
                             report("PROFILE_AVATAR_UNAVAILABLE", FactNature.FAULT)
                             return@visitWork MessageOutcome.RETRYABLE to false
@@ -522,7 +539,7 @@ class PrivateMessagesBusiness(
                                     val n = label(rowField(it, "chatlist_item_tv_name", refs))
                                     n == name && rowKey(it, n, refs) == rowKey
                                 }.toList().singleOrNull()
-                                val area = target?.bounds?.intersection(current.bounds)
+                                val area = target?.takeIf { it.isEnabled }?.bounds?.intersection(current.bounds)
                                 if (area == null) {
                                     report("SELECTED_ROW_NOT_ACTIONABLE", FactNature.FAULT)
                                     false
