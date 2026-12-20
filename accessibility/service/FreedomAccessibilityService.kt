@@ -94,7 +94,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                        createDynamicDetailTransaction(this, gestures, ocr, source, locate)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { target ->
@@ -105,7 +105,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
                     createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                        createDynamicDetailTransaction(this, gestures, ocr, source, locate)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { target ->
@@ -116,13 +116,13 @@ class FreedomAccessibilityService : AccessibilityService() {
             createProfile = { source, locate ->
                 createProfileVisitTransaction(this, gestures, source, locate,
                     createDetail = { parent, regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = { after, timeout -> awaitChange(after, timeout) },
             createDetail = { source, locate ->
-                createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                createDynamicDetailTransaction(this, gestures, ocr, source, locate)
             })
         val initial = synchronized(nativeChange) {
             connected = true
