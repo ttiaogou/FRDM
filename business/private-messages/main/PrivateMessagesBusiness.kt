@@ -89,9 +89,20 @@ class PrivateMessagesBusiness(
                     val owned = java.util.Collections.newSetFromMap(
                         java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
                     try {
-                        val rows = conversationNodes(list, owned)
-                        val unread = rows.any { unreadState(it, list, owned) == Unread.UNREAD }
-                        // Selection and directional progression follow in IB04–IB05.
+                        val row = conversationNodes(list, owned)
+                            .sortedByDescending { it.bounds.top }
+                            .firstOrNull { unreadState(it, list, owned) == Unread.UNREAD }
+                        if (row != null) {
+                            val name = rowField(row, "chatlist_item_tv_name", owned)
+                                ?.let { it.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                                    ?: it.contentDescription?.toString()?.trim() }
+                            val region = row.bounds.intersection(list.bounds)
+                            if (name.isNullOrBlank() || region == null) {
+                                report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
+                                return
+                            }
+                            processVisit(page, list, row, name, region, owned)
+                        }
                     } finally {
                         owned.forEach { it.recycle() }
                     }
@@ -175,6 +186,16 @@ class PrivateMessagesBusiness(
         }
         return state
     }
+
+    private fun rowField(row: AccessibilityNodeInfo, id: String,
+                         owned: MutableSet<AccessibilityNodeInfo>): AccessibilityNodeInfo? =
+        walkNodes(row, identity = { it },
+            descend = { !it.protectedText() && !it.kind("RecyclerView") },
+            childCount = { it.childCount }) { parent, index ->
+            val child = parent.getChild(index) ?: return@walkNodes null
+            if (child !== row) owned.add(child)
+            child.takeIf { it.packageName == row.packageName && it.windowId == row.windowId }
+        }.firstOrNull { it.id(id) && it.isVisibleToUser && !it.protectedText() }
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
         if (nature == FactNature.FAULT) RuntimeLog.fault("私聊", "业务结果", reason, service)
@@ -289,7 +310,9 @@ class PrivateMessagesBusiness(
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
 
-    private fun processVisit(): Boolean {
+    private fun processVisit(page: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
+                             row: AccessibilityNodeInfo, name: String, region: Rect,
+                             owned: MutableSet<AccessibilityNodeInfo>): Boolean {
         RuntimeLog.normal("私聊", "会话目标", "historical=${historical}; rowKey=${rowKey}")
         return try {
             val visit = try {
@@ -310,7 +333,17 @@ class PrivateMessagesBusiness(
                 if (matched != null) {
                     contact = matched
                     data.bindVisit(visit, contact)
+                    if (gesture.tap(service, page, region) != GestureStatus.COMPLETED)
+                        return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                 } else {
+                    val avatar = rowField(row, "chatlist_item_iv_face", owned)
+                        ?.bounds?.intersection(row.bounds)?.intersection(list.bounds)
+                        ?: run {
+                            report("PROFILE_AVATAR_UNAVAILABLE", FactNature.FAULT)
+                            return@visitWork MessageOutcome.RETRYABLE to false
+                        }
+                    if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
+                        return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                     val profile = createProfile(visit.contactId)
                     val identity = profile.captureIdentity { selectedMainTab(it) != null }
                     if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
