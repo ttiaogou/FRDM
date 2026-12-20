@@ -214,12 +214,11 @@ internal class DynamicReadingTransaction(
                             continue
                         }
                         RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
-                        val before = currentChange()
                         val status = gestureTool.tap(service, page, regions.random(random))
                         if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_ENTRY_" + status.name)
                         release()
                         awaitDetailPage(service, sourceMatches, null, departureConfirmed, currentChange, awaitChange,
-                            before, "DETAIL_ENTRY_UNCONFIRMED") { _, actual ->
+                            "DETAIL_ENTRY_UNCONFIRMED") { _, actual ->
                             val kind = actual?.kind
                             if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                             else { entered = kind; true }
@@ -295,13 +294,12 @@ internal class DynamicReadingTransaction(
                         if (surface.kind != ReadingKind.VIDEO)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${surface.bottom}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        val before = currentChange()
                         val status = gestureTool.tap(service, page, close)
                         if (status != GestureStatus.COMPLETED)
                             return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
                         release()
                         awaitDetailPage(service, sourceMatches, entered, departureConfirmed, currentChange, awaitChange,
-                            before, "SOURCE_RETURN_UNCONFIRMED") { atSource, _ -> atSource }?.let { return it }
+                            "SOURCE_RETURN_UNCONFIRMED") { atSource, _ -> atSource }?.let { return it }
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
                         return Result(Status.COMPLETED, true)
@@ -340,7 +338,7 @@ private fun detailScopeLeft(returned: Boolean): Result {
     return Result(Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
 }
 
-// Existing native-event wait and source confirmation, shared without task state.
+// Classify once at entry; confirm the source at return.
 private fun awaitDetailPage(
     service: AccessibilityService,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
@@ -348,11 +346,9 @@ private fun awaitDetailPage(
     departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?,
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean,
-    after: Long,
     reason: String,
     accept: (Boolean, ReadingSurface?) -> Boolean
 ): Result? {
-    var boundary = after
     while (!Thread.currentThread().isInterrupted) {
         val observed = currentChange()
         val page = service.rootInActiveWindow
@@ -369,12 +365,7 @@ private fun awaitDetailPage(
                 }
             }
         } finally { page?.recycle() }
-        if (observed != boundary) {
-            boundary = observed
-            continue
-        }
-        if (!waitDetailChange(awaitChange, boundary, reason)) return Result(Status.CANCELLED, false, "WAIT_ENDED")
-        boundary = currentChange()
+        if (!waitDetailChange(awaitChange, observed, reason)) return Result(Status.CANCELLED, false, "WAIT_ENDED")
     }
     return Result(Status.CANCELLED, false, "INTERRUPTED")
 }

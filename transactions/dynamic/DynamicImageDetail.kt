@@ -36,12 +36,10 @@ private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 internal fun ReadingNodes.readImageDetail(entered: Boolean = false, facts: Boolean = true): ReadingSurface? {
     val pager = named("viewpager", "ViewPager")
     val close = named("include_feed_img_close", "ImageView")?.safe(w)
-    if (if (entered) pager != null || close != null else pager != null && find("imagebrowser_iv_switcher", pager).any {
-            it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") }
-        }) {
-        // Only these image labels supply index/count facts. Other text
-        // does not decide the image identity, close control or viewport.
-        val indexNode = named("include_feed_tv_index")
+    val indexNode = named("include_feed_tv_index")
+    val switchers = pager?.let { find("imagebrowser_iv_switcher", it) }.orEmpty()
+    if (if (entered) close != null || indexNode != null || switchers.isNotEmpty()
+        else switchers.any { it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") } }) {
         val countNode = if (facts) named("include_feed_tv_comment") else null
         val likeNode = if (facts) named("include_feed_tv_like") else null
         val bodyNode = if (facts) named("include_feed_text") else null
@@ -156,8 +154,7 @@ internal fun executeImageDetail(
         return changed
     }
 
-    fun confirm(after: Long, comments: Boolean): Result? {
-        var boundary = after
+    fun confirm(comments: Boolean): Result? {
         val reason = if (comments) "COMMENT_ENTRY_UNCONFIRMED" else "SOURCE_RETURN_UNCONFIRMED"
         while (!Thread.currentThread().isInterrupted) {
             val observed = currentChange()
@@ -179,13 +176,8 @@ internal fun executeImageDetail(
                     }
                 }
             } finally { root?.recycle() }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!waitForChange(boundary, reason))
+            if (!waitForChange(observed, reason))
                 return Result(Status.CANCELLED, false, "WAIT_ENDED")
-            boundary = currentChange()
         }
         return Result(Status.CANCELLED, false, "INTERRUPTED")
     }
@@ -236,12 +228,11 @@ internal fun executeImageDetail(
                     fun finish(target: Rect): Result {
                         retire()
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        val before = currentChange()
                         val status = gestureTool.tap(service, page, target)
                         if (status != GestureStatus.COMPLETED)
                             return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
                         release()
-                        return confirm(before, comments = false)
+                        return confirm(comments = false)
                             ?: fault("DYNAMIC_EXECUTION_UNCONFIRMED")
                     }
                     if ((surface.kind == ReadingKind.IMAGE && surface.imageCountUnknown()) ||
@@ -254,10 +245,7 @@ internal fun executeImageDetail(
                         if (surface.imageCountUnknown()) RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
                         return finish(close)
                     }
-                    if (surface.kind != kind) {
-                        // The existing comment surface may be reached by a manual transition.
-                        return if (surface.kind == ReadingKind.IMAGE_COMMENTS) null else scopeLeft(false)
-                    }
+                    if (kind == ReadingKind.IMAGE && surface.kind == ReadingKind.IMAGE_COMMENTS) return null
                     if (content == null) {
                         val native = DynamicText.nativeCounts(surface.body, surface.comments)
                         val facts = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
@@ -330,11 +318,10 @@ internal fun executeImageDetail(
                         if (atBoundary) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$horizontal; completed=$completed; planned=$planned")
                         RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$kind; completed=$completed; planned=$planned; bottom=${surface.bottom}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (comment != null) {
-                            val before = currentChange()
                             val status = gestureTool.tap(service, page, comment)
                             if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
                             release()
-                            confirm(before, comments = true)?.let { return it }
+                            confirm(comments = true)?.let { return it }
                             return null
                         }
                         return finish(requireNotNull(surface.close))

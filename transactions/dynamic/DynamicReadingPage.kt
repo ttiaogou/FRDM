@@ -76,7 +76,8 @@ internal object DynamicReadingPage {
                     }
                 }.distinct()
                 val close = toolbars.singleOrNull()?.children()?.firstOrNull()?.takeIf { it.kind("ImageView") }?.safe(w)
-                return ReadingSurface(ReadingKind.VIDEO, close, null)
+                return if (entered == ReadingKind.VIDEO && close == null) null
+                    else ReadingSurface(ReadingKind.VIDEO, close, null)
             }
 
             if (entered == null) readImageDetail()?.let { return it }
