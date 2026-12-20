@@ -48,7 +48,7 @@ internal class HomeRead(private val root: AccessibilityNodeInfo) : AutoCloseable
 }
 
 /** Selected row evidence is local to this viewport, never content history. */
-internal data class DynamicCard(val slot: Int, val bounds: Rect, val projection: Int)
+internal data class DynamicCard(val slot: Int, val bounds: Rect)
 
 internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?) {
     /** The already identified home retains only the controls for this invocation. */
@@ -64,7 +64,7 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
         fun regionsFor(card: DynamicCard): List<Rect>? = try {
             withList(page, bounds, reader, home) { list, viewport, outside ->
                 val row = visibleRows(reader, list, viewport).getOrNull(card.slot)
-                if (row == null || row.bounds != card.bounds || projection(reader, row) != card.projection) null
+                if (row == null || row.bounds != card.bounds) null
                 else safeRegions(row, viewport, outside)
             }
         } catch (_: HomeRead.Unavailable) { null }
@@ -163,13 +163,6 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
             read.children(list).filter { it.visibleRegion() && it.bounds.intersection(viewport) != null }
                 .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
 
-        private fun projection(read: HomeRead, row: AccessibilityNodeInfo): Int =
-            read.walk(row).fold(1) { hash, node ->
-                31 * hash + listOf(node.className?.toString(), node.bounds,
-                    if (node.isClickable && node.kind("TextView") && !node.protected())
-                        node.text?.toString() else null).hashCode()
-            }
-
         private fun safeRegions(row: AccessibilityNodeInfo, viewport: Rect, outside: List<Rect>): List<Rect> {
             val bounds = row.bounds.intersection(viewport) ?: return emptyList()
             if (!row.usable()) return emptyList()
@@ -183,7 +176,7 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
             withList(page, w, read, home) { list, viewport, outside ->
                 val selected = visibleRows(read, list, viewport).withIndex().shuffled(random)
                     .firstOrNull { safeRegions(it.value, viewport, outside).isNotEmpty() }
-                val card = selected?.let { DynamicCard(it.index, it.value.bounds, projection(read, it.value)) }
+                val card = selected?.let { DynamicCard(it.index, it.value.bounds) }
                 val scroll = if (list.isEnabled)
                     uncovered(viewport, outside).maxByOrNull { it.width().toLong() * it.height() } else null
                 DynamicFeed(scroll, card)
