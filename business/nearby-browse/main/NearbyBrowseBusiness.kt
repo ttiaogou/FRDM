@@ -136,7 +136,7 @@ class NearbyBrowseBusiness(
                     NearbyPage.targetRegion(fresh, target)
                 }
                 val visit = if (child.enterProfile(page, target)) child.browsePersonalDynamics(10, ::departureConfirmed) else null
-                val returnResult = if (visit?.status != ProfileVisitTransaction.Status.CANCELLED && visit?.returnedToParent == true) child.returnFromProfile(::departureConfirmed) else null
+                val returnResult = if (visit?.status == ProfileVisitTransaction.Status.COMPLETED && visit.returnedToParent) child.returnFromProfile() else null
                 val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
                 preferProfile = false
                 if (!returned) {
