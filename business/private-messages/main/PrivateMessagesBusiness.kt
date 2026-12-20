@@ -43,9 +43,7 @@ class PrivateMessagesBusiness(
     private val createProfile: (String?) -> ProfileVisitTransaction,
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
     private val createMessage: (MessageTarget) -> MessageTransaction,
-    private val followUps: PrivateReplyFollowUps,
-    @Suppress("UNUSED_PARAMETER") currentChange: () -> Long,
-    @Suppress("UNUSED_PARAMETER") awaitChange: (Long, Long?) -> Boolean
+    private val followUps: PrivateReplyFollowUps
 ) {
     private val configuration = PrivateReplyConfiguration(service)
 
@@ -71,7 +69,6 @@ class PrivateMessagesBusiness(
     }
     private val id = "private-messages"
 
-    @Suppress("DEPRECATION")
     fun execute() {
         var admitted = false
         var complete = false
@@ -351,27 +348,23 @@ class PrivateMessagesBusiness(
             }
             return outcome to false
         }
-        val scope = target.scope
-        val store = followUps
+        if (settings == null) return null
         repeat(2) {
-            val child = run {
-                if (settings == null) return null
-                val progress = reconcileFollowUps(scope, settings)
-                val image = progress.image == PrivateReplyFollowUps.Status.PENDING
-                if (image) {
-                    if (settings.image == 0 && progress.imageAttempt == null) return null
-                    if (progress.imageAttempt == null && settings.resources.size != 1) {
-                        report("IMAGE_RESOURCE_COUNT_UNAVAILABLE", FactNature.FAULT)
-                        return MessageOutcome.FAILED to false
-                    }
-                } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
-                    settings.interception == 0) return null
-                val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
-                    { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
-                    target::matches)
-                else InterceptionTransaction(service, gesture, target::matches)
-                next
-            }
+            val progress = reconcileFollowUps(target.scope, settings)
+            val imagePending = progress.image == PrivateReplyFollowUps.Status.PENDING
+            if (imagePending) {
+                if (settings.image == 0 && progress.imageAttempt == null) return null
+                if (progress.imageAttempt == null && settings.resources.size != 1) {
+                    report("IMAGE_RESOURCE_COUNT_UNAVAILABLE", FactNature.FAULT)
+                    return MessageOutcome.FAILED to false
+                }
+            } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
+                settings.interception == 0) return null
+            val child = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
+                { followUps.reservePrivateImage(target.scope, it) }, { followUps.releasePrivateImage(target.scope, it) },
+                target::matches)
+            else InterceptionTransaction(service, gesture, target::matches)
+
             beforeChild()
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
                 report("FOLLOW_UP_DATA_${failure.code}", FactNature.FAULT)
@@ -382,10 +375,10 @@ class PrivateMessagesBusiness(
             if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt)
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
-                if (image && (settings == null || settings.interception > 0) &&
+                if (image && settings.interception > 0 &&
                     (receipt.status == PrivateFollowUpResult.Status.UNKNOWN || checkpoint != null)) {
                     try {
-                        store.withdrawPrivateFollowUps(scope, image = false, interception = true)
+                        followUps.withdrawPrivateFollowUps(target.scope, image = false, interception = true)
                     } catch (_: ConversationDataException) {
                         report("IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED", FactNature.FAULT)
                     }
@@ -393,7 +386,7 @@ class PrivateMessagesBusiness(
                 return failure(receipt)
             }
             val recorded = try {
-                store.completePrivateFollowUp(scope, image, checkpoint)
+                followUps.completePrivateFollowUp(target.scope, image, checkpoint)
             } catch (_: ConversationDataException) { false }
             if (!recorded) {
                 report("FOLLOW_UP_RECORD_UNCONFIRMED", FactNature.FAULT)
@@ -484,7 +477,6 @@ class PrivateMessagesBusiness(
                              historicalVisit: VisitCheckpoint? = null,
                              rowKey: String = rowKey(row, name, owned),
                              uniqueName: Boolean? = null): Boolean {
-        val historical = historicalVisit != null
         val nameKey = historicalVisit?.nameKey ?: lookupKey(name)
         val existingVisit = historicalVisit ?: run {
             val matches = visits().filter { it.nameKey == nameKey && it.rowKey == rowKey }
@@ -495,7 +487,7 @@ class PrivateMessagesBusiness(
             matches.singleOrNull()
         }
         val taskId = existingVisit?.taskId ?: UUID.randomUUID().toString()
-        RuntimeLog.normal("私聊", "会话目标", "historical=${historical}; rowKey=${rowKey}")
+        RuntimeLog.normal("私聊", "会话目标", "historical=${historicalVisit != null}; rowKey=${rowKey}")
         return try {
             val visit = try {
                 existingVisit ?: data.rememberVisit(
@@ -505,7 +497,7 @@ class PrivateMessagesBusiness(
                 RuntimeLog.fault("私聊", "访问记录", failure.javaClass.simpleName, service)
                 return false
             }
-            val changedHistoricalRow = historical && visit.rowKey != rowKey
+            val changedHistoricalRow = historicalVisit != null && visit.rowKey != rowKey
             val request = MessageRequest(
                 visit.replyTaskId ?: visit.taskId,
                 true

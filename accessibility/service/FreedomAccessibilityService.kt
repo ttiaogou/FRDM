@@ -99,7 +99,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
             createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
-            }, followUps = data, currentChange = ::currentChange, awaitChange = ::awaitChange)
+            }, followUps = data)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
