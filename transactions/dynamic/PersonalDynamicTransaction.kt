@@ -114,9 +114,9 @@ internal class PersonalDynamicTransaction(
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
-    private inline fun <T : Any> awaitControl(onEnded: (String) -> Nothing, read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T> {
-        while (!interrupted()) {
-            val boundary = currentChange()
+    private inline fun <T : Any> readControl(onEnded: (String) -> Nothing, read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T> {
+        if (interrupted()) throw InterruptedException()
+        run {
             val page = service.rootInActiveWindow.owned()
             if (page != null) {
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
@@ -133,11 +133,10 @@ internal class PersonalDynamicTransaction(
                     onEnded("PAGE_DEPARTED")
                 }
             }
-            if (!awaitChange(boundary, null)) break
         }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        RuntimeLog.normal("个人动态", "事务结果", "WAIT_ENDED")
-        onEnded("WAIT_ENDED")
+        report("CONTROL_UNAVAILABLE", "FAULT")
+        onEnded("CONTROL_UNAVAILABLE")
     }
 
     private fun report(reason: String, nature: String) {
@@ -184,7 +183,7 @@ internal class PersonalDynamicTransaction(
         if (interrupted()) return false
         val entering = readingDurationMs == null
         if (entering) {
-            val (page, tab) = awaitControl({ reason -> done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
+            val (page, tab) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
                 parentSurface(root)?.use(::personalDynamicTab)?.takeIf { it.bounds != null && !it.selected }
             }
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
@@ -200,7 +199,7 @@ internal class PersonalDynamicTransaction(
         }
         val observed = currentChange()
         val preferSwipe = random.nextInt(100) < 70
-        val (page, facts) = awaitControl({ reason -> done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
+        val (page, facts) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
             PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
                 when (profileTabSelection(surface)) {
                     true -> Triple(true, false, PersonalFeed.readConfirmed(surface, preferSwipe))
