@@ -345,14 +345,11 @@ internal class ProfileTransaction(
                 if (count != null && count > threshold) {
                     roots.remove(page)
                     page.recycle()
-                    val receipt = PersonalDynamicTransaction(
+                    return@withRoots PersonalDynamicTransaction(
                         service, gestureTool, count, createDetail,
                         currentChange = currentChange, awaitChange = awaitChange,
                         departureConfirmed = departureConfirmed
                     ).execute()
-                    if (receipt == null) report("PROFILE_DYNAMIC_RESULT_UNAVAILABLE", "FAULT")
-                    else report("PROFILE_DYNAMIC_RESULT", "NORMAL", attributes = mapOf("visit_status" to receipt.status.name))
-                    return@withRoots receipt ?: ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false)
                 } else {
                     report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")
                 }
