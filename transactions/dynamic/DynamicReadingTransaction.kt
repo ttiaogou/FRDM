@@ -1,7 +1,8 @@
 package com.freedom.transactions.dynamic
 
 import com.freedom.transactions.page.usable
-import com.freedom.transactions.page.homeList
+import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.interactionControl
@@ -52,25 +53,27 @@ import kotlin.random.Random
 
 /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
 @Suppress("DEPRECATION")
-private fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
-    val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-    return try {
-        val (list, viewport, outside) = homeList(page, owned) ?: return null
-        for (index in (0 until list.childCount).shuffled(random)) {
-            val row = list.getChild(index) ?: continue
-            try {
-                if (row.packageName?.toString() != MOMO || row.windowId != page.windowId ||
-                    !row.isVisibleToUser || !row.isEnabled) continue
-                val bounds = row.bounds.intersection(viewport) ?: continue
-                val regions = dynamicContentRegions(row).mapNotNull { it.intersection(bounds) }
-                    .flatMap { region -> outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } } }
-                    .filter { it.width() > 2 && it.height() > 2 }.distinct()
-                if (regions.isNotEmpty()) return regions
-            } finally { if (row !== page && row !== list) row.recycle() }
-        }
-        null
-    } catch (_: NodeUnavailable) { null }
-    finally { owned.forEach { if (it !== page) it.recycle() } }
+private fun dynamicEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
+    return PageTree.read(page)?.use { tree ->
+        try {
+            val cards = tree.walk(Entry(page, emptyList())).filter {
+                it.node.kind("FrameLayout") && it.node.usable()
+            }.toList().shuffled(random)
+            for (card in cards) {
+                val viewport = card.parents.fold(card.node.bounds.intersection(tree.window)) { region, parent ->
+                    region?.intersection(parent.bounds)
+                } ?: continue
+                val regions = dynamicContentRegions(card.node).mapNotNull { it.intersection(viewport) }
+                if (regions.isEmpty()) continue
+                val outside = overlappingControls(page, card.node, viewport) ?: continue
+                val safe = regions.flatMap { region ->
+                    outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } }
+                }.filter { it.width() > 2 && it.height() > 2 }.distinct()
+                if (safe.isNotEmpty()) return@use safe
+            }
+            null
+        } catch (_: NodeUnavailable) { emptyList() }
+    }
 }
 
 /** Actual content controls of one dynamic card; shared by home and personal dynamic entry. */
@@ -291,13 +294,7 @@ internal class DynamicReadingTransaction(
         val page = readRoot() ?: return waitForNodes(boundary, "ROOT_UNAVAILABLE", done)
         if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft(false))
         if (activeBounds(page) == null) return waitForNodes(boundary, "ACTIVE_BOUNDS_UNAVAILABLE", done)
-        val atSource = sourceMatches(page)
-        val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (entered == null) {
-            if (!atSource) {
-                if (observed != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) done(scopeLeft(false))
-                return waitForNodes(boundary, "SOURCE_UNCONFIRMED", done)
-            }
             val regions = locateRegions(page)
             if (regions == null) {
                 report("ENTRY_TARGET_UNAVAILABLE", "NORMAL")
@@ -308,6 +305,8 @@ internal class DynamicReadingTransaction(
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random), departureConfirmed, done)
         }
+        val atSource = sourceMatches(page)
+        val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (atSource) {
             done(scopeLeft(true))
         }
