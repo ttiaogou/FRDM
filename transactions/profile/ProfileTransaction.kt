@@ -143,10 +143,10 @@ internal fun profileId(surface: ProfileSurface): IdRead {
 internal typealias ProfileOutcome = ProfileVisitTransaction.Outcome
 internal typealias ProfileResult = ProfileVisitTransaction.Result
 
-internal data class PersonalTab(val label: String, val bounds: Rect?, val selected: Boolean) {
-    val count: Int? get() = Regex("""^动态\s*(\d*)$""").matchEntire(label)?.groupValues?.get(1)
+internal data class PersonalTab(val label: String, val bounds: Rect?, val selected: Boolean)
+
+private fun dynamicCount(label: String): Int? = Regex("""^动态\s*(\d*)$""").matchEntire(label)?.groupValues?.get(1)
         ?.let { if (it.isEmpty()) 0 else it.toIntOrNull() }
-}
 
 private fun profileTabTitles(surface: ProfileSurface): Triple<Entry, List<Entry>, List<Entry>>? {
     val (tabs, entries) = surface.tabStructure ?: return null
@@ -248,7 +248,7 @@ internal class ProfileTransaction(
             val page = service.rootInActiveWindow.owned()
             if (page != null) {
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
-                val usable = !otherApplication && nativeActive(page)
+                val usable = page.packageName?.toString() == MOMO
                 if (usable) {
                     val value = read(page)
                     if (value != null) return page to value
@@ -341,7 +341,10 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, count) = awaitControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { profileShell(it)?.use(::personalDynamicTab)?.count }
+                val (page, count) = awaitControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { profileShell(it)?.use { surface ->
+                    profileTabTitles(surface)?.second?.firstOrNull { title -> title.label().startsWith("动态") }
+                        ?.let { title -> dynamicCount(title.label()) }
+                } }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count > threshold) {
@@ -349,7 +352,7 @@ internal class ProfileTransaction(
                     roots.remove(page)
                     page.recycle()
                     val receipt = PersonalDynamicTransaction(
-                        service, gestureTool, count, windowId, { true }, createDetail,
+                        service, gestureTool, count, windowId, createDetail,
                         currentChange = currentChange, awaitChange = awaitChange,
                         departureConfirmed = departureConfirmed
                     ).execute()
