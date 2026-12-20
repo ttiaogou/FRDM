@@ -141,7 +141,7 @@ internal class PersonalDynamicTransaction(
                     val value = read(page)
                     if (value != null) return page to value
                 }
-                val departed = otherApplication || (usable && scopedSurface(page)?.use { true } != true &&
+                val departed = otherApplication || (usable && PageTree.read(page)?.let(::ProfileSurface)?.use { profileTabSelection(it) != null } != true &&
                     (selectedMainTab(page) != null || departureConfirmed(page)))
                 roots.remove(page)
                 page.recycle()
@@ -162,23 +162,11 @@ internal class PersonalDynamicTransaction(
         else RuntimeLog.normal("个人动态", "事务结果", reason)
     }
 
-    private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? {
+    private fun parentSurface(page: AccessibilityNodeInfo): ProfileSurface? {
         val surface = PageTree.read(page)?.let(::ProfileSurface) ?: return null
-        if (profileTabSelection(surface) != null) return surface
+        if (profileTabSelection(surface) == false) return surface
         surface.close()
         return null
-    }
-
-    // A positive profile identity does not prove that its about tab is selected.
-    // An unknown selection is neither a return nor a source.
-    private fun parentSurface(page: AccessibilityNodeInfo): ProfileSurface? {
-        val surface = scopedSurface(page) ?: return null
-        var retained = false
-        try {
-            if (profileTabSelection(surface) != false) return null
-            retained = true
-            return surface
-        } finally { if (!retained) surface.close() }
     }
 
     private fun sourceMatches(page: AccessibilityNodeInfo): Boolean =
@@ -236,17 +224,16 @@ internal class PersonalDynamicTransaction(
         }
         val observed = currentChange()
         val preferSwipe = random.nextInt(100) < 70
-        val (page, surface) = awaitControl({ reason -> done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
-            scopedSurface(root)?.let { candidate ->
-                if (profileTabSelection(candidate) == true || (!entering && profileTabSelection(candidate) == false)) candidate
-                else { candidate.close(); null }
+        val (page, facts) = awaitControl({ reason -> done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
+            PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
+                when (profileTabSelection(surface)) {
+                    true -> Triple(true, false, PersonalFeed.readConfirmed(surface, preferSwipe))
+                    false -> if (!entering) Triple(false, true, null) else null
+                    null -> null
+                }
             }
         }
-        val (selectedTab, returnedToProfile, list) = surface.use {
-            val selected = profileTabSelection(it)
-            Triple(selected, selected == false,
-                if (selected == true) PersonalFeed.readConfirmed(it, preferSwipe) else null)
-        }
+        val (selectedTab, returnedToProfile, list) = facts
         run {
             if (selectedTab != true) {
                 time.pause(clock())
@@ -326,7 +313,7 @@ internal class PersonalDynamicTransaction(
     private fun finish(): ProfileVisitTransaction.VisitResult? {
         if (interrupted()) throw InterruptedException()
         val (current, destination) = awaitControl({ reason -> return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { root ->
-            scopedSurface(root)?.use {
+            PageTree.read(root)?.let(::ProfileSurface)?.use {
                 when (profileTabSelection(it)) {
                     false -> true to null
                     true -> profileAboutTab(it)?.let { bounds -> false to bounds }
