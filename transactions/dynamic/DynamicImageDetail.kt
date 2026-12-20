@@ -102,9 +102,6 @@ internal fun ReadingNodes.readImageDetail(): ReadingSurface? {
 
 private fun ReadingSurface.imageCountUnknown() = images == null || images <= 0
 
-private fun ReadingSurface.imageReadingPlan(random: Random) =
-    ReadingPolicy.imagePlan(images, position, random)
-
 private fun ReadingSurface.atImageBoundary(direction: ImageDirection): Boolean {
     val pos = position
     return images == 1 || (pos != null &&
@@ -137,10 +134,9 @@ internal fun executeImageDetail(
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean
 ): DynamicDetailTransaction.Result {
-    fun cancelled(reason: String) = DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, reason)
     fun unknown(reason: String, fault: Boolean = false): DynamicDetailTransaction.Result {
         if (fault) RuntimeLog.fault("动态详情", "事务结果", reason, service)
-        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, reason)
+        return detailUnknown(reason)
     }
 
     // Null is only the successful transition from image to comments.
@@ -166,19 +162,16 @@ internal fun executeImageDetail(
                 fun release() { if (!released) { page?.recycle(); released = true } }
                 fun waitFor(reason: String): Boolean {
                     release()
-                    RuntimeLog.normal("动态详情", "节点等待", reason)
-                    val changed = awaitChange(boundary, null)
-                    if (!changed && Thread.currentThread().isInterrupted) throw InterruptedException()
-                    return changed
+                    return waitDetailChange(awaitChange, boundary, reason)
                 }
                 try {
                     if (page == null) {
-                        if (!waitFor("ROOT_UNAVAILABLE")) return cancelled("WAIT_ENDED")
+                        if (!waitFor("ROOT_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
                         continue
                     }
                     if (page.packageName?.toString()?.let { it != MOMO } == true) return detailScopeLeft(false)
                     if (activeBounds(page) == null) {
-                        if (!waitFor("ACTIVE_BOUNDS_UNAVAILABLE")) return cancelled("WAIT_ENDED")
+                        if (!waitFor("ACTIVE_BOUNDS_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
                         continue
                     }
                     if (sourceMatches(page)) return detailScopeLeft(true)
@@ -186,7 +179,7 @@ internal fun executeImageDetail(
                     if (surface == null || !detailOwns(ReadingKind.IMAGE, surface)) {
                         if (surface != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
                             return detailScopeLeft(false)
-                        if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return cancelled("WAIT_ENDED")
+                        if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return detailCancelled("WAIT_ENDED")
                         continue
                     }
                     fun finish(target: Rect): DynamicDetailTransaction.Result {
@@ -198,7 +191,7 @@ internal fun executeImageDetail(
                         (kind == ReadingKind.IMAGE_COMMENTS && surface.kind == ReadingKind.IMAGE)) {
                         val close = surface.close
                         if (close == null) {
-                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return cancelled("WAIT_ENDED")
+                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
                             continue
                         }
                         if (surface.imageCountUnknown()) RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
@@ -214,11 +207,11 @@ internal fun executeImageDetail(
                         val richness = ReadingPolicy.assess(facts)
                         content = facts
                         initial = richness
-                        if (Thread.currentThread().isInterrupted) return cancelled("INTERRUPTED")
+                        if (Thread.currentThread().isInterrupted) return detailCancelled("INTERRUPTED")
                         started = clock()
                         if (kind == ReadingKind.IMAGE) {
                             readComments = richness.readComments
-                            val plan = surface.imageReadingPlan(random) ?: return unknown("DYNAMIC_EXECUTION_UNCONFIRMED", true)
+                            val plan = ReadingPolicy.imagePlan(surface.images, surface.position, random) ?: return unknown("DYNAMIC_EXECUTION_UNCONFIRMED", true)
                             planned = plan.targetImages - 1
                             direction = plan.direction
                             deadline = started + plan.totalMs
@@ -259,7 +252,7 @@ internal fun executeImageDetail(
                             }
                         }
                     }
-                    if (Thread.currentThread().isInterrupted) return cancelled("INTERRUPTED")
+                    if (Thread.currentThread().isInterrupted) return detailCancelled("INTERRUPTED")
                     val actualNow = clock()
                     val remaining = minOf(interval - (actualNow - since), deadline - actualNow)
                     if (remaining > 0L) {
@@ -274,7 +267,7 @@ internal fun executeImageDetail(
                         retire()
                         val comment = if (kind == ReadingKind.IMAGE && readComments) surface.commentControl else null
                         if (comment == null && surface.close == null) {
-                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return cancelled("WAIT_ENDED")
+                            if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
                             continue
                         }
                         if (atBoundary) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$horizontal; completed=$completed; planned=$planned")
@@ -292,7 +285,7 @@ internal fun executeImageDetail(
                     }
                     val viewport = surface.viewport
                     if (viewport == null) {
-                        if (!waitFor("READING_VIEWPORT_UNAVAILABLE")) return cancelled("WAIT_ENDED")
+                        if (!waitFor("READING_VIEWPORT_UNAVAILABLE")) return detailCancelled("WAIT_ENDED")
                         continue
                     }
                     since = clock()
@@ -306,7 +299,7 @@ internal fun executeImageDetail(
                     RuntimeLog.normal("动态详情", "动作推进", "direction=${horizontal ?: "UP"}; completed=$completed; planned=$planned; actionElapsedMs=${clock() - since}; elapsedMs=${clock() - started}")
                 } finally { release() }
             }
-            return cancelled("INTERRUPTED")
+            return detailCancelled("INTERRUPTED")
         } finally { retire() }
     }
     return readStage(ReadingKind.IMAGE) ?: readStage(ReadingKind.IMAGE_COMMENTS)
