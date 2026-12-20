@@ -36,21 +36,6 @@ internal class PersonalFeed(
     val end: Boolean
 ) {
     companion object {
-        private fun source(page: AccessibilityNodeInfo): ProfileSurface? {
-            val surface = PageTree.read(page)?.let(::ProfileSurface) ?: return null
-            var retained = false
-            try {
-                if (profileTabSelection(surface) != true) return null
-                retained = true
-                return surface
-            } finally { if (!retained) surface.close() }
-        }
-
-        fun matches(page: AccessibilityNodeInfo): Boolean = source(page)?.use { true } == true
-
-        fun read(page: AccessibilityNodeInfo, preferSwipe: Boolean = false): PersonalFeed? =
-            source(page)?.use { readConfirmed(it, preferSwipe) }
-
         fun readConfirmed(surface: ProfileSurface, preferSwipe: Boolean): PersonalFeed? {
             val tree = surface.tree
             val pager = tree.find("pagertabcontent")?.singleOrNull {
