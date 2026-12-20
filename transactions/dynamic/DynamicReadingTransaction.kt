@@ -122,7 +122,7 @@ internal fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
     finally { owned.forEach { if (it !== row) it.recycle() } }
 }
 
-/** A direct caller supplies target locators and its real stop condition, not page samples. */
+/** Caller supplies selected regions, or lets the detail transaction locate one entry. */
 interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
@@ -167,7 +167,10 @@ internal class DynamicReadingTransaction(
             try {
                 if (entry.packageName?.toString() != MOMO) return detailScopeLeft(false)
                 val targets = regions ?: dynamicEntryRegions(entry, random)
-                if (targets == null) return Result(Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE")
+                if (targets == null) {
+                    RuntimeLog.normal("动态详情", "事务结果", "ENTRY_TARGET_UNAVAILABLE")
+                    return Result(Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE")
+                }
                 if (targets.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE")
                 RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
                 val status = gestureTool.tap(service, entry, targets.random(random))

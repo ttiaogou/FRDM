@@ -178,8 +178,10 @@ internal fun executeImageDetail(
                     }
                 }
             } finally { tree.close() }
-        } catch (_: NodeUnavailable) { } finally { page?.recycle() }
-        return fault("READING_NODE_UNAVAILABLE")
+            return fault("READING_NODE_UNAVAILABLE")
+        } catch (_: NodeUnavailable) {
+            return fault("READING_NODE_UNAVAILABLE")
+        } finally { page?.recycle() }
     }
 
     var plan: com.freedom.reading.ReadingPlan? = null
@@ -242,7 +244,7 @@ internal fun executeImageDetail(
                             val status = gestureTool.tap(service, page, close)
                             if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_RETURN_" + status.name)
                             RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
-                                return Result(Status.COMPLETED, true)
+                            return Result(Status.COMPLETED, true)
                         }
                     } else if (region != null && list.node.isEnabled) {
                         val now = clock()
@@ -255,8 +257,10 @@ internal fun executeImageDetail(
                     }
                 }
             } finally { tree.close() }
-        } catch (_: NodeUnavailable) { } finally { page?.recycle() }
-        return fault("READING_NODE_UNAVAILABLE")
+            return fault("READING_NODE_UNAVAILABLE")
+        } catch (_: NodeUnavailable) {
+            return fault("READING_NODE_UNAVAILABLE")
+        } finally { page?.recycle() }
     }
     return Result(Status.CANCELLED, false, "INTERRUPTED")
 }
