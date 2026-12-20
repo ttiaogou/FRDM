@@ -41,7 +41,7 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import kotlin.random.Random
 
-/** A direct caller supplies selected regions and the return destination. */
+/** A direct caller supplies selected regions. */
 interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
@@ -53,16 +53,14 @@ fun createDynamicDetailTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
     ocr: com.freedom.ocr.OcrRecognition?,
-    sourceMatches: (AccessibilityNodeInfo) -> Boolean,
     regions: List<Rect>,
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, regions)
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), regions)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val text: DynamicText,
-    private val sourceMatches: (AccessibilityNodeInfo) -> Boolean,
     private val regions: List<Rect>,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
@@ -70,7 +68,6 @@ internal class DynamicReadingTransaction(
 ) : DynamicDetailTransaction {
 
     private data class Turn(val direction: ImageDirection? = null)
-    private var entered = false
     private var phase: ReadingKind? = null
     private var started = 0L
     private var deadline = 0L
@@ -121,6 +118,14 @@ internal class DynamicReadingTransaction(
                 RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
                 return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
             }
+            val page = readRoot() ?: return failed("ROOT_UNAVAILABLE")
+            if (page.packageName?.toString() != MOMO) return scopeLeft()
+            if (regions.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE")
+            RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
+            val status = gestureTool.tap(service, page, regions.random(random))
+            if (status != GestureStatus.COMPLETED) return failed("DYNAMIC_ENTRY_" + status.name)
+            roots.remove(page)
+            page.recycle()
             while (true) {
                 val delay = try { advance { result -> return result } } finally {
                     roots.forEach { it.recycle() }
@@ -149,11 +154,6 @@ internal class DynamicReadingTransaction(
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         val page = readRoot() ?: return pageUnconfirmed("ROOT_UNAVAILABLE")
         if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft())
-        if (!entered) {
-            if (regions.isEmpty()) return null
-            RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
-            return enter(page, regions.random(random))
-        }
         val surface = DynamicReadingPage.read(page) ?: return pageUnconfirmed("DETAIL_SURFACE_UNCONFIRMED")
         if (surface.kind == ReadingKind.VIDEO) {
             if (surface.close == null) return pageUnconfirmed("RETURN_CONTROL_UNAVAILABLE")
@@ -370,13 +370,6 @@ internal class DynamicReadingTransaction(
         return 0L
     }
 
-    private fun enter(page: AccessibilityNodeInfo, region: Rect): Long? {
-        val status = gestureTool.tap(service, page, region)
-        if (status != GestureStatus.COMPLETED) return pageUnconfirmed("DYNAMIC_ENTRY_" + status.name)
-        entered = true
-        return 0L
-    }
-
     private fun swipeImage(page: AccessibilityNodeInfo, viewport: Rect,
                            direction: HorizontalPagingDirection): Long? {
         val coordinates = gestureTool.coordinates() ?: return pageUnconfirmed("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
@@ -405,14 +398,14 @@ internal class DynamicReadingTransaction(
             report(reason, "FAULT")
             return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, reason)
         }
-        val returned = readRoot()?.let(sourceMatches) == true
-        if (!returned) {
-            report("SOURCE_RETURN_UNCONFIRMED", "FAULT")
-            return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, "SOURCE_RETURN_UNCONFIRMED")
-        }
         if (interrupted()) throw InterruptedException()
-        RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
+        RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
         return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, true)
+    }
+
+    private fun failed(code: String): DynamicDetailTransaction.Result {
+        report(code, "FAULT")
+        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, code)
     }
 
     private fun pageUnconfirmed(code: String): Long? {
