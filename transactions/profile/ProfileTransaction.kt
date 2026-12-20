@@ -185,7 +185,7 @@ fun createProfileVisitTransaction(
     gestureTool: GestureApi,
     origin: (AccessibilityNodeInfo) -> Boolean,
     locate: (AccessibilityNodeInfo) -> Rect?,
-    createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    createDetail: ((AccessibilityNodeInfo) -> Boolean, List<Rect>) -> DynamicDetailTransaction,
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean
 ): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, origin, locate, createDetail = createDetail, currentChange = currentChange, awaitChange = awaitChange)
@@ -198,7 +198,7 @@ internal class ProfileTransaction(
     private val origin: (AccessibilityNodeInfo) -> Boolean,
     private val avatar: (AccessibilityNodeInfo) -> Rect?,
     private val expectedId: String? = null,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, (AccessibilityNodeInfo) -> List<Rect>?) -> DynamicDetailTransaction,
+    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, List<Rect>) -> DynamicDetailTransaction,
 
 
     private val onCapturedIdentity: (String) -> Unit = {},
