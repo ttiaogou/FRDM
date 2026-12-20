@@ -207,7 +207,7 @@ object MomoMessages {
             val lists = listEvidence.map { it.node }.distinct()
             if (lists.isEmpty()) return@use result(ObservationStatus.NOT_CHAT)
             if (requireLatest) {
-                val list = lists.singleOrNull() ?: return@use result(ObservationStatus.NO_UNIQUE_LIST)
+                val list = lists.singleOrNull { it.isVisibleToUser } ?: return@use result(ObservationStatus.NO_UNIQUE_LIST)
                 val actions = list.actionList
                 if (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } ||
                     (actions.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD } && list.isScrollable))

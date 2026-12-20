@@ -296,7 +296,7 @@ class PrivateMessagesBusiness(
                     data.bindVisit(visit, contact)
                     val region = selected.row.target ?: return@visitWork MessageOutcome.RETRYABLE to false
                     if (gesture.tap(service, inbox.page, region) != GestureStatus.COMPLETED)
-                        return@visitWork MessageOutcome.RETRYABLE to false
+                        return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                 } else {
                     val avatar = selected.row.avatarRegion ?: run {
                         report("PROFILE_AVATAR_UNAVAILABLE", FactNature.FAULT)
@@ -309,8 +309,13 @@ class PrivateMessagesBusiness(
                     if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
                         return@visitWork MessageOutcome.CANCELLED to false
                     contact = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
-                    data.bindVisit(visit, contact)
-                    data.rememberIdentity(visit.platform, selected.hint.name, contact)
+                    try {
+                        data.bindVisit(visit, contact)
+                        data.rememberIdentity(visit.platform, selected.hint.name, contact)
+                    } catch (_: RuntimeException) {
+                        report("IDENTITY_BINDING_UNCONFIRMED", FactNature.FAULT)
+                        return@visitWork MessageOutcome.RETRYABLE to false
+                    }
                     val dynamics = profile.browsePersonalDynamics(10) { selectedMainTab(it) != null || Inbox.matches(it) }
                     if (dynamics.reason == "DYNAMIC_SCOPE_LEFT") return false
                     if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
@@ -331,7 +336,7 @@ class PrivateMessagesBusiness(
                             return@visitWork MessageOutcome.RETRYABLE to false
                         }
                         if (gesture.tap(service, fresh, region) != GestureStatus.COMPLETED)
-                            return@visitWork MessageOutcome.RETRYABLE to false
+                            return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                     } finally { fresh.recycle() }
                 }
                 val child = createConversation(ConversationEntry(selected.hint.name, contact))
