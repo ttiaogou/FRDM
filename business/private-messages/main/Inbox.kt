@@ -95,7 +95,7 @@ internal class Inbox(
     val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
     fun uniqueNickname(nickname: String) = rows.count { it.hint.name == nickname } == 1
     // Direction uses visible unread evidence, not click eligibility or history coverage.
-    val readBoundary get() = !hasPrivateUnread
+    val readBoundary get() = !hasPrivateUnread && !anonymous
     val position by lazy { rows.map { it.hint to it.bounds } }
     val signature by lazy {
         listOf(listBounds, forward, backward,

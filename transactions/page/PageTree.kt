@@ -168,7 +168,7 @@ fun <T> walkNodes(
     release: (T) -> Unit = {},
     proceed: () -> Boolean = { true },
     failure: () -> RuntimeException = { NodeUnavailable() },
-    child: (T, Int) -> T
+    child: (T, Int) -> T?
 ): Sequence<T> = sequence {
     val stack = ArrayDeque<Pair<T, Iterator<Int>>>()
     var current = scope
@@ -184,10 +184,16 @@ fun <T> walkNodes(
                 retained = false
                 release(current)
             }
-            while (stack.isNotEmpty() && !stack.last().second.hasNext()) release(stack.removeLast().first)
-            if (stack.isEmpty() || !proceed()) break
-            val (parent, indices) = stack.last()
-            current = child(parent, indices.next())
+            var next: T? = null
+            while (stack.isNotEmpty() && proceed()) {
+                val (parent, indices) = stack.last()
+                if (!indices.hasNext()) release(stack.removeLast().first)
+                else {
+                    next = child(parent, indices.next())
+                    if (next != null) break
+                }
+            }
+            current = next ?: break
             retained = true
         }
     } finally {
