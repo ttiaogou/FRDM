@@ -17,7 +17,7 @@ internal object MomoComposer {
         var retained: AccessibilityNodeInfo? = null
         try {
             val editor = editors.singleOrNull() ?: return null
-            if (!editor.isVisibleToUser || !editor.isEnabled || !editor.isEditable || editor.isPassword) return null
+            if (!editor.isVisibleToUser) return null
             retained = editor
             return editor
         } finally { editors.forEach { if (it !== retained) it.recycle() } }
