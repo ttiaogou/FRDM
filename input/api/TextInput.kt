@@ -15,7 +15,7 @@ enum class InputStatus {
     READ_UNAVAILABLE
 }
 
-/** Last verified prefix length is historical evidence, not proof that it is still visible. */
+/** Last verified UTF-16 prefix length from initial or final readback, not intermediate write progress. */
 data class InputResult(
     val status: InputStatus,
     val confirmedUtf16Length: Int = 0,
