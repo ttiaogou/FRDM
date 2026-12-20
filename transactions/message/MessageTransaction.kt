@@ -10,7 +10,6 @@ import android.graphics.Rect
 import android.os.Build
 import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.MOMO
-import com.freedom.transactions.page.selectedMainTab
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
 import com.freedom.gesture.api.*
@@ -28,10 +27,10 @@ interface MessageTarget {
     /** The selected conversation as a safe message target, not just page structure. */
     fun matches(page: AccessibilityNodeInfo): Boolean
 
-    fun departureConfirmed(page: AccessibilityNodeInfo): Boolean
+    /** Used by private follow-up transactions, not message execution. */
 
-    /** Null when the target does not match; otherwise the actual latest-position fact. */
-    fun latestPosition(page: AccessibilityNodeInfo): Boolean?
+    /** Actual latest-position fact. */
+    fun latestPosition(page: AccessibilityNodeInfo): Boolean
 }
 
 class MessageRequest(
@@ -101,10 +100,8 @@ fun createMessageTransaction(
     ai: AiReplyGenerator,
     data: ConversationReplies,
     ocr: OcrRecognition,
-    target: MessageTarget,
-    currentChange: () -> Long,
-    awaitChange: (Long) -> Boolean
-): MessageTransaction = MessageTransactionImpl(service, gestureTool, input, ai, data, ocr, target, currentChange, awaitChange)
+    target: MessageTarget
+): MessageTransaction = MessageTransactionImpl(service, gestureTool, input, ai, data, ocr, target)
 
 internal class MessageTransactionImpl(
     private val service: AccessibilityService,
@@ -113,9 +110,7 @@ internal class MessageTransactionImpl(
     private val ai: AiReplyGenerator,
     private val data: ConversationReplies,
     private val ocr: OcrRecognition,
-    private val target: MessageTarget,
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long) -> Boolean
+    private val target: MessageTarget
 ) : MessageTransaction {
     private val scope = target.scope
 
@@ -155,29 +150,6 @@ internal class MessageTransactionImpl(
         return service.rootInActiveWindow?.also { currentRoot = it }
     }
 
-    /** Wait only for native changes when this step has no usable node. */
-    private inline fun <T : Any> awaitNode(onEnded: (String) -> Nothing, resolve: (AccessibilityNodeInfo) -> T?): T {
-        while (active()) {
-            val boundary = currentChange()
-            val page = readRoot()
-            if (page != null) {
-                if (activeBounds(page) != null) {
-                    resolve(page)?.let { return it }
-                }
-                if (page.packageName?.toString()?.let { it != MOMO } == true || (activeBounds(page) != null && (selectedMainTab(page) != null || target.departureConfirmed(page)))) {
-                    RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED")
-                    releaseRoot()
-                    onEnded("PAGE_DEPARTED")
-                }
-            }
-            releaseRoot()
-            if (!awaitChange(boundary)) break
-        }
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        RuntimeLog.normal("消息", "事务结果", "WAIT_ENDED")
-        onEnded("WAIT_ENDED")
-    }
-
     /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
     @Suppress("DEPRECATION")
     private fun observeMessages(
@@ -196,7 +168,7 @@ internal class MessageTransactionImpl(
         val windowId = page.windowId
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds)
         return captureNative(service, windowId, windowBounds,
-            { activeBounds(page) == windowBounds },
+            { Build.VERSION.SDK_INT >= 34 || activeBounds(page) == windowBounds },
             { 2_000L }, { source, _ -> complete(null, source) },
             { complete(null, windowBounds) },
             { _ -> complete(null, windowBounds) }
@@ -251,32 +223,26 @@ internal class MessageTransactionImpl(
         try {
             result = run execution@{
                 var existing = data.task(scope, taskId)
-                if (existing?.state == TaskState.INTERCEPTED) {
-                    RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
-                    return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
-                }
-                if (existing?.state == TaskState.SEND_UNKNOWN) return@execution MessageResult(MessageOutcome.HISTORICAL_SEND_UNKNOWN, "HISTORICAL_SEND_UNKNOWN").also {
-                    RuntimeLog.normal("消息", "任务状态", it.reason)
-                }
                 var continuedTaskId: String? = null
-                if (existing?.state == TaskState.COMPLETED || existing?.safetyTerminal == true) {
-                    val terminal = checkNotNull(existing)
-                    if (data.hasPendingReply(scope, taskId)) {
-                        continuedTaskId = taskId
-                        taskId = UUID.randomUUID().toString()
-                        existing = null
-                    } else {
-                        RuntimeLog.normal("消息", "任务状态", if (terminal.safetyTerminal) "DURABLE_SAFETY_REJECTION" else "DURABLE_COMPLETION")
-                        return@execution if (terminal.safetyTerminal)
-                            MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
-                        else MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", terminal.segments.size)
-                    }
+                if (existing != null && existing.state != TaskState.INTERCEPTED &&
+                    existing.state != TaskState.SEND_UNKNOWN &&
+                    (existing.state == TaskState.COMPLETED || existing.safetyTerminal) &&
+                    data.hasPendingReply(scope, taskId)) {
+                    continuedTaskId = taskId
+                    taskId = UUID.randomUUID().toString()
+                    existing = null
                 }
                 val freshIntake = existing == null && continuedTaskId == null
-                val initial = if (existing?.segments?.isNotEmpty() == true) null else {
-                    val observed = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (target.latestPosition(page) != true) null
-                        else observeMessages(page).takeIf { it.listBounds != null }
+                val initial = if (existing != null && (existing.state != TaskState.PENDING ||
+                    existing.safetyTerminal || existing.segments.isNotEmpty())) null else {
+                    val page = readRoot()
+                    val observed = page?.takeIf {
+                        it.packageName?.toString() == MOMO && target.matches(it) && target.latestPosition(it)
+                    }?.let(::observeMessages)?.takeIf { it.listBounds != null }
+                    if (observed == null) {
+                        if (!active()) throw InterruptedException()
+                        RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
+                        return@execution MessageResult(MessageOutcome.FAILED, "MESSAGE_INTAKE_UNAVAILABLE", confirmedCount)
                     }
                     frame(taskId, freshIntake, observed)
                         ?: return@execution MessageResult(MessageOutcome.FAILED, "FRAME_ALIGNMENT_REJECTED")
@@ -321,23 +287,26 @@ internal class MessageTransactionImpl(
                     val enqueued = data.enqueue(ReplyRequest(scope, taskId, selectedTargets), continuedTaskId)
                     existing = enqueued
                     taskId = enqueued.request.taskId
-                    if (enqueued.state == TaskState.SEND_UNKNOWN) return@execution MessageResult(MessageOutcome.HISTORICAL_SEND_UNKNOWN, "HISTORICAL_SEND_UNKNOWN").also {
-                    RuntimeLog.normal("消息", "任务状态", it.reason)
                 }
-                    if (enqueued.state == TaskState.INTERCEPTED) {
+                val task = checkNotNull(existing)
+                when {
+                    task.state == TaskState.INTERCEPTED -> {
                         RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_INTERCEPTION_TERMINATION")
                     }
-                    if (enqueued.safetyTerminal) {
+                    task.state == TaskState.SEND_UNKNOWN -> {
+                        RuntimeLog.normal("消息", "任务状态", "HISTORICAL_SEND_UNKNOWN")
+                        return@execution MessageResult(MessageOutcome.HISTORICAL_SEND_UNKNOWN, "HISTORICAL_SEND_UNKNOWN")
+                    }
+                    task.safetyTerminal -> {
                         RuntimeLog.normal("消息", "任务状态", "DURABLE_SAFETY_REJECTION")
                         return@execution MessageResult(MessageOutcome.NO_REPLY, "DURABLE_SAFETY_REJECTION")
                     }
-                    if (enqueued.state == TaskState.COMPLETED) {
+                    task.state == TaskState.COMPLETED -> {
                         RuntimeLog.normal("消息", "任务状态", "DURABLE_COMPLETION")
-                        return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", enqueued.segments.size)
+                        return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
                     }
                 }
-                val task = checkNotNull(existing)
                 confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
                 if (!active()) {
                     RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
@@ -387,40 +356,41 @@ internal class MessageTransactionImpl(
                     else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
                     val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
                         else ReplyTask.Generation.REMOTE
-                    val draft = decision.draft
-                        .lines()
-                        .filter { it.isNotBlank() }
-                        .map { it.trim() }
-                    segments = data
-                        .prepare(
-                            scope, taskId, draft, generation = generation
-                        ).segments
+                    val draft = decision.draft.lines().map(String::trim).filter(String::isNotEmpty)
+                    segments = data.prepare(scope, taskId, draft, generation = generation).segments
                 }
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val entered = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (!target.matches(page)) null
-                        else MomoComposer.resolveEditor(page)?.let { editor ->
-                            try {
-                                RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                                input.enter(editor, text).also { result ->
-                                    val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
-                                        (result.detail?.let { "; detail=$it" } ?: "")
-                                    if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
-                                    else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
-                                }
-                            } finally { editor.recycle() }
-                        }
+                    val inputPage = readRoot()
+                    val editor = inputPage?.takeIf { it.packageName?.toString() == MOMO && target.matches(it) }
+                        ?.let(MomoComposer::resolveEditor)
+                    if (editor == null) {
+                        if (!active()) throw InterruptedException()
+                        RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE", service)
+                        return@execution MessageResult(MessageOutcome.FAILED, "INPUT_CONTROL_UNAVAILABLE", confirmedCount)
                     }
+                    val entered = try {
+                        RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
+                        input.enter(editor, text).also { result ->
+                            val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
+                                (result.detail?.let { "; detail=$it" } ?: "")
+                            if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED)
+                                RuntimeLog.normal("文本输入", "输入结果", inputFact)
+                            else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
+                        }
+                    } finally { editor.recycle() }
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
-                    val button = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (!target.matches(page)) null
-                        else MomoComposer.resolveSend(page)
+                    val ready = readRoot()
+                    val button = ready?.takeIf { it.packageName?.toString() == MOMO && target.matches(it) }
+                        ?.let(MomoComposer::resolveSend)
+                    if (ready == null || button == null) {
+                        if (!active()) throw InterruptedException()
+                        RuntimeLog.fault("消息", "发送目标", "SEND_CONTROL_UNAVAILABLE", service)
+                        return@execution MessageResult(MessageOutcome.FAILED, "SEND_CONTROL_UNAVAILABLE", confirmedCount)
                     }
-                    val ready = checkNotNull(currentRoot)
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: run {
                         RuntimeLog.fault("消息", "执行目标", "OUTGOING_NODE_ID_UNAVAILABLE", service)
@@ -435,7 +405,6 @@ internal class MessageTransactionImpl(
                         RuntimeLog.fault("数据", "发送前事实保存", "STORAGE_UNCONFIRMED", service)
                         return@execution MessageResult(MessageOutcome.FAILED, "STORAGE_UNCONFIRMED", confirmedCount)
                     }
-                    val boundary = currentChange()
                     pendingSend = true
                     val gesture = gestureTool.tap(service, ready, button, requestId = action,
                         durationMs = Random.nextLong(80, 121), description = "message-send")
@@ -443,7 +412,7 @@ internal class MessageTransactionImpl(
                         recordNotSent(index, action)
                         return@execution MessageResult(MessageOutcome.FAILED, "NOT_DISPATCHED", confirmedCount)
                     }
-                    verifyActualSend(previous, boundary, confirmedCount)?.let {
+                    verifyActualSend(previous, confirmedCount)?.let {
                         if (it.outcome != MessageOutcome.SEND_UNKNOWN) recordNotSent(index, action)
                         return@execution it
                     }
@@ -497,34 +466,21 @@ internal class MessageTransactionImpl(
     /** Null means a new native outgoing node confirmed send. */
     private fun verifyActualSend(
         previous: Set<String>,
-        boundary: Long,
         confirmedCount: Int
     ): MessageResult? {
-        var change = boundary
-        while (active()) {
-            val observed = currentChange()
-            val page = readRoot()
-            if (page != null && activeBounds(page) != null && target.matches(page)) {
-                if (MessageParser.newOutgoingSendFailed(page, previous)) {
+        if (!active()) throw InterruptedException()
+        val page = readRoot()
+        if (page != null && page.packageName?.toString() == MOMO && target.matches(page)) {
+            when (MessageParser.outgoingSendStatus(page, previous)) {
+                MessageParser.SendStatus.FAILED -> {
                     RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
                     return MessageResult(MessageOutcome.FAILED, "SEND_EXPLICIT_FAILURE", confirmedCount)
                 }
-                if (MessageParser.newOutgoingNodeId(page, previous) != null)
-                    return null
-            } else if (page != null && (page.packageName?.toString()?.let { it != MOMO } == true || (activeBounds(page) != null && (selectedMainTab(page) != null || target.departureConfirmed(page))))) {
-                RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED; SEND_UNCONFIRMED")
-                releaseRoot()
-                return MessageResult(MessageOutcome.SEND_UNKNOWN, "PAGE_DEPARTED", confirmedCount)
+                MessageParser.SendStatus.SUCCESS -> return null
+                MessageParser.SendStatus.UNKNOWN -> Unit
             }
-            releaseRoot()
-            if (observed != change) {
-                change = observed
-                continue
-            }
-            if (!awaitChange(change)) break
         }
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        RuntimeLog.normal("消息", "事务结果", "WAIT_ENDED; SEND_UNCONFIRMED")
+        RuntimeLog.fault("消息", "发送确认", "SEND_UNCONFIRMED", service)
         return MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_UNCONFIRMED", confirmedCount)
     }
 

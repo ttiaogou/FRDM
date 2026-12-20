@@ -381,18 +381,16 @@ class ReceivedGreetingsBusiness(
         }.getOrNull() ?: run { RuntimeLog.fault("招呼", "访问记录", "目标访问记录未取得", service); return false }
         val binding = Binding()
         val changed = existing != null && existing.rowKey != row.rowKey
-        val settings = work.settings
         fun locate(current: GreetingList): GreetingRow? {
             if (changed && current.rows.count { it.nameKey == row.nameKey } != 1) return null
             return current.rows.singleOrNull { it.rowKey == row.rowKey }
-                ?.takeIf { it.target != null && it.targetRegion != null && it.badge.status != Unread.UNKNOWN &&
-                    (existing != null || it.badge.status == row.badge.status && it.rejection(settings) == null) }
+                ?.takeIf { it.target != null && it.targetRegion != null }
         }
         val entry = ConversationEntry(row.name, visit.contactId, GreetingList::matches,
             { current -> GreetingList.selection(current, ::locate) },
             false,
             { contact -> visits.bindVisit(visit, contact); binding.contact = contact },
-            dynamicCountThreshold = if (visit.contactId == null) 10 else null)
+            dynamicCountThreshold = 10)
         val request = MessageRequest(visit.replyTaskId ?: visit.taskId,
             false)
         val child = createConversation(entry)

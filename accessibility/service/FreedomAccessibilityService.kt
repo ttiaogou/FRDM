@@ -93,30 +93,28 @@ class FreedomAccessibilityService : AccessibilityService() {
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
             createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
-                    createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    createDetail = { regions ->
+                        createDynamicDetailTransaction(this, gestures, ocr, regions)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { target ->
-                createMessageTransaction(this, gestures, input, ai, data, ocr, target,
-                    currentChange = ::currentChange, awaitChange = { after -> awaitChange(after) })
+                createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, followUps = data, currentChange = ::currentChange, awaitChange = ::awaitChange)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
-                    createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    createDetail = { regions ->
+                        createDynamicDetailTransaction(this, gestures, ocr, regions)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { target ->
-                createMessageTransaction(this, gestures, input, ai, data, ocr, target,
-                    currentChange = ::currentChange, awaitChange = { after -> awaitChange(after) })
+                createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, currentChange = ::currentChange, awaitChange = ::awaitChange)
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
             createProfile = { source, locate ->
                 createProfileVisitTransaction(this, gestures, source, locate,
-                    createDetail = { parent, regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions, currentChange = ::currentChange, awaitChange = ::awaitChange)
+                    createDetail = { regions ->
+                        createDynamicDetailTransaction(this, gestures, ocr, regions)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,

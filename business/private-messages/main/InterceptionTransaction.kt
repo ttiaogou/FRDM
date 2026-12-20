@@ -13,12 +13,9 @@ import com.freedom.transactions.page.*
 internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
-    private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
-    private val parentDeparted: (AccessibilityNodeInfo) -> Boolean,
+    private val parentMatches: (AccessibilityNodeInfo) -> Boolean
 
 
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
 ) : PrivateFollowUpTransaction {
     private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
 
@@ -41,36 +38,10 @@ internal class InterceptionTransaction(
         val page = service.rootInActiveWindow ?: return null
         var kept = false
         try {
-            if (!active() || !nativeActive(page) || !accept(page) || !active()) return null
+            if (!nativeActive(page) || !accept(page)) return null
             kept = true
             return page.owned()
         } finally { if (!kept) page.recycle() }
-    }
-
-    private inline fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean, onDeparted: (String) -> Nothing): AccessibilityNodeInfo? {
-        var boundary = after
-        while (active()) {
-            val observed = currentChange()
-            val page = service.rootInActiveWindow.owned()
-            if (page != null) {
-                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
-                val usable = !otherApplication && nativeActive(page)
-                if (usable && accept(page)) return page
-                val departed = otherApplication || (usable && (selectedMainTab(page) != null || parentDeparted(page)))
-                roots.remove(page)
-                page.recycle()
-                if (departed) {
-                    onDeparted("PAGE_DEPARTED")
-                }
-            }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!awaitChange(boundary, null)) break
-        }
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        onDeparted("WAIT_ENDED")
     }
 
     private fun click(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?): Boolean {
@@ -81,24 +52,19 @@ internal class InterceptionTransaction(
         return gestureTool.tap(service, page, target) == GestureStatus.COMPLETED
     }
 
-    private inline fun move(page: AccessibilityNodeInfo, noinline locate: (AccessibilityNodeInfo) -> Rect?,
-                     arrived: (AccessibilityNodeInfo) -> Boolean, onDeparted: (String) -> Nothing): AccessibilityNodeInfo? {
-        val boundary = currentChange()
+    private fun move(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?,
+                     arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (!click(page, locate)) return null
         releaseRoots()
-        return awaitPage(boundary, arrived, onDeparted)
+        return readRoot(arrived) ?: run {
+            if (active()) RuntimeLog.fault("拦截", "节点识别", "NEXT_CONTROL_UNAVAILABLE", service)
+            null
+        }
     }
 
-    private fun handBack(page: AccessibilityNodeInfo?,
-                         result: PrivateFollowUpResult = PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
-        val actual = if (!active()) PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED")
-            else if (result.returnedToParent && (page == null || !parentMatches(page) || !nativeActive(page))) {
-                RuntimeLog.fault("拦截", "返回页面", "INTERCEPTION_RETURN_UNCONFIRMED", service)
-                result.copy(status = if (result.status == PrivateFollowUpResult.Status.COMPLETED) PrivateFollowUpResult.Status.UNKNOWN else result.status,
-                    returnedToParent = false)
-            } else result
-        RuntimeLog.normal("拦截", "事务结果", "status=${actual.status}; returned=${actual.returnedToParent}; reason=${actual.reason}")
-        return actual
+    private fun handBack(result: PrivateFollowUpResult = PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
+        RuntimeLog.normal("拦截", "事务结果", "status=${result.status}; returned=${result.returnedToParent}; reason=${result.reason}")
+        return result
     }
 
     private fun finishUnavailable(reason: String): PrivateFollowUpResult {
@@ -108,33 +74,28 @@ internal class InterceptionTransaction(
 
     /** Consume the already obtained action failure without submitting it again. */
     private fun returnUnavailable(reason: String): PrivateFollowUpResult {
-        val page = readRoot()
-        return handBack(page, PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN,
-            page?.let(parentMatches) == true, reason))
+        return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, reason))
     }
-
-    private fun departed(reason: String) = handBack(null,
-        PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, reason))
 
     override fun executeWorker(): PrivateFollowUpResult {
         try {
-            if (!active()) return handBack(null)
+            if (!active()) return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
             val chat = readRoot(parentMatches) ?: run {
                 if (active()) RuntimeLog.fault("拦截", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED", service)
-                return handBack(null, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
+                return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
             }
             if (InterceptionPage.avatar(chat) == null) {
                 if (active()) RuntimeLog.fault("拦截", "入口目标", "INTERCEPTION_ENTRY_UNAVAILABLE", service)
-                return handBack(chat, PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
+                return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
-            var settings = move(chat, { p -> if (parentMatches(p)) InterceptionPage.avatar(p) else null },
-                { InterceptionPage.settings(it) != null }) { return departed(it) }
+            var settings = move(chat, InterceptionPage::avatar,
+                { InterceptionPage.settings(it) != null })
                 ?: return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
             if (InterceptionPage.settingsOn(settings) != true) {
                 var control = move(settings, { p ->
                     if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
-                }, { InterceptionPage.checked(it) != null }) { return departed(it) }
+                }, { InterceptionPage.checked(it) != null })
                     ?: return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
                 if (InterceptionPage.checked(control) == false) {
                     if (!click(control, InterceptionPage::offSwitch))
@@ -147,18 +108,18 @@ internal class InterceptionTransaction(
                     return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 RuntimeLog.normal("拦截", "开关结果", "已开启")
                 settings = move(control, InterceptionPage::dismiss,
-                    { parentMatches(it) || InterceptionPage.settings(it) != null }) { return departed(it) }
+                    { parentMatches(it) || InterceptionPage.settings(it) != null })
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
-                if (parentMatches(settings)) return handBack(settings)
+                if (parentMatches(settings)) return handBack()
                 if (InterceptionPage.settingsOn(settings) == false)
                     return finishUnavailable("INTERCEPTION_DISMISS_NO_PROGRESS")
             }
-            val parent = move(settings, InterceptionPage::back, parentMatches) { return departed(it) }
-                ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
-            return handBack(parent)
+            if (!click(settings, InterceptionPage::back))
+                return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
+            return handBack()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            return handBack(null)
+            return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
         } finally {
             releaseRoots()
         }

@@ -17,10 +17,8 @@ import com.freedom.reading.ReadingPolicy
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.Richness
 import com.freedom.runtimelog.RuntimeLog
-import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.NodeUnavailable
 import com.freedom.transactions.page.MOMO
-import com.freedom.transactions.page.selectedMainTab
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.core.accessibility.api.ScreenRect
@@ -85,53 +83,18 @@ internal fun executeImageDetail(
     service: AccessibilityService,
     gestureTool: GestureApi,
     text: DynamicText,
-    sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?,
     clock: () -> Long,
     random: Random,
-    navigationPause: (Long) -> Unit,
-    currentChange: () -> Long,
-    awaitChange: (Long, Long?) -> Boolean
+    navigationPause: (Long) -> Unit
 ): Result {
     fun fault(reason: String): Result {
         RuntimeLog.fault("动态详情", "事务结果", reason, service)
-        return Result(Status.UNKNOWN, false, reason)
+        return Result(Status.FAILED, false, reason)
     }
 
     fun scopeLeft(returned: Boolean): Result {
         RuntimeLog.normal("动态详情", "事务结果", "DYNAMIC_SCOPE_LEFT")
         return Result(Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
-    }
-
-    fun waitForChange(boundary: Long, reason: String): Boolean {
-        RuntimeLog.normal("动态详情", "节点等待", reason)
-        val changed = awaitChange(boundary, null)
-        if (!changed && Thread.currentThread().isInterrupted) throw InterruptedException()
-        return changed
-    }
-
-    fun confirmReturn(): Result {
-        while (!Thread.currentThread().isInterrupted) {
-            val observed = currentChange()
-            val root = service.rootInActiveWindow
-            try {
-                if (root != null) {
-                    if (root.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
-                    if (activeBounds(root) != null) {
-                        if (sourceMatches(root)) {
-                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                            RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
-                            return Result(Status.COMPLETED, true)
-                        }
-                        if (selectedMainTab(root) != null || departureConfirmed?.invoke(root) == true)
-                            return scopeLeft(false)
-                    }
-                }
-            } finally { root?.recycle() }
-            if (!waitForChange(observed, "SOURCE_RETURN_UNCONFIRMED"))
-                return Result(Status.CANCELLED, false, "WAIT_ENDED")
-        }
-        return Result(Status.CANCELLED, false, "INTERRUPTED")
     }
 
     var imagePlan: com.freedom.reading.ImageReadingPlan? = null
@@ -142,14 +105,11 @@ internal fun executeImageDetail(
     while (!Thread.currentThread().isInterrupted) {
         val pause = minOf(next, deadline) - clock()
         if (imagePlan != null && pause > 0L) { navigationPause(pause); continue }
-        val observed = currentChange()
         val page = service.rootInActiveWindow
-        var released = false
         try {
             if (page != null && page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
             val tree = page?.let { PageTree.read(it) }
             if (page != null && tree != null) try {
-                if (sourceMatches(page)) return scopeLeft(true)
                 val index = (tree.find("include_feed_tv_index") ?: throw NodeUnavailable()).singleOrNull()
                 val close = (tree.find("include_feed_img_close") ?: throw NodeUnavailable()).singleOrNull { it.kind == "ImageView" }
                     ?.takeIf(tree::usable)?.node?.bounds
@@ -189,14 +149,14 @@ internal fun executeImageDetail(
                             position?.let { it.current == if (plan.direction == ImageDirection.LEFT) it.total else 1 } == true) {
                             if (!unknown && readComments && comment != null) {
                                 val status = gestureTool.tap(service, page, comment)
-                                if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
+                                if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
                                 break
                             }
                             if (close != null) {
                                 val status = gestureTool.tap(service, page, close)
-                                if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
-                                tree.close(); page.recycle(); released = true
-                            return confirmReturn()
+                                if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_RETURN_" + status.name)
+                                RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
+                                return Result(Status.COMPLETED, true)
                             }
                         } else {
                             val pager = (tree.find("viewpager") ?: throw NodeUnavailable()).singleOrNull { it.kind == "ViewPager" }
@@ -209,17 +169,17 @@ internal fun executeImageDetail(
                                 val now = clock()
                                 next = now + (deadline - now).coerceAtLeast(0L) / (plan.targetImages - 1 - completed)
                                 val status = swipeImage(service, gestureTool, page, viewport, plan.direction) ?: return fault("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
-                                if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_HORIZONTAL_" + status.name)
+                                if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_HORIZONTAL_" + status.name)
                                 completed++
                                 RuntimeLog.normal("动态详情", "动作推进", "direction=${plan.direction}; completed=$completed; planned=${plan.targetImages - 1}")
                                 continue
                             }
                         }
                     }
-                } else if (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) return scopeLeft(false)
-            } finally { if (!released) tree.close() }
-        } catch (_: NodeUnavailable) { } finally { if (!released) page?.recycle() }
-        if (!waitForChange(observed, "READING_NODE_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
+                }
+            } finally { tree.close() }
+        } catch (_: NodeUnavailable) { } finally { page?.recycle() }
+        return fault("READING_NODE_UNAVAILABLE")
     }
 
     var plan: com.freedom.reading.ReadingPlan? = null
@@ -229,14 +189,11 @@ internal fun executeImageDetail(
     while (!Thread.currentThread().isInterrupted) {
         val pause = commentNext - clock()
         if (plan != null && pause > 0L) { navigationPause(pause); continue }
-        val observed = currentChange()
         val page = service.rootInActiveWindow
-        var released = false
         try {
             if (page != null && page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
             val tree = page?.let { PageTree.read(it) }
             if (page != null && tree != null) try {
-                if (sourceMatches(page)) return scopeLeft(true)
                 val list = (tree.find("list_view_feed_comment") ?: throw NodeUnavailable()).singleOrNull { it.kind == "RecyclerView" }
                 if (list != null) {
                     val input = (tree.find("feed_comment_input_layout") ?: throw NodeUnavailable()).filter { it.node.visibleRegion() }.map { it.node.bounds }
@@ -283,23 +240,23 @@ internal fun executeImageDetail(
                             ?.takeIf(tree::usable)?.node?.bounds
                         if (close != null) {
                             val status = gestureTool.tap(service, page, close)
-                            if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
-                            tree.close(); page.recycle(); released = true
-                                return confirmReturn()
+                            if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_RETURN_" + status.name)
+                            RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
+                                return Result(Status.COMPLETED, true)
                         }
                     } else if (region != null && list.node.isEnabled) {
                         val now = clock()
                         commentNext = now + (started + actual.totalMs - now).coerceAtLeast(0L) / (actual.swipeCount - swipes)
                         val status = gestureTool.swipeUp(service, page, region, "dynamic-vertical")
-                        if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_VERTICAL_" + status.name)
+                        if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_VERTICAL_" + status.name)
                         swipes++
                         RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$swipes; planned=${actual.swipeCount}")
                         continue
                     }
-                } else if (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) return scopeLeft(false)
-            } finally { if (!released) tree.close() }
-        } catch (_: NodeUnavailable) { } finally { if (!released) page?.recycle() }
-        if (!waitForChange(observed, "READING_NODE_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
+                }
+            } finally { tree.close() }
+        } catch (_: NodeUnavailable) { } finally { page?.recycle() }
+        return fault("READING_NODE_UNAVAILABLE")
     }
     return Result(Status.CANCELLED, false, "INTERRUPTED")
 }

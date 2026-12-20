@@ -173,14 +173,14 @@ object MomoMessages {
             ids
         }
 
-    internal fun newOutgoingSendFailed(root: AccessibilityNodeInfo, before: Set<String>): Boolean =
+    internal fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Set<String>): MessageParser.SendStatus =
         ChatRead(root).use { read ->
-            val markers = read.find(OUTGOING_AVATAR) ?: return@use false
-            val icons = read.find("iv_message_status") ?: return@use false
-            val animations = read.find("iv_message_status_svga") ?: return@use false
-            for (marker in markers) {
-                val id = outgoingIdentity(marker) ?: continue
-                if (id in before) continue
+            val markers = read.find(OUTGOING_AVATAR) ?: return@use MessageParser.SendStatus.UNKNOWN
+            val added = markers.filter { marker -> outgoingIdentity(marker)?.let { it !in before } == true }
+            if (added.isEmpty()) return@use MessageParser.SendStatus.UNKNOWN
+            val icons = read.find("iv_message_status").orEmpty()
+            val animations = read.find("iv_message_status_svga").orEmpty()
+            for (marker in added) {
                 val row = marker.parents.lastOrNull { resource(it) == ROOT } ?: continue
                 for (icon in icons) {
                     if (icon.parents.lastOrNull { resource(it) == ROOT } != row) continue
@@ -191,20 +191,10 @@ object MomoMessages {
                         it.parents.lastOrNull() == box && visible(it) &&
                             cls(it.node, "ImageView") && !it.node.isClickable
                     }
-                    if (MessageParser.nativeSendFailed(icon.node, animation)) return@use true
+                    if (MessageParser.nativeSendFailed(icon.node, animation)) return@use MessageParser.SendStatus.FAILED
                 }
             }
-            false
-        }
-
-    internal fun newOutgoingNodeId(root: AccessibilityNodeInfo, before: Set<String>): String? =
-        ChatRead(root).use { read ->
-            val markers = read.find(OUTGOING_AVATAR) ?: return@use null
-            for (marker in markers) {
-                val id = outgoingIdentity(marker) ?: continue
-                if (id !in before) return@use id
-            }
-            null
+            MessageParser.SendStatus.SUCCESS
         }
 
     internal fun parse(root: AccessibilityNodeInfo): MessageObservation {

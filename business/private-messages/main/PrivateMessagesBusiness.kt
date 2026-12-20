@@ -72,8 +72,6 @@ class PrivateMessagesBusiness(
     private val id = "private-messages"
 
 
-    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean =
-        selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
 
 
     @Suppress("DEPRECATION")
@@ -170,17 +168,15 @@ class PrivateMessagesBusiness(
     }
 
     private fun executeFollowUps(
-        target: MessageTarget, settings: PrivateReplyConfiguration.Settings?,
-        returnToList: (MessageOutcome) -> Pair<MessageOutcome, Boolean>
+        target: MessageTarget, settings: PrivateReplyConfiguration.Settings?
     ): Pair<MessageOutcome, Boolean>? {
-        fun failure(result: PrivateFollowUpResult, image: Boolean): Pair<MessageOutcome, Boolean> {
+        fun failure(result: PrivateFollowUpResult): Pair<MessageOutcome, Boolean> {
             val outcome = when (result.status) {
                 PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
                 PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
                 else -> MessageOutcome.FAILED
             }
-            if (image || !result.returnedToParent || outcome == MessageOutcome.CANCELLED || outcome == MessageOutcome.SEND_UNKNOWN) return outcome to false
-            return returnToList(outcome)
+            return outcome to false
         }
         val scope = target.scope
         val store = followUps
@@ -199,8 +195,8 @@ class PrivateMessagesBusiness(
                     settings.interception == 0) return null
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
-                    target::matches, target::departureConfirmed, currentChange, awaitChange)
-                else InterceptionTransaction(service, gesture, target::matches, target::departureConfirmed, currentChange, awaitChange)
+                    target::matches)
+                else InterceptionTransaction(service, gesture, target::matches)
                 next
             }
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
@@ -210,7 +206,7 @@ class PrivateMessagesBusiness(
                 return (if (status == PrivateFollowUpResult.Status.UNKNOWN) MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
             }
             val image = child is ImageSendTransaction
-            if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt, image)
+            if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt)
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
                 if (image && (settings == null || settings.interception > 0) &&
@@ -221,7 +217,7 @@ class PrivateMessagesBusiness(
                         report("IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED", FactNature.FAULT)
                     }
                 }
-                return failure(receipt, image)
+                return failure(receipt)
             }
             val recorded = try {
                 store.completePrivateFollowUp(scope, image, checkpoint)
@@ -229,8 +225,7 @@ class PrivateMessagesBusiness(
             if (!recorded) {
                 report("FOLLOW_UP_RECORD_UNCONFIRMED", FactNature.FAULT)
                 // The child completed; only the durable visit cannot advance.
-                return if (image) MessageOutcome.FAILED to false
-                else returnToList(MessageOutcome.FAILED)
+                return MessageOutcome.FAILED to false
             }
         }
         return null
@@ -245,7 +240,7 @@ class PrivateMessagesBusiness(
             return outcome to (child.returnToList() == true)
         }
         val settings = configuration.read()
-        executeFollowUps(target, settings, ::returnToList)?.let { return it }
+        executeFollowUps(target, settings)?.let { return it }
         val progress = followUps.privateReplyProgress(target.scope)
         val request = initialRequest
         when (progress.interception) {
@@ -264,7 +259,7 @@ class PrivateMessagesBusiness(
         if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
             val latest = configuration.read()
             if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
-            executeFollowUps(target, latest, ::returnToList)?.let { return it }
+            executeFollowUps(target, latest)?.let { return it }
             if (latest != null && latest.interception > 0 &&
                 followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
                 return returnToList(MessageOutcome.RETRYABLE)
@@ -296,10 +291,7 @@ class PrivateMessagesBusiness(
         // The selected immutable row identity is bound to this direct child invocation.
         // Do not read the mutable traversal from the gesture dispatch thread.
         return inbox.rows.singleOrNull { it.hint == current.hint }
-            ?.takeIf {
-                it.full && it.target != null &&
-                    (current.historical || it.badge.status == Unread.UNREAD)
-            }
+            ?.takeIf { it.target != null }
     }
 
     private fun processVisit(inbox: Inbox, selected: SessionSelection): Boolean {
@@ -337,7 +329,8 @@ class PrivateMessagesBusiness(
                         data.bindVisit(visit, contact)
                         data.rememberIdentity(visit.platform, selected.hint.name, contact)
                     },
-                    matchedContactId = matched
+                    matchedContactId = matched,
+                    dynamicCountThreshold = if (matched == null) 10 else null
                 )
                 createConversation(entry)
             } catch (failure: RuntimeException) {
