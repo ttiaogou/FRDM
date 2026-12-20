@@ -63,21 +63,6 @@ internal fun profileBackControl(tree: PageTree): Rect? {
     return tree.find("iv_back")?.firstOrNull { it.kind == "ImageView" && tree.usable(it) }?.node?.bounds
 }
 
-internal fun profileShell(page: AccessibilityNodeInfo): ProfileSurface? {
-    val tree = PageTree.read(page) ?: return null
-    var retained = false
-    try {
-        val surface = ProfileSurface(tree)
-        if (tree.find("personal_root_image")?.any { it.visible() } != true &&
-            tree.find("appbar_layout")?.any { it.visible() } != true) return null
-        retained = true
-        return surface
-    } finally { if (!retained) tree.close() }
-}
-
-/** The caller only needs positive profile structure, not all of its text. */
-fun profilePagePresent(page: AccessibilityNodeInfo): Boolean = profileShell(page)?.use { true } == true
-
 internal class IdRead(
     val value: String?,
     val conflict: Boolean
@@ -298,7 +283,9 @@ internal class ProfileTransaction(
     }
 
     fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileResult = withRoots {
-            val (current, initial) = awaitControl(departureConfirmed) { profileShell(it)?.use(::profileId) }
+            val (current, initial) = awaitControl(departureConfirmed) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
+                profileId(surface).takeIf { id -> id.value != null || id.conflict || profileTabSelection(surface) != null }
+            } }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
@@ -320,7 +307,7 @@ internal class ProfileTransaction(
                     roots.remove(current)
                     current.recycle()
                     report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
-                    found = awaitControl({ page -> origin(page) || departureConfirmed(page) }) { profileShell(it)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
+                    found = awaitControl({ page -> origin(page) || departureConfirmed(page) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
                         ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
                 }
                 val identity = when {
@@ -373,7 +360,9 @@ internal class ProfileTransaction(
     override fun returnFromProfile(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         val (page, backTarget) = awaitControl({ page -> origin(page) || departureConfirmed(page) }, onEnded = { reason ->
             return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)
-        }) { root -> profileShell(root)?.use { profileBackControl(it.tree) } }
+        }) { root -> PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
+            if (profileTabSelection(surface) != null) profileBackControl(surface.tree) else null
+        } }
             ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
