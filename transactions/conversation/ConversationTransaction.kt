@@ -75,20 +75,22 @@ private fun peerAvatar(page: AccessibilityNodeInfo): Rect? =
             it.avatarBounds != null
     }?.avatarBounds
 
-internal fun chatBackControl(tree: PageTree): Rect? {
-    val w = tree.window
-    val matches = ArrayList<Entry>()
-    for (id in listOf("toolbar_id", "appbar_id")) {
-        for (container in tree.find(id) ?: return null) {
-            for (entry in tree.descendants(container) ?: return null) {
-                if (tree.usable(entry) && entry.kind == "ImageButton" && entry.below(container) &&
-                    entry.node.bounds.right <= w.left + w.width() / 3 &&
-                    entry.node.bounds.bottom <= w.top + w.height() / 5 &&
-                    matches.none { it.node == entry.node }) matches.add(entry)
+@Suppress("DEPRECATION")
+internal fun chatBackControl(root: AccessibilityNodeInfo): Rect? {
+    val toolbars = root.findAccessibilityNodeInfosByViewId("$MOMO:id/toolbar_id")
+    return try {
+        for (toolbar in toolbars) {
+            for (index in 0 until toolbar.childCount) {
+                val node = toolbar.getChild(index) ?: continue
+                try {
+                    if (node.className?.toString()?.substringAfterLast('.') == "ImageButton" &&
+                        node.isVisibleToUser && node.isEnabled && node.isClickable && node.bounds.valid())
+                        return node.bounds
+                } finally { node.recycle() }
             }
         }
-    }
-    return matches.singleOrNull()?.node?.bounds
+        null
+    } finally { toolbars.forEach { it.recycle() } }
 }
 
 @Suppress("DEPRECATION")
@@ -371,7 +373,7 @@ internal class ConversationTransactionImpl(
             report("RETURN_ROOT_UNAVAILABLE", "FAULT")
             return false
         }
-        val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
+        val control = chatBackControl(page) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
         }
