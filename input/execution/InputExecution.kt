@@ -9,7 +9,7 @@ import java.util.Locale
 import java.util.regex.Pattern
 import kotlin.random.Random
 
-/** Single bounded input invocation. Only this tool writes and checks its own segments. */
+/** Single bounded input invocation. Only this tool writes segments and confirms the final text. */
 internal class InputExecution(
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
     private val chooseChunk: (List<Int>) -> Int = { it.random() }
@@ -81,8 +81,6 @@ internal class InputExecution(
             if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val next = expected + segment
             val delay = Random.nextLong(500L, 901L)
-            verify(expected)?.let { return it }
-            if (Thread.currentThread().isInterrupted) return result(InputStatus.CANCELLED)
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
             }
@@ -101,14 +99,14 @@ internal class InputExecution(
             } catch (e: RuntimeException) {
                 return result(InputStatus.UNKNOWN, "DWELL_EXCEPTION:${e.javaClass.simpleName}")
             }
-            verify(next)?.let { return it }
             expected = next
         }
+        if (segments.isNotEmpty()) verify(text)?.let { return it }
         return result(if (Thread.currentThread().isInterrupted) InputStatus.CANCELLED else InputStatus.COMPLETE)
     }
 }
 
-/** Unicode extended graphemes, 1–3 per checked write; no whole multi-grapheme fill. */
+/** Unicode extended graphemes, 1–3 per write; no whole multi-grapheme fill. */
 internal object InputSegments {
     private val grapheme = Pattern.compile("\\X")
     private const val MAX_UTF16 = 2_000
