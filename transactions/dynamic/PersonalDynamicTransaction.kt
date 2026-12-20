@@ -22,7 +22,7 @@ import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.transactions.profile.ProfileSurface
 import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
-import com.freedom.transactions.profile.profileShell
+import com.freedom.transactions.page.PageTree
 import com.freedom.transactions.profile.profileTabSelection
 import kotlin.math.ln
 import kotlin.math.roundToLong
@@ -37,7 +37,7 @@ internal class PersonalFeed(
 ) {
     companion object {
         private fun source(page: AccessibilityNodeInfo): ProfileSurface? {
-            val surface = profileShell(page) ?: return null
+            val surface = PageTree.read(page)?.let(::ProfileSurface) ?: return null
             var retained = false
             try {
                 if (profileTabSelection(surface) != true) return null
@@ -162,8 +162,12 @@ internal class PersonalDynamicTransaction(
         else RuntimeLog.normal("个人动态", "事务结果", reason)
     }
 
-    private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? =
-        profileShell(page)
+    private fun scopedSurface(page: AccessibilityNodeInfo): ProfileSurface? {
+        val surface = PageTree.read(page)?.let(::ProfileSurface) ?: return null
+        if (profileTabSelection(surface) != null) return surface
+        surface.close()
+        return null
+    }
 
     // A positive profile identity does not prove that its about tab is selected.
     // An unknown selection is neither a return nor a source.
