@@ -113,3 +113,7 @@ internal fun swipeImage(service: AccessibilityService, gestureTool: GestureApi,
         GestureExecutionContext(coordinates), "dynamic-horizontal")
     return gestureTool.submitDirect(service, page, request)
 }
+
+internal fun ReadingSurface.imageCommentTarget(
+    phase: ReadingKind?, wanted: Boolean, attempted: Boolean
+): Rect? = commentControl.takeIf { phase == ReadingKind.IMAGE && wanted && !attempted }

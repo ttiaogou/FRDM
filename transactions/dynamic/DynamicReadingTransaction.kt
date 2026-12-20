@@ -359,12 +359,21 @@ internal class DynamicReadingTransaction(
         }
         if (next == null) {
             retireAuxiliary()
-            val comment = surface.commentControl
-            if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
+            val comment = surface.imageCommentTarget(phase, commentWanted, commentAttempted)
+            if (comment != null) {
                 if (boundaryDirection != null) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$boundaryDirection; completed=$index; planned=${actions.size}")
                 RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$phase; completed=$index; planned=${actions.size}; bottom=${surface.bottom}; elapsedMs=${now - started}; budgetMs=${deadline - started}")
                 commentAttempted = true
-                return enterComments(page, comment, departureConfirmed, done)
+                val before = currentChange()
+                val status = gestureTool.tap(service, page, comment)
+                if (status != GestureStatus.COMPLETED) {
+                    failureReason = "DYNAMIC_COMMENT_ENTRY_" + status.name
+                    return null
+                }
+                awaitPage(before, "COMMENT_ENTRY_UNCONFIRMED", departureConfirmed) { _, actual ->
+                    actual?.kind == ReadingKind.IMAGE_COMMENTS
+                }?.let { done(it) }
+                return 0L
             }
             if (surface.close == null) return waitForNodes(boundary, "RETURN_CONTROL_UNAVAILABLE", done)
             if (boundaryDirection != null) RuntimeLog.normal("动态详情", "图片边界", "position=${surface.position}; images=${surface.images}; direction=$boundaryDirection; completed=$index; planned=${actions.size}")
@@ -566,19 +575,6 @@ internal class DynamicReadingTransaction(
                 val kind = surface?.kind
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                 else { entered = kind; true }
-            }?.let { done(it) }
-        return 0L
-    }
-
-    private inline fun enterComments(page: AccessibilityNodeInfo, target: Rect, noinline departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
-        val boundary = currentChange()
-        val status = gestureTool.tap(service, page, target)
-        if (status != GestureStatus.COMPLETED) {
-            failureReason = "DYNAMIC_COMMENT_ENTRY_" + status.name
-            return null
-        }
-        awaitPage(boundary, "COMMENT_ENTRY_UNCONFIRMED", departureConfirmed) { _, surface ->
-                surface?.kind == ReadingKind.IMAGE_COMMENTS
             }?.let { done(it) }
         return 0L
     }
