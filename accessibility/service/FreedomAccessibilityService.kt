@@ -35,17 +35,9 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         val isConnected: Boolean get() = nativeService != null
 
-        // Test branch only. Arm one chosen list; ordinary business rounds remain disabled.
-        fun requestInputComparison(greetings: Boolean): Boolean =
-            nativeService?.armInputComparison(greetings) == true
-
-        fun cancelInputComparison() {
-            nativeService?.let { instance ->
-                synchronized(instance.nativeChange) {
-                    if (!instance.comparisonRunning) instance.comparisonRequest = null
-                }
-            }
-        }
+        // Test branch only: one explicit foreground request, no armed future-page task.
+        fun requestInputComparison(onFinished: (Boolean) -> Unit): Boolean =
+            nativeService?.submitInputComparison(onFinished) == true
 
         @Volatile
         var targetPackage: String = DEFAULT_TARGET
@@ -61,15 +53,36 @@ class FreedomAccessibilityService : AccessibilityService() {
     private val nativeChange = Object()
     private var changeMarker = 0L
     private var connected = false
-    private var comparisonRequest: Boolean? = null
     private var comparisonRunning = false
 
-    private fun armInputComparison(greetings: Boolean): Boolean = synchronized(nativeChange) {
-        if (!connected || comparisonRunning) return@synchronized false
-        comparisonRequest = greetings
-        changeMarker++
-        nativeChange.notifyAll()
-        true
+    private fun submitInputComparison(onFinished: (Boolean) -> Unit): Boolean = synchronized(nativeChange) {
+        val worker = businessThread ?: return@synchronized false
+        if (!connected || comparisonRunning || targetPackage != DEFAULT_TARGET) return@synchronized false
+        comparisonRunning = true
+        try {
+            worker.execute {
+                var admitted = false
+                try {
+                    // Both consumers retain their existing list admission and entry path.
+                    // The greeting list is checked first; no click occurs on a nonmatching page.
+                    admitted = receivedGreetings?.executeInputComparison() == true ||
+                        privateMessages?.executeInputComparison() == true
+                    if (!admitted)
+                        RuntimeLog.normal("输入对照测试", "结束", "NO_MATCHING_LIST")
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (failure: RuntimeException) {
+                    RuntimeLog.fault("输入对照测试", "执行结果", failure.javaClass.simpleName, this)
+                } finally {
+                    synchronized(nativeChange) { comparisonRunning = false }
+                    onFinished(admitted)
+                }
+            }
+            true
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            comparisonRunning = false
+            false
+        }
     }
 
     private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
@@ -141,40 +154,9 @@ class FreedomAccessibilityService : AccessibilityService() {
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = ::awaitChange, ocr = ocr)
-        val initial = synchronized(nativeChange) {
-            connected = true
-            changeMarker
-        }
-        businessThread = Executors.newSingleThreadExecutor().also { worker ->
-            worker.execute {
-                var boundary = initial
-                try {
-                    while (awaitChange(boundary)) {
-                        boundary = currentChange()
-                        val requested = synchronized(nativeChange) {
-                            comparisonRequest?.also { comparisonRunning = true }
-                        } ?: continue
-                        var consumed = false
-                        try {
-                            consumed = if (requested) receivedGreetings?.executeInputComparison() == true
-                            else privateMessages?.executeInputComparison() == true
-                        } catch (failure: RuntimeException) {
-                            consumed = true
-                            RuntimeLog.fault("输入对照测试", "执行结果", failure.javaClass.simpleName, this)
-                        } finally {
-                            synchronized(nativeChange) {
-                                if (consumed) comparisonRequest = null
-                                comparisonRunning = false
-                            }
-                        }
-                    }
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                } catch (failure: RuntimeException) {
-                    RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName, this)
-                }
-            }
-        }
+        businessThread = Executors.newSingleThreadExecutor()
+        synchronized(nativeChange) { connected = true }
+        // No automatic business submission in this test build. The overlay submits one task.
         RuntimeLog.normal("原生服务", "连接", "target=$targetPackage")
     }
 
@@ -208,7 +190,6 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun disconnect() {
         synchronized(nativeChange) {
             connected = false
-            comparisonRequest = null
             nativeChange.notifyAll()
         }
         if (nativeService === this) {

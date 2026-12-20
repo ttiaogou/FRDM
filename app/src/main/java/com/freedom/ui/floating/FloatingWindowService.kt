@@ -26,6 +26,8 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
 import com.freedom.R
+import com.freedom.accessibility.service.FreedomAccessibilityService
+import android.widget.TextView
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.runButtonBackground
 import kotlin.math.hypot
@@ -45,6 +47,7 @@ class FloatingWindowService : Service() {
     private var screen = Point()
     private var right = true
     private var tucked = false
+    private var comparisonHidden = false
     private var pressed = false
     private var dragged = false
     private var downX = 0f
@@ -115,7 +118,7 @@ class FloatingWindowService : Service() {
             .Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_freedom)
             .setContentTitle("Freedom 悬浮窗")
-            .setContentText("悬浮运行按钮已开启")
+            .setContentText("长按悬浮窗测试；双击返回桌面")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(R.drawable.ic_freedom, "关闭悬浮窗", stop).build())
             .build()
@@ -146,6 +149,7 @@ class FloatingWindowService : Service() {
             clipChildren = true
             isClickable = true
             isFocusable = true
+            contentDescription = "长按开始输入测试，双击返回桌面"
         }
         // Keep the full capsule's rounded ends; clip the part outside the touchable window.
         val surface = View(this).apply {
@@ -159,6 +163,13 @@ class FloatingWindowService : Service() {
         }
         holder.addView(surface, FrameLayout.LayoutParams(width, height, Gravity.LEFT or Gravity.TOP))
         holder.addView(icon, FrameLayout.LayoutParams(-1, -1))
+        holder.addView(TextView(this).apply {
+            text = "测试"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(android.graphics.Color.WHITE)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(-1, -1))
         val layout = windowParams(
             width, height, floatingEdgeX(screen.x, width, 0, true),
             clampY((screen.y * 0.42f).roundToInt())
@@ -168,6 +179,10 @@ class FloatingWindowService : Service() {
             // Waking from the tucked state is the FIRST effective click, not a separate action.
             onEffectiveClick(SystemClock.uptimeMillis())
             scheduleIdle()
+        }
+        holder.setOnLongClickListener {
+            startInputComparison()
+            true
         }
         holder.setOnTouchListener { view, event -> handleTouch(view, event) }
         windows.addView(holder, layout)
@@ -187,6 +202,56 @@ class FloatingWindowService : Service() {
         if (failure != null) {
             Toast.makeText(this, "无法返回桌面", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /** Remove the actual touchable overlay before submitting a single test. Restore after delivery. */
+    private fun startInputComparison() {
+        if (comparisonHidden) return
+        if (!FreedomAccessibilityService.isConnected ||
+            FreedomAccessibilityService.targetPackage != FreedomAccessibilityService.DEFAULT_TARGET) {
+            Toast.makeText(this, "请连接无障碍服务并选择陌陌", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val view = launcher ?: return
+        val layout = params ?: return
+        clicks.reset()
+        main.removeCallbacks(idle)
+        animation?.cancel()
+        animation = null
+        val failure = floatingPlatformFailure { windows.removeViewImmediate(view) }
+        if (failure != null) {
+            Toast.makeText(this, "悬浮窗移除失败，未启动测试", Toast.LENGTH_SHORT).show()
+            return
+        }
+        comparisonHidden = true
+        val accepted = FreedomAccessibilityService.requestInputComparison { admitted ->
+            main.post {
+                if (active === this && launcher === view && comparisonHidden) {
+                    restoreComparisonWindow(view, layout)
+                    if (!admitted)
+                        Toast.makeText(this, "未识别到有效私聊或招呼列表", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        if (!accepted) {
+            restoreComparisonWindow(view, layout)
+            Toast.makeText(this, "测试未启动：服务未就绪或已有测试", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun restoreComparisonWindow(view: View, layout: WindowManager.LayoutParams) {
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+        val failure = floatingPlatformFailure { windows.addView(view, layout) }
+        if (failure != null) {
+            stopSelf()
+            Toast.makeText(this, "悬浮窗恢复失败，请重新开启", Toast.LENGTH_SHORT).show()
+            return
+        }
+        comparisonHidden = false
+        scheduleIdle()
     }
 
     private fun clampY(y: Int): Int = floatingClampY(y, screen.y, height, dp(28), dp(36))
@@ -239,7 +304,9 @@ class FloatingWindowService : Service() {
                     right = p.x + width / 2 >= screen.x / 2
                     dock(false)
                 } else if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    view.performClick()
+                    if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout())
+                        view.performLongClick()
+                    else view.performClick()
                 }
                 dragged = false
                 scheduleIdle()
@@ -262,6 +329,7 @@ class FloatingWindowService : Service() {
         // Only the background follows the off-screen capsule. The icon is always centered
         // in the actual visible window, without scaling or a fixed offset.
         capsule?.translationX = if (right) 0f else (width - this.width).toFloat()
+        if (comparisonHidden) return
         try {
             windows.updateViewLayout(view, p)
         } catch (e: RuntimeException) {
@@ -296,17 +364,18 @@ class FloatingWindowService : Service() {
 
     private fun scheduleIdle() {
         main.removeCallbacks(idle)
-        if (!pressed && !tucked && launcher != null) main.postDelayed(idle, IDLE_MS)
+        if (!comparisonHidden && !pressed && !tucked && launcher != null) main.postDelayed(idle, IDLE_MS)
     }
 
     private fun removeWindow(view: View) {
         // Relinquish local interaction even when the system cannot confirm removal.
         view.setOnClickListener(null)
+        view.setOnLongClickListener(null)
         view.setOnTouchListener(null)
         view.isClickable = false
         view.isFocusable = false
         view.visibility = View.GONE
-        val failure = floatingPlatformFailure { windows.removeViewImmediate(view) }
+        val failure = if (comparisonHidden) null else floatingPlatformFailure { windows.removeViewImmediate(view) }
         if (failure != null) {
             Toast.makeText(this, "悬浮窗移除未确认", Toast.LENGTH_SHORT).show()
         } else {
