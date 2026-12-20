@@ -152,7 +152,7 @@ fun createDynamicDetailTransaction(
     ocr: com.freedom.ocr.OcrRecognition?,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
     // null = no entry target for this visit; empty = temporarily unavailable, await native change.
-    locateRegions: (AccessibilityNodeInfo) -> List<Rect>? = { dynamicHomeEntryRegions(it, Random.Default) },
+    locateRegions: (AccessibilityNodeInfo) -> List<Rect>? = { dynamicEntryRegions(it, Random.Default) },
 
 
     currentChange: () -> Long,
