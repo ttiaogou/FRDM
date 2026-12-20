@@ -55,7 +55,7 @@ internal class HomeRead(private val root: AccessibilityNodeInfo) : AutoCloseable
 }
 
 /** Selected row evidence is local to this viewport, never content history. */
-internal data class DynamicCard(val slot: Int, val bounds: Rect, val projection: Int)
+internal data class DynamicCard(val regions: List<Rect>)
 
 internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?) {
     /** The already identified home retains only the controls for this invocation. */
@@ -68,13 +68,6 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
     ) : AutoCloseable {
         fun read(random: kotlin.random.Random): DynamicFeed? = try { DynamicFeed.read(page, bounds, reader, pager, random) }
             catch (_: HomeRead.Unavailable) { null }
-        fun regionsFor(card: DynamicCard): List<Rect>? = try {
-            withList(page, bounds, reader, pager) { list, viewport, outside ->
-                val row = visibleRows(reader, list, viewport).getOrNull(card.slot)
-                if (row == null || row.bounds != card.bounds || projection(reader, row) != card.projection) null
-                else safeRegions(row, viewport, outside)
-            }
-        } catch (_: HomeRead.Unavailable) { null }
         /** A swipe needs geometry, actual obstructions, not card text. */
         fun scrollRegion(): Rect? = try {
             withList(page, bounds, reader, pager) { list, viewport, outside ->
@@ -147,10 +140,6 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
             } catch (_: HomeRead.Unavailable) { null }
         }
 
-        /** Action geometry is independent from the positive home identity. */
-        fun regionsFor(page: AccessibilityNodeInfo, card: DynamicCard): List<Rect>? =
-            homeScope(page)?.use { it.regionsFor(card) }
-
         fun scrollRegion(page: AccessibilityNodeInfo): Rect? = homeScope(page)?.use { it.scrollRegion() }
 
         private fun uncovered(rect: Rect, outside: List<Rect>): List<Rect> =
@@ -177,13 +166,6 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
             read.children(list).filter { it.visibleRegion() && it.bounds.intersection(viewport) != null }
                 .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
 
-        private fun projection(read: HomeRead, row: AccessibilityNodeInfo): Int =
-            read.walk(row).fold(1) { hash, node ->
-                31 * hash + listOf(node.className?.toString(), node.bounds,
-                    if (node.isClickable && node.kind("TextView") && !node.protected())
-                        node.text?.toString() else null).hashCode()
-            }
-
         private fun safeRegions(row: AccessibilityNodeInfo, viewport: Rect, outside: List<Rect>): List<Rect> {
             val bounds = row.bounds.intersection(viewport) ?: return emptyList()
             if (!row.usable()) return emptyList()
@@ -195,9 +177,8 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
         private fun read(page: AccessibilityNodeInfo, w: Rect, read: HomeRead, pager: AccessibilityNodeInfo,
                          random: kotlin.random.Random): DynamicFeed? =
             withList(page, w, read, pager) { list, viewport, outside ->
-                val selected = visibleRows(read, list, viewport).withIndex().shuffled(random)
-                    .firstOrNull { safeRegions(it.value, viewport, outside).isNotEmpty() }
-                val card = selected?.let { DynamicCard(it.index, it.value.bounds, projection(read, it.value)) }
+                val card = visibleRows(read, list, viewport).shuffled(random)
+                    .firstNotNullOfOrNull { row -> safeRegions(row, viewport, outside).takeIf { it.isNotEmpty() }?.let(::DynamicCard) }
                 val scroll = if (list.isEnabled)
                     uncovered(viewport, outside).maxByOrNull { it.width().toLong() * it.height() } else null
                 DynamicFeed(scroll, card)
