@@ -274,7 +274,6 @@ internal class PersonalDynamicTransaction(
                 return true
             }
             val reason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
-            report(reason, "FAULT")
             done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, reason))
         }
         return false
@@ -292,7 +291,6 @@ internal class PersonalDynamicTransaction(
         val status = gestureTool.tap(service, current, target)
         if (status != GestureStatus.COMPLETED) {
             val reason = "PERSONAL_DYNAMIC_RETURN_" + status.name
-            report(reason, "FAULT")
             return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, reason)
         }
         RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_ACTION_COMPLETED")
