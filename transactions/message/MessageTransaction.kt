@@ -10,7 +10,6 @@ import android.graphics.Rect
 import android.os.Build
 import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.MOMO
-import com.freedom.transactions.page.selectedMainTab
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
 import com.freedom.gesture.api.*
@@ -28,10 +27,8 @@ interface MessageTarget {
     /** The selected conversation as a safe message target, not just page structure. */
     fun matches(page: AccessibilityNodeInfo): Boolean
 
-    fun departureConfirmed(page: AccessibilityNodeInfo): Boolean
-
-    /** Null when the target does not match; otherwise the actual latest-position fact. */
-    fun latestPosition(page: AccessibilityNodeInfo): Boolean?
+    /** Actual latest-position fact. */
+    fun latestPosition(page: AccessibilityNodeInfo): Boolean
 }
 
 class MessageRequest(
@@ -161,11 +158,10 @@ internal class MessageTransactionImpl(
             val boundary = currentChange()
             val page = readRoot()
             if (page != null) {
-                if (page.packageName?.toString() == MOMO) {
+                if (page.packageName?.toString() == MOMO && target.matches(page)) {
                     resolve(page)?.let { return it }
-                }
-                if (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null || target.departureConfirmed(page)) {
-                    RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED")
+                } else {
+                    RuntimeLog.normal("消息", "事务结果", "MESSAGE_TARGET_UNAVAILABLE")
                     releaseRoot()
                     onEnded("PAGE_DEPARTED")
                 }
@@ -275,7 +271,7 @@ internal class MessageTransactionImpl(
                 val freshIntake = existing == null && continuedTaskId == null
                 val initial = if (existing?.segments?.isNotEmpty() == true) null else {
                     val observed = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (target.latestPosition(page) != true) null
+                        if (!target.latestPosition(page)) null
                         else observeMessages(page).takeIf { it.listBounds != null }
                     }
                     frame(taskId, freshIntake, observed)
@@ -400,8 +396,7 @@ internal class MessageTransactionImpl(
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
                     val entered = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (!target.matches(page)) null
-                        else MomoComposer.resolveEditor(page)?.let { editor ->
+                        MomoComposer.resolveEditor(page)?.let { editor ->
                             try {
                                 RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
                                 input.enter(editor, text).also { result ->
@@ -417,8 +412,7 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
                     val button = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (!target.matches(page)) null
-                        else MomoComposer.resolveSend(page)
+                        MomoComposer.resolveSend(page)
                     }
                     val ready = checkNotNull(currentRoot)
                     val previous = MessageParser.outgoingNodeIds(ready)
@@ -511,7 +505,7 @@ internal class MessageTransactionImpl(
                 }
                 if (MessageParser.newOutgoingNodeId(page, previous) != null)
                     return null
-            } else if (page != null && (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null || target.departureConfirmed(page))) {
+            } else if (page != null) {
                 RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED; SEND_UNCONFIRMED")
                 releaseRoot()
                 return MessageResult(MessageOutcome.SEND_UNKNOWN, "PAGE_DEPARTED", confirmedCount)
