@@ -9,7 +9,6 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationScope
 import com.freedom.gesture.api.*
-import com.freedom.message.api.*
 import com.freedom.transactions.message.*
 import com.freedom.transactions.page.*
 import java.text.Normalizer
@@ -144,7 +143,8 @@ internal class ConversationTransactionImpl(
             val conversationScope = ConversationScope(MOMO, contact)
             val target = object : MessageTarget {
                 override val scope = conversationScope
-                override fun matches(page: AccessibilityNodeInfo) = sameChat(page)
+                override fun matches(page: AccessibilityNodeInfo) =
+                    page.packageName?.toString() == MOMO && sameChat(page)
                 override fun latestPosition(page: AccessibilityNodeInfo) = chatAtLatest(page)
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")

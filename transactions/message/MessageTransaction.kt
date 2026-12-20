@@ -9,7 +9,6 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
 import com.freedom.transactions.page.activeBounds
-import com.freedom.transactions.page.MOMO
 import com.freedom.ai.api.*
 import com.freedom.conversation.api.*
 import com.freedom.gesture.api.*
@@ -26,8 +25,6 @@ interface MessageTarget {
 
     /** The selected conversation as a safe message target, not just page structure. */
     fun matches(page: AccessibilityNodeInfo): Boolean
-
-    /** Used by private follow-up transactions, not message execution. */
 
     /** Actual latest-position fact. */
     fun latestPosition(page: AccessibilityNodeInfo): Boolean
@@ -237,7 +234,7 @@ internal class MessageTransactionImpl(
                     existing.safetyTerminal || existing.segments.isNotEmpty())) null else {
                     val page = readRoot()
                     val observed = page?.takeIf {
-                        it.packageName?.toString() == MOMO && target.matches(it) && target.latestPosition(it)
+                        target.matches(it) && target.latestPosition(it)
                     }?.let(::observeMessages)?.takeIf { it.listBounds != null }
                     if (observed == null) {
                         if (!active()) throw InterruptedException()
@@ -363,7 +360,7 @@ internal class MessageTransactionImpl(
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
                     val inputPage = readRoot()
-                    val editor = inputPage?.takeIf { it.packageName?.toString() == MOMO && target.matches(it) }
+                    val editor = inputPage?.takeIf { target.matches(it) }
                         ?.let(MomoComposer::resolveEditor)
                     if (editor == null) {
                         if (!active()) throw InterruptedException()
@@ -384,7 +381,7 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
                     val ready = readRoot()
-                    val button = ready?.takeIf { it.packageName?.toString() == MOMO && target.matches(it) }
+                    val button = ready?.takeIf { target.matches(it) }
                         ?.let(MomoComposer::resolveSend)
                     if (ready == null || button == null) {
                         if (!active()) throw InterruptedException()
@@ -470,7 +467,7 @@ internal class MessageTransactionImpl(
     ): MessageResult? {
         if (!active()) throw InterruptedException()
         val page = readRoot()
-        if (page != null && page.packageName?.toString() == MOMO && target.matches(page)) {
+        if (page != null && target.matches(page)) {
             when (MessageParser.outgoingSendStatus(page, previous)) {
                 MessageParser.SendStatus.FAILED -> {
                     RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
