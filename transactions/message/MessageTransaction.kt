@@ -169,7 +169,7 @@ internal class MessageTransactionImpl(
         val windowId = page.windowId
         if (Build.VERSION.SDK_INT < 30) return complete(null, windowBounds)
         return captureNative(service, windowId, windowBounds,
-            { activeBounds(page) == windowBounds },
+            { Build.VERSION.SDK_INT >= 34 || activeBounds(page) == windowBounds },
             { 2_000L }, { source, _ -> complete(null, source) },
             { complete(null, windowBounds) },
             { _ -> complete(null, windowBounds) }
