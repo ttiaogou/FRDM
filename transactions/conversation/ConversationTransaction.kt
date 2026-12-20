@@ -278,14 +278,15 @@ internal class ConversationTransactionImpl(
             val region = selected.entryBounds(page)
                 ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
             RuntimeLog.normal("会话", "入口目标", "会话入口已识别")
-            val boundary = currentChange()
             val status = gestureTool.tap(service, page, region)
             if (status != GestureStatus.COMPLETED) {
                 report("ENTRY_NO_PROGRESS", "NORMAL")
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            awaitPage(boundary, ::sameChat)?.let { return null to cancel(it) }
+            val entered = readRoot()
+            if (entered == null || !sameChat(entered))
+                return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
             if (!selected.captureListAvatar) {
                 captureIdentity(::sameChat, { page -> if (sameChat(page)) peerAvatar(page) else null })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
@@ -339,33 +340,6 @@ internal class ConversationTransactionImpl(
             roots.forEach { it.recycle() }
             roots.clear()
         }
-    }
-
-    private fun awaitPage(after: Long, accept: (AccessibilityNodeInfo) -> Boolean): String? {
-        var boundary = after
-        while (!interrupted()) {
-            val observed = currentChange()
-            val page = service.rootInActiveWindow.owned()
-            if (page != null) {
-                val packageName = page.packageName?.toString()
-                val otherApplication = packageName != null && packageName != MOMO
-                val usable = packageName == MOMO
-                if (usable && accept(page)) return null
-                val departed = otherApplication || (usable && (
-                    selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true ||
-                        chatTitle(page)?.let { it != normalizedName(selected.peerName) } == true))
-                roots.remove(page)
-                page.recycle()
-                if (departed) return "PAGE_DEPARTED"
-            }
-            if (observed != boundary) {
-                boundary = observed
-                continue
-            }
-            if (!awaitChange(boundary, null)) break
-        }
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        return "WAIT_ENDED"
     }
 
     private fun returnToParent(): Boolean? {
