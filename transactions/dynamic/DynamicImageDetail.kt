@@ -100,6 +100,8 @@ internal fun ReadingNodes.readImageDetail(): ReadingSurface? {
     return null
 }
 
+private fun isImageDetail(kind: ReadingKind) = kind == ReadingKind.IMAGE || kind == ReadingKind.IMAGE_COMMENTS
+
 private fun ReadingSurface.imageCountUnknown() = images == null || images <= 0
 
 private fun ReadingSurface.atImageBoundary(direction: ImageDirection): Boolean {
@@ -176,7 +178,7 @@ internal fun executeImageDetail(
                     }
                     if (sourceMatches(page)) return detailScopeLeft(true)
                     val surface = DynamicReadingPage.read(page)
-                    if (surface == null || !detailOwns(ReadingKind.IMAGE, surface)) {
+                    if (surface == null || !isImageDetail(surface.kind)) {
                         if (surface != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
                             return detailScopeLeft(false)
                         if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return detailCancelled("WAIT_ENDED")
@@ -184,7 +186,7 @@ internal fun executeImageDetail(
                     }
                     fun finish(target: Rect): DynamicDetailTransaction.Result {
                         retire()
-                        return finishDetail(service, gestureTool, page, target, sourceMatches, ReadingKind.IMAGE,
+                        return finishDetail(service, gestureTool, page, target, sourceMatches, ::isImageDetail,
                             departureConfirmed, currentChange, awaitChange, ::release)
                     }
                     if ((surface.kind == ReadingKind.IMAGE && surface.imageCountUnknown()) ||
@@ -277,7 +279,7 @@ internal fun executeImageDetail(
                             val status = gestureTool.tap(service, page, comment)
                             if (status != GestureStatus.COMPLETED) return unknown("DYNAMIC_COMMENT_ENTRY_" + status.name)
                             release()
-                            awaitDetailPage(service, sourceMatches, ReadingKind.IMAGE, departureConfirmed, currentChange, awaitChange,
+                            awaitDetailPage(service, sourceMatches, ::isImageDetail, departureConfirmed, currentChange, awaitChange,
                                 before, "COMMENT_ENTRY_UNCONFIRMED") { _, actual -> actual?.kind == ReadingKind.IMAGE_COMMENTS }?.let { return it }
                             return null
                         }
@@ -291,9 +293,9 @@ internal fun executeImageDetail(
                     since = clock()
                     interval = (deadline - since).coerceAtLeast(0L) / (planned - completed)
                     val status = if (horizontal != null) swipeImage(service, gestureTool, page, viewport, horizontal)
-                        else swipeDetailVertical(service, gestureTool, page, viewport)
+                        else gestureTool.swipeUp(service, page, viewport, "dynamic-vertical")
                     val action = if (horizontal != null) "HORIZONTAL" else "VERTICAL"
-                    if (status == null) return unknown(if (horizontal != null) "DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE" else "DYNAMIC_VERTICAL_COORDINATES_UNAVAILABLE", true)
+                    if (status == null) return unknown("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE", true)
                     if (status != GestureStatus.COMPLETED) return unknown("DYNAMIC_${action}_" + status.name)
                     completed++
                     RuntimeLog.normal("动态详情", "动作推进", "direction=${horizontal ?: "UP"}; completed=$completed; planned=$planned; actionElapsedMs=${clock() - since}; elapsedMs=${clock() - started}")

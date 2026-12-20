@@ -31,18 +31,12 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import com.freedom.core.accessibility.api.ScreenRect
-import com.freedom.core.accessibility.gesture.GestureExecutionContext
-import com.freedom.core.accessibility.gesture.GestureIntent
-import com.freedom.core.accessibility.gesture.GestureIntentRequest
-import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.*
 import com.freedom.reading.ContentRichness
 import com.freedom.reading.Richness
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import com.freedom.transactions.screenshot.captureNative
-import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -297,7 +291,7 @@ internal class DynamicReadingTransaction(
                         }
                         if (surface.kind != ReadingKind.VIDEO)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${surface.bottom}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
-                        return finishDetail(service, gestureTool, page, close, sourceMatches, entered, departureConfirmed,
+                        return finishDetail(service, gestureTool, page, close, sourceMatches, { it == entered }, departureConfirmed,
                             currentChange, awaitChange, ::release)
                     }
                     val viewport = surface.viewport
@@ -307,11 +301,7 @@ internal class DynamicReadingTransaction(
                     }
                     since = clock()
                     interval = (deadline - since).coerceAtLeast(0L) / (planned - completed)
-                    val status = swipeDetailVertical(service, gestureTool, page, viewport)
-                    if (status == null) {
-                        RuntimeLog.fault("动态详情", "事务结果", "DYNAMIC_VERTICAL_COORDINATES_UNAVAILABLE", service)
-                        return detailUnknown("DYNAMIC_VERTICAL_COORDINATES_UNAVAILABLE")
-                    }
+                    val status = gestureTool.swipeUp(service, page, viewport, "dynamic-vertical")
                     if (status != GestureStatus.COMPLETED) return detailUnknown("DYNAMIC_VERTICAL_" + status.name)
                     completed++
                     RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$completed; planned=$planned; actionElapsedMs=${clock() - since}; elapsedMs=${clock() - started}")
@@ -339,10 +329,6 @@ internal fun waitDetailChange(awaitChange: (Long, Long?) -> Boolean, boundary: L
     return changed
 }
 
-internal fun detailOwns(entered: ReadingKind?, surface: ReadingSurface?) =
-    surface != null && (surface.kind == entered ||
-        (entered == ReadingKind.IMAGE && surface.kind == ReadingKind.IMAGE_COMMENTS))
-
 internal fun detailScopeLeft(returned: Boolean): DynamicDetailTransaction.Result {
     RuntimeLog.normal("动态详情", "事务结果", "DYNAMIC_SCOPE_LEFT")
     return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
@@ -352,7 +338,7 @@ internal fun detailScopeLeft(returned: Boolean): DynamicDetailTransaction.Result
 internal fun awaitDetailPage(
     service: AccessibilityService,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    entered: ReadingKind?,
+    owns: ((ReadingKind) -> Boolean)?,
     departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?,
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean,
@@ -372,10 +358,11 @@ internal fun awaitDetailPage(
                     val surface = if (atSource) null else DynamicReadingPage.read(page)
                     if (accept(atSource, surface)) return null
                     if (atSource) {
-                        if (entered != null) return detailScopeLeft(true)
+                        if (owns != null) return detailScopeLeft(true)
                     } else {
-                        if (surface != null && entered != null && !detailOwns(entered, surface)) return detailScopeLeft(false)
-                        if (!detailOwns(entered, surface) && (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)) return detailScopeLeft(false)
+                        val owned = surface != null && owns?.invoke(surface.kind) == true
+                        if (surface != null && owns != null && !owned) return detailScopeLeft(false)
+                        if (!owned && (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)) return detailScopeLeft(false)
                     }
                 }
             }
@@ -396,7 +383,7 @@ internal fun finishDetail(
     page: AccessibilityNodeInfo,
     target: Rect,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    entered: ReadingKind?,
+    owns: (ReadingKind) -> Boolean,
     departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?,
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean,
@@ -408,7 +395,7 @@ internal fun finishDetail(
     if (status != GestureStatus.COMPLETED)
         return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
     releasePage()
-    awaitDetailPage(service, sourceMatches, entered, departureConfirmed, currentChange, awaitChange,
+    awaitDetailPage(service, sourceMatches, owns, departureConfirmed, currentChange, awaitChange,
         boundary, "SOURCE_RETURN_UNCONFIRMED") { atSource, _ -> atSource }?.let { return it }
     if (Thread.currentThread().isInterrupted) throw InterruptedException()
     RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
@@ -503,13 +490,3 @@ private val auxiliaryWorker = ThreadPoolExecutor(
     0, 1, 0L, TimeUnit.MILLISECONDS, SynchronousQueue(),
     { task -> Thread(task, "Freedom-DynamicText").apply { isDaemon = true } }
 )
-
-
-internal fun swipeDetailVertical(service: AccessibilityService, gestureTool: GestureApi,
-                                 page: AccessibilityNodeInfo, viewport: Rect): GestureStatus? {
-    val coordinates = gestureTool.coordinates() ?: return null
-    val request = GestureIntentRequest(UUID.randomUUID().toString(),
-        GestureIntent.VerticalSwipe(ScreenRect(viewport.left, viewport.top, viewport.right, viewport.bottom), VerticalSwipeDirection.UP, 520L),
-        GestureExecutionContext(coordinates), "dynamic-vertical")
-    return gestureTool.submitDirect(service, page, request)
-}
