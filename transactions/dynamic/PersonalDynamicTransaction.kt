@@ -236,8 +236,7 @@ internal class PersonalDynamicTransaction(
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()
-                finish()?.let { done(it) }
-                return false
+                done(finish())
             }
             if (list == null || (list.scroll == null && list.regions.isEmpty())) {
                 roots.remove(page)
@@ -250,8 +249,7 @@ internal class PersonalDynamicTransaction(
                     done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED"))
                 }
                 time.pause(clock())
-                finish()?.let { done(it) }
-                return false
+                done(finish())
             }
             val scrollRegion = list.scroll
             val canClick = list.regions.isNotEmpty()
@@ -278,15 +276,14 @@ internal class PersonalDynamicTransaction(
             if (status == GestureStatus.COMPLETED) {
                 return true
             }
-            failureReason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
-            roots.remove(page)
-            page.recycle()
-            finish()?.let { done(it) }
+            val reason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
+            report(reason, "FAULT")
+            done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, reason))
         }
         return false
     }
 
-    private fun finish(): ProfileVisitTransaction.VisitResult? {
+    private fun finish(): ProfileVisitTransaction.VisitResult {
         if (interrupted()) throw InterruptedException()
         val current = service.rootInActiveWindow.owned()
         val target = current?.takeIf { it.packageName?.toString() == MOMO }
@@ -301,10 +298,7 @@ internal class PersonalDynamicTransaction(
             report(reason, "FAULT")
             return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, reason)
         }
-        val reason = failureReason
         RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_RETURN_ACTION_COMPLETED")
-        return ProfileVisitTransaction.VisitResult(
-            if (reason == null) ProfileVisitTransaction.Status.COMPLETED else ProfileVisitTransaction.Status.FAILED,
-            true, reason)
+        return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
     }
 }
