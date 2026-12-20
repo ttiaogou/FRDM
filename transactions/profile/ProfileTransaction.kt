@@ -185,7 +185,7 @@ interface ProfileVisitTransaction {
     fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): Result
     fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
-    fun returnFromProfile(): VisitResult
+    fun returnFromProfile(): Status
 }
 
 fun createProfileVisitTransaction(
@@ -324,18 +324,18 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(): ProfileVisitTransaction.VisitResult = withRoots {
+    override fun returnFromProfile(): ProfileVisitTransaction.Status = withRoots {
         val page = readRoot()
         val backTarget = page?.let(::profileBackControl)
         if (page == null || backTarget == null) {
             RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE", service)
-            return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PROFILE_RETURN_CONTROL_UNAVAILABLE")
+            return@withRoots ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
-            return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PROFILE_RETURN_ACTION_UNCONFIRMED")
+            return@withRoots ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
-        ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, false, "PROFILE_RETURN_ACTION_COMPLETED")
+        ProfileVisitTransaction.Status.COMPLETED
     }
 }

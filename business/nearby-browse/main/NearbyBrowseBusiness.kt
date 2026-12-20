@@ -136,11 +136,11 @@ class NearbyBrowseBusiness(
                 val visit = if (gesture.tap(service, page, target) == GestureStatus.COMPLETED)
                     child.browsePersonalDynamics(10, ::departureConfirmed) else null
                 val returnResult = if (visit?.status == ProfileVisitTransaction.Status.COMPLETED && visit.returnedToParent) child.returnFromProfile() else null
-                val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
+                val returned = returnResult == ProfileVisitTransaction.Status.COMPLETED
                 preferProfile = false
                 if (!returned) {
-                    if (visit?.status == ProfileVisitTransaction.Status.CANCELLED || visit?.reason == "DYNAMIC_SCOPE_LEFT" || returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
-                        RuntimeLog.normal("附近", "资料查阅结束", returnResult?.reason ?: visit?.reason ?: "CANCELLED")
+                    if (visit?.status == ProfileVisitTransaction.Status.CANCELLED || visit?.reason == "DYNAMIC_SCOPE_LEFT" || returnResult == ProfileVisitTransaction.Status.CANCELLED)
+                        RuntimeLog.normal("附近", "资料查阅结束", visit?.reason ?: "CANCELLED")
                     else RuntimeLog.normal("附近", "资料查阅中断", "childReturnResult=false")
                     stopRound("ROUND_DEFERRED")
                     return false

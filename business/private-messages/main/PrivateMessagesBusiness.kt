@@ -245,10 +245,10 @@ class PrivateMessagesBusiness(
             PrivateReplyFollowUps.Status.NOT_DUE -> Unit
         }
         val result = createMessage(target).execute(request)
-        if (Thread.currentThread().isInterrupted || result.outcome in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
-            result.outcome == MessageOutcome.SEND_UNKNOWN)
-            return result.outcome to false
-        if (result.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
+        if (Thread.currentThread().isInterrupted || result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
+            result == MessageOutcome.SEND_UNKNOWN)
+            return result to false
+        if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
             val latest = configuration.read()
             if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
             executeFollowUps(target, latest)?.let { return it }
@@ -256,7 +256,7 @@ class PrivateMessagesBusiness(
                 followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
                 return returnToList(MessageOutcome.RETRYABLE)
         }
-        return returnToList(result.outcome)
+        return returnToList(result)
     }
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
@@ -324,8 +324,8 @@ class PrivateMessagesBusiness(
                     if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED || !dynamics.returnedToParent)
                         return@visitWork MessageOutcome.RETRYABLE to false
                     val back = profile.returnFromProfile()
-                    if (back.status != ProfileVisitTransaction.Status.COMPLETED)
-                        return@visitWork (if (back.status == ProfileVisitTransaction.Status.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+                    if (back != ProfileVisitTransaction.Status.COMPLETED)
+                        return@visitWork (if (back == ProfileVisitTransaction.Status.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                     val fresh = service.rootInActiveWindow ?: run {
                         report("SOURCE_NOT_CONFIRMED", FactNature.FAULT)
                         return@visitWork MessageOutcome.RETRYABLE to false
