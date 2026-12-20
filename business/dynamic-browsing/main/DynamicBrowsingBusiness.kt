@@ -60,10 +60,12 @@ class DynamicBrowsingBusiness(
     }
 
     internal fun advance(page: AccessibilityNodeInfo): ListStep {
-        if (!DynamicFeed.matches(page)) {
-            if (roundDurationMs != null && departureConfirmed(page)) finishTask("ROUND_DEFERRED")
+        val category = DynamicFeed.category(page)
+        if (roundDurationMs != null && departureConfirmed(page, category)) {
+            finishTask("ROUND_DEFERRED")
             return ListStep.Waiting
         }
+        if (category != "动态") return ListStep.Waiting
         if (roundDurationMs == null) {
             roundDurationMs = random.nextLong(120_000L, 300_001L)
             started = clock()
@@ -105,11 +107,12 @@ class DynamicBrowsingBusiness(
                 finishTask("ROUND_DEFERRED")
                 return
             }
-            if (DynamicFeed.nearbySelected(page)) {
+            val category = DynamicFeed.category(page)
+            if (category == "附近") {
                 finishTask("ROUND_COMPLETE")
                 return
             }
-            if (departureConfirmed(page)) {
+            if (category != "动态" || departureConfirmed(page, category)) {
                 finishTask("ROUND_DEFERRED")
                 return
             }
@@ -131,12 +134,12 @@ class DynamicBrowsingBusiness(
     }
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
-    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
-        if (!nativeActive(page)) return false
-        if (DynamicFeed.nearbySelected(page)) return true
-        return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true ||
-            DynamicFeed.otherCategorySelected(page)
-    }
+    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean =
+        nativeActive(page) && departureConfirmed(page, DynamicFeed.category(page))
+
+    private fun departureConfirmed(page: AccessibilityNodeInfo, category: String?): Boolean =
+        category == "附近" || category == "AI小陌" ||
+            selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true
 
 
     @Suppress("DEPRECATION")
@@ -146,8 +149,7 @@ class DynamicBrowsingBusiness(
             try {
                 val entry = service.rootInActiveWindow ?: return
                 owned = entry
-                if (entry.packageName?.toString()?.let { it != "com.immomo.momo" } == true ||
-                    roundDurationMs != null && departureConfirmed(entry)) {
+                if (entry.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
                     if (roundDurationMs != null) finishTask("ROUND_DEFERRED")
                     return
                 }

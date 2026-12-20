@@ -79,7 +79,8 @@ fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<R
         for (index in (0 until list.childCount).shuffled(random)) {
             val row = list.getChild(index) ?: continue
             try {
-                if (row.packageName?.toString() != MOMO || row.windowId != page.windowId || !row.usable()) continue
+                if (row.packageName?.toString() != MOMO || row.windowId != page.windowId ||
+                    !row.isVisibleToUser || !row.isEnabled) continue
                 val bounds = row.bounds.intersection(viewport) ?: continue
                 val regions = dynamicContentRegions(row).mapNotNull { it.intersection(bounds) }
                     .flatMap { region -> outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } } }
@@ -169,7 +170,7 @@ internal class DynamicReadingTransaction(
         return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
     }
 
-    private fun awaitPage(after: Long, reason: String, departureConfirmed: (AccessibilityNodeInfo) -> Boolean, accept: (AccessibilityNodeInfo) -> Boolean): DynamicDetailTransaction.Result? {
+    private fun awaitPage(after: Long, reason: String, departureConfirmed: (AccessibilityNodeInfo) -> Boolean, accept: (Boolean, ReadingSurface?) -> Boolean): DynamicDetailTransaction.Result? {
         roots.forEach { it.recycle() }
         roots.clear()
         var boundary = after
@@ -180,11 +181,12 @@ internal class DynamicReadingTransaction(
                 if (page != null) {
                     if (page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
                     if (activeBounds(page) != null) {
-                        if (accept(page)) return null
-                        if (sourceMatches(page)) {
+                        val atSource = sourceMatches(page)
+                        val surface = if (atSource) null else DynamicReadingPage.read(page)
+                        if (accept(atSource, surface)) return null
+                        if (atSource) {
                             if (entered != null) return scopeLeft(true)
                         } else {
-                            val surface = DynamicReadingPage.read(page)
                             if (surface != null && entered != null && !owns(surface)) return scopeLeft(false)
                             if (!owns(surface) && (selectedMainTab(page) != null || departureConfirmed(page))) return scopeLeft(false)
                         }
@@ -516,8 +518,8 @@ internal class DynamicReadingTransaction(
             failureReason = "DYNAMIC_ENTRY_" + status.name
             return null
         }
-        awaitPage(boundary, "DETAIL_ENTRY_UNCONFIRMED", departureConfirmed) { fresh ->
-                val kind = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)?.kind
+        awaitPage(boundary, "DETAIL_ENTRY_UNCONFIRMED", departureConfirmed) { _, surface ->
+                val kind = surface?.kind
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                 else { entered = kind; true }
             }?.let { done(it) }
@@ -547,8 +549,8 @@ internal class DynamicReadingTransaction(
             failureReason = "DYNAMIC_COMMENT_ENTRY_" + status.name
             return null
         }
-        awaitPage(boundary, "COMMENT_ENTRY_UNCONFIRMED", departureConfirmed) { fresh ->
-                DynamicReadingPage.read(fresh)?.kind == ReadingKind.IMAGE_COMMENTS
+        awaitPage(boundary, "COMMENT_ENTRY_UNCONFIRMED", departureConfirmed) { _, surface ->
+                surface?.kind == ReadingKind.IMAGE_COMMENTS
             }?.let { done(it) }
         return 0L
     }
@@ -562,7 +564,7 @@ internal class DynamicReadingTransaction(
             failureReason = "DYNAMIC_RETURN_" + status.name
             return null
         }
-        awaitPage(boundary, "SOURCE_RETURN_UNCONFIRMED", departureConfirmed, sourceMatches)?.let { return it }
+        awaitPage(boundary, "SOURCE_RETURN_UNCONFIRMED", departureConfirmed) { atSource, _ -> atSource }?.let { return it }
         val reason = failureReason
         val resultStatus = when {
             failureReason != null -> DynamicDetailTransaction.Result.Status.FAILED

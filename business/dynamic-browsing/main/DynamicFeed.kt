@@ -22,21 +22,22 @@ private fun AccessibilityNodeInfo.inWindow(page: AccessibilityNodeInfo) =
 
 @Suppress("DEPRECATION")
 internal object DynamicFeed {
-    // The selected main tab and selected category prove the page, independently of action geometry.
-    private fun selectedTabs(page: AccessibilityNodeInfo, owned: MutableSet<AccessibilityNodeInfo>,
-                             requiredLabel: String): AccessibilityNodeInfo? {
+    private fun tabs(page: AccessibilityNodeInfo, owned: MutableSet<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
         val home = page.findAccessibilityNodeInfosByViewId("$MOMO:id/home_page_layout").also { owned.addAll(it) }
             .singleOrNull { it.inWindow(page) && it.kind("ViewGroup") } ?: return null
+        return home.findAccessibilityNodeInfosByViewId("$MOMO:id/tablayout_id").also { owned.addAll(it) }
+            .singleOrNull { it.inWindow(page) }
+    }
+
+    // Read the actual selected category once, without action geometry.
+    private fun selectedCategory(page: AccessibilityNodeInfo, owned: MutableSet<AccessibilityNodeInfo>): String? {
         val mainTab = page.findAccessibilityNodeInfosByViewId("$MOMO:id/maintab_layout_nearby").also { owned.addAll(it) }
             .singleOrNull { it.inWindow(page) } ?: return null
         if (!mainTab.isSelected) return null
-        val tabs = home.findAccessibilityNodeInfosByViewId("$MOMO:id/tablayout_id").also { owned.addAll(it) }
-            .singleOrNull { it.inWindow(page) } ?: return null
+        val tabs = tabs(page, owned) ?: return null
         val active = tabs.findAccessibilityNodeInfosByViewId("$MOMO:id/tab_title").also { owned.addAll(it) }
             .singleOrNull { it.inWindow(page) && it.kind("TextView") && it.isSelected && !it.protected() } ?: return null
-        val label = active.text?.toString()?.takeIf { it.isNotBlank() }
-        if (label != null) return tabs.takeIf { label == requiredLabel }
-        if (requiredLabel != "动态") return null
+        active.text?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
         // Preserve the first-tab fallback; obtain both structural facts in one traversal.
         var firstTab: AccessibilityNodeInfo? = null
         var firstTitle: AccessibilityNodeInfo? = null
@@ -50,29 +51,28 @@ internal object DynamicFeed {
         }
         if (firstTitle != active) return null
         val first = firstTab ?: return null
-        return tabs.takeIf {
+        return "动态".takeIf {
             first.findAccessibilityNodeInfosByViewId("$MOMO:id/tab_title").also { owned.addAll(it) }
                 .any { it.inWindow(page) && it == active }
         }
     }
 
-    private fun selected(page: AccessibilityNodeInfo, label: String): Boolean {
-        if (activeBounds(page) == null) return false
+    fun category(page: AccessibilityNodeInfo): String? {
+        if (activeBounds(page) == null) return null
         val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-        return try { selectedTabs(page, owned, label) != null }
-        catch (_: NodeUnavailable) { false }
+        return try { selectedCategory(page, owned) }
+        catch (_: NodeUnavailable) { null }
         finally { owned.forEach { if (it !== page) it.recycle() } }
     }
 
-    fun matches(page: AccessibilityNodeInfo): Boolean = selected(page, "动态")
-    fun nearbySelected(page: AccessibilityNodeInfo): Boolean = selected(page, "附近")
-    fun otherCategorySelected(page: AccessibilityNodeInfo): Boolean = selected(page, "AI小陌")
+    fun matches(page: AccessibilityNodeInfo): Boolean = category(page) == "动态"
 
+    /** The caller has already identified this root as the dynamic home. */
     fun nearbyControl(page: AccessibilityNodeInfo): Rect? {
         val bounds = activeBounds(page) ?: return null
         val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
         return try {
-            val tabs = selectedTabs(page, owned, "动态") ?: return null
+            val tabs = tabs(page, owned) ?: return null
             if (!tabs.usable()) return null
             val tab = walkNodes(tabs, { it }, { it.inWindow(page) && !it.protected() }, { it.childCount }) { parent, index ->
                 (parent.getChild(index) ?: throw NodeUnavailable()).also { owned.add(it) }
