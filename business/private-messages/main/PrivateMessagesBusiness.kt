@@ -93,7 +93,7 @@ class PrivateMessagesBusiness(
             } ?: return) { }
             while (withInbox { inbox ->
                 val row = inbox.rows.asReversed().firstOrNull {
-                    it.full && it.target != null && it.badge.status == Unread.UNREAD &&
+                    it.target != null && it.badge.status == Unread.UNREAD &&
                         it.hint !in inbox.duplicates
                 }
                 if (row != null) {
@@ -132,16 +132,12 @@ class PrivateMessagesBusiness(
     private fun processHistory(inbox: Inbox): Boolean? {
         val history = visits()
         if (history.isEmpty()) return false
-        if (inbox.anonymous || !inbox.hasFullRow) {
-            report("HISTORY_ROWS_UNAVAILABLE", FactNature.FAULT)
-            return null
-        }
         for (row in inbox.rows) {
             val sameName = history.filter { it.nameKey == row.hint.nameKey }
             if (sameName.isEmpty()) continue
             val matches = sameName.filter { it.rowKey == row.hint.rowKey || it.contactId != null }
             val visit = matches.singleOrNull()
-            if (visit == null || !row.full || row.target == null || row.hint in inbox.duplicates ||
+            if (visit == null || row.target == null || row.hint in inbox.duplicates ||
                 inbox.rows.count { it.hint.nameKey == visit.nameKey &&
                     (it.hint.rowKey == visit.rowKey || visit.contactId != null) } != 1) {
                 report("HISTORY_IDENTITY_UNCONFIRMED", FactNature.FAULT)
@@ -150,6 +146,10 @@ class PrivateMessagesBusiness(
             return if (processVisit(inbox, SessionSelection(row.hint, visit, true))) true else null
         }
         if (!inbox.bottom) return if (submitScroll(inbox, VerticalSwipeDirection.UP)) true else null
+        if (inbox.anonymous) {
+            report("HISTORY_ROWS_UNAVAILABLE", FactNature.FAULT)
+            return null
+        }
         for (visit in history) {
             val cleared = runCatching { data.clearVisit(visit) }.getOrDefault(false)
             if (cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true") else RuntimeLog.fault("私聊", "历史任务清理", "cleared=false", service)

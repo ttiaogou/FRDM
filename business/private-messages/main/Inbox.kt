@@ -75,7 +75,6 @@ internal class InboxRow(
     val hint: RowHint,
     val bounds: Rect,
     val target: Rect?,
-    val full: Boolean,
     val fire: Boolean,
     val badge: Badge
 )
@@ -90,7 +89,6 @@ internal class Inbox(
     val scrollRegion: Rect?,
     val hasPrivateUnread: Boolean
 ) {
-    val hasFullRow get() = rows.any { it.full }
     val bottom get() = !forward
     val top get() = !backward
     val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
@@ -100,7 +98,7 @@ internal class Inbox(
     val position by lazy { rows.map { it.hint to it.bounds } }
     val signature by lazy {
         listOf(listBounds, forward, backward,
-            anonymous, hasPrivateUnread, rows.map { listOf(it.hint, it.bounds, it.full, it.badge) })
+            anonymous, hasPrivateUnread, rows.map { listOf(it.hint, it.bounds, it.target, it.badge) })
     }
 
     companion object {
@@ -160,54 +158,26 @@ internal class Inbox(
                 val preview = field("chatlist_item_tv_content")
                 val timestamp = field("chatlist_item_tv_timestamp")
                 val fire = field("session_fire")
-                if (avatar == null || !avatar.kind("FrameLayout")) {
-                    anonymous = true
-                    continue
-                }
-                // Definitive non-user interaction structure; never filter a nickname or preview.
-                if (nonUser && avatar.visibleIn(item.bounds)) continue
-                if (!avatar.isClickable ||
-                    avatar.isFocusable != true ||
-                    avatar.clickAction() != true
-                ) {
-                    anonymous = true
-                    continue
-                }
-                if (name == null ||
-                    !name.kind("TextView") ||
-                    preview == null ||
-                    !preview.kind("TextView")
-                ) {
-                    anonymous = true
-                    continue
-                }
-                val n = name.label()
-                val p = preview.label()
+                if (nonUser && avatar?.visibleIn(item.bounds) == true) continue
+                val n = name?.label().orEmpty()
+                if (n.isBlank()) anonymous = true
+                val p = preview?.label().orEmpty()
                 val t = timestamp?.label().orEmpty()
-                val timeOk = timestamp != null &&
-                    timestamp.kind("TextView") &&
-                    clock.matches(t.replace(" ", "")) &&
-                    timestamp.visibleIn(item.bounds)
-                val fireOk = fire != null && fire.visibleIn(item.bounds)
-                if (n.isBlank() || p.isBlank() || (!timeOk && !fireOk)) {
-                    anonymous = true
-                    continue
+                val timeOk = clock.matches(t.replace(" ", ""))
+                val fireOk = fire?.isVisibleToUser == true
+                val target = intersection(item.bounds, list.bounds)?.takeIf {
+                    item.isVisibleToUser && item.isEnabled && !item.isPassword && !item.isEditable && n.isNotBlank()
                 }
-                val full = item.visibleIn(list.bounds) &&
-                    avatar.visibleIn(item.bounds) &&
-                    name.visibleIn(item.bounds) &&
-                    preview.visibleIn(item.bounds) &&
-                    (timeOk || fireOk)
                 val state = unread ?: when {
-                    visibleBadges.isEmpty() -> if (full && badges.isEmpty()) read else unknown
+                    visibleBadges.isEmpty() -> if (badges.isEmpty() && item.visibleIn(list.bounds)) read else unknown
                     visibleBadges.any { (_, state) -> state.status == Unread.UNKNOWN } -> unknown
                     else -> read
                 }
                 val row = InboxRow(
-                    RowHint(n, p, if (timeOk) t else "fire"), item.bounds, item.bounds.takeIf { full }, full, fireOk, state
+                    RowHint(n, p, if (timeOk) t else if (fireOk) "fire" else t), item.bounds, target, fireOk, state
                 )
                 rows += row
-                if (full) native[row] = item to avatar
+                if (target != null) native[row] = item to avatar
             }
             val blocked = entries
                 .filter { p ->

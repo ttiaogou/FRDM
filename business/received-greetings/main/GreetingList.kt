@@ -188,35 +188,28 @@ internal class GreetingList(
                 val fields = read.walk(holder) { !it.kind("RecyclerView") }.toList()
                 if (fields.any { it.kind("RecyclerView") }) return@mapNotNull null
                 fun field(id: String) = fields.singleOrNull { it.id(id) }
-                val profile = field("profile_container")?.takeIf { it.kind("LinearLayout") }
-                    ?: return@mapNotNull null
-                val avatar = field("userlist_item_iv_face")?.takeIf { it.kind("FrameLayout") }
-                    ?: return@mapNotNull null
-                val name = read.walk(profile).singleOrNull { it.id("userlist_item_tv_name") && it.kind("TextView") }
-                    ?: return@mapNotNull null
-                val message = field("hi_message_msg_container")?.takeIf { it.kind("LinearLayout") }
-                    ?: return@mapNotNull null
-                val preview = read.walk(message).singleOrNull { it.id("hilist_tv_msgcontent") && it.kind("TextView") }
-                    ?: return@mapNotNull null
-                val time = read.walk(message).singleOrNull { it.id("hilist_tv_distance") && it.kind("TextView") }
-                    ?: return@mapNotNull null
-                val timestamp = field("hi_message_timestamp")?.takeIf { it.kind("TextView") }
-                val badgeRoot = read.walk(profile).singleOrNull { it.id("view_badge") && it.kind("LinearLayout") }
-                if (listOfNotNull(name, preview, time, timestamp).any { !it.labelAvailable() }) return@mapNotNull null
+                val profile = field("profile_container")
+                val name = field("userlist_item_tv_name")?.takeIf { it.labelAvailable() }
+                val message = field("hi_message_msg_container")
+                val preview = field("hilist_tv_msgcontent")?.takeIf { it.labelAvailable() }
+                val time = field("hilist_tv_distance")?.takeIf { it.labelAvailable() }
+                val timestamp = field("hi_message_timestamp")?.takeIf { it.labelAvailable() }
+                val badgeRoot = field("view_badge")
+                if (profile == null && message == null) return@mapNotNull null
                 val ageLabels = badgeRoot?.let { read.walk(it).filter { n ->
                     n.kind("TextView") && n.usable(holder.bounds)
                 }.toList() }.orEmpty()
                 val age = if (ageLabels.any { !it.labelAvailable() }) null else ageLabels
                     .mapNotNull { it.label().takeIf { label -> label.matches(Regex("""^\d{1,3}$""")) }?.toIntOrNull() }
                     .filter { it in 1..120 }.singleOrNull()
-                val markers = read.walk(message).filter { it.id("hilist_tv_red") }.toList()
-                val full = holder.usable(list.bounds) && listOf(avatar, name, message, preview, time)
-                    .all { it.usable(holder.bounds) && it.usable(list.bounds) } && name.label().isNotBlank()
+                val markers = fields.filter { it.id("hilist_tv_red") }
+                val region = preview?.takeIf { it.usable(holder.bounds) && it.bounds.overlaps(list.bounds) &&
+                    !it.isClickable && read.walk(it).none { node -> node.isClickable || node.isLongClickable || node.isEditable || node.isPassword }
+                }?.bounds?.let { Rect(it).apply { intersect(list.bounds) } }
                 val marker = markers.singleOrNull()
                 val badge = when {
-                    !full -> Badge(Unread.UNKNOWN)
-                    markers.isEmpty() -> Badge(Unread.READ, 0)
-                    marker == null || !marker.usable(message.bounds) || !marker.labelAvailable() -> Badge(Unread.UNKNOWN)
+                    markers.isEmpty() -> if (message != null && holder.usable(list.bounds)) Badge(Unread.READ, 0) else Badge(Unread.UNKNOWN)
+                    marker == null || !marker.usable(holder.bounds) || !marker.labelAvailable() -> Badge(Unread.UNKNOWN)
                     marker.kind("ImageView") && marker.label().isBlank() -> Badge(Unread.UNREAD)
                     marker.kind("ImageView") || marker.kind("TextView") -> {
                         val raw = marker.label()
@@ -230,11 +223,10 @@ internal class GreetingList(
                     }
                     else -> Badge(Unread.UNKNOWN)
                 }
-                GreetingRow(name.label(), preview.label(), time.label(), holder.bounds,
-                    holder.bounds.takeIf { full }, preview.bounds.takeIf { full && !preview.isClickable &&
-                        read.walk(preview).none { it.isClickable || it.isLongClickable || it.isEditable || it.isPassword } }, badge, age,
+                GreetingRow(name?.label().orEmpty(), preview?.label().orEmpty(), time?.label().orEmpty(), holder.bounds,
+                    holder.bounds.takeIf { region != null && holder.isEnabled }, region, badge, age,
                     GreetingFacts.read(timestamp?.takeIf { it.usable(holder.bounds) }?.label().orEmpty())).also {
-                    if (full) native[it] = holder
+                    if (it.target != null) native[it] = holder
                 }
             }.sortedBy { it.bounds.top }
             val visibleHolders = holders.filter { it.isVisibleToUser && it.bounds.overlaps(list.bounds) }
