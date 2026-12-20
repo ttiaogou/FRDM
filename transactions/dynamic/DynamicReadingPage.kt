@@ -38,76 +38,27 @@ internal data class ReadingSurface(
 )
 
 private fun AccessibilityNodeInfo.control() = usable() && !isEditable && !isPassword
-private fun AccessibilityNodeInfo.safe(w: Rect) = bounds.let { b ->
+internal fun AccessibilityNodeInfo.safe(w: Rect) = bounds.let { b ->
     b.takeIf { it.valid() && w.contains(it) && isVisibleToUser && isEnabled && !isEditable && !isPassword }
 }
 private fun area(b: Rect) = (b.right - b.left).toLong() * (b.bottom - b.top)
-private fun safeViewport(bounds: Rect?, exclusions: List<Rect>): Rect? =
+internal fun safeViewport(bounds: Rect?, exclusions: List<Rect>): Rect? =
     bounds?.let { initial ->
         exclusions.fold(listOf(initial)) { regions, obstacle -> regions.flatMap { it.subtract(obstacle) } }
             .filter { it.right - it.left > 2 && it.bottom - it.top > 2 }.maxByOrNull(::area)
     }
 
 internal object DynamicReadingPage {
-    private val countLabel = Regex("""^全部评论[(（](\d+)[)）]$""")
     private val digits = Regex("""^\d+$""")
-    private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 
     @Suppress("DEPRECATION")
     fun read(root: AccessibilityNodeInfo): ReadingSurface? {
         val w = activeBounds(root) ?: return null
-        val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-        fun own(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
-            owned.add(node)
-            if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId) throw NodeUnavailable()
-            return node
-        }
-        fun child(parent: AccessibilityNodeInfo, index: Int) = own(parent.getChild(index) ?: throw NodeUnavailable())
-        fun AccessibilityNodeInfo.children() = (0 until childCount).map { child(this, it) }
-        fun AccessibilityNodeInfo.walk(descend: (AccessibilityNodeInfo) -> Boolean = { true }) =
-            walkNodes(this, { it }, descend, { it.childCount }, child = ::child)
-        fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
-            val fullId = "$MOMO:id/$id"
-            val found = scope.findAccessibilityNodeInfosByViewId(fullId)
-            owned.addAll(found)
-            found.forEach { own(it) }
-            return if (scope.viewIdResourceName == fullId && found.none { it == scope }) listOf(scope) + found else found
-        }
-        fun path(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-            val result = mutableListOf<AccessibilityNodeInfo>()
-            var current = node
-            while (current != root) {
-                if (result.any { it == current }) throw NodeUnavailable()
-                result.add(current)
-                current = own(current.parent ?: throw NodeUnavailable())
-            }
-            result.add(root)
-            return result.asReversed()
-        }
-        fun textAllowed(node: AccessibilityNodeInfo) = path(node).none { it.protectedText() }
-        fun safeText(node: AccessibilityNodeInfo): String? =
-            if (textAllowed(node)) node.text?.toString() else null
-        fun AccessibilityNodeInfo.label(): String =
-            safeText(this)?.trim()?.takeIf(String::isNotEmpty) ?:
-                (if (textAllowed(this)) contentDescription?.toString()?.trim() else null).orEmpty()
-        fun textSamples(nodes: List<AccessibilityNodeInfo>, viewport: Rect?, excluded: List<Rect> = emptyList()) =
-        nodes.filter { it.visibleRegion() && !it.isEditable && !it.isPassword }
-            .mapNotNull { n ->
-                val b = viewport?.intersection(n.bounds) ?: return@mapNotNull null
-                // Never OCR a crop containing floating controls or author/action metadata.
-                if (excluded.any { it.intersection(b) != null }) return@mapNotNull null
-                ReadingTextSample(b, safeText(n)?.takeIf { it.isNotBlank() })
-            }.distinctBy { it.bounds }
-
-    /** Transient movement evidence only, not a cross-screen content history. */
-        fun projection(nodes: List<AccessibilityNodeInfo>, viewport: Rect?): List<Pair<Rect, Int>> =
-        nodes.filter { it.visibleRegion() && viewport?.intersection(it.bounds) != null }
-            .map { it.bounds to listOf(it.className?.toString(), it.viewIdResourceName, safeText(it), it.childCount).hashCode() }
+        val nodes = ReadingNodes(root, w)
+        return with(nodes) {
         try {
             // A selected feed is not a detail. Find only the required page anchors.
             if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
-            fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
-                find(id, scope).singleOrNull { kind == null || it.kind(kind) }
 
             val media = named("lua_global_media_view", "RelativeLayout")
             if (media != null && media.children().any { it.kind("View") } &&
@@ -126,71 +77,7 @@ internal object DynamicReadingPage {
                 return ReadingSurface(ReadingKind.VIDEO, close, null)
             }
 
-            val pager = named("viewpager", "ViewPager")
-            if (pager != null && find("imagebrowser_iv_switcher", pager).any {
-                    it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") }
-                }) {
-                val close = named("include_feed_img_close", "ImageView")?.safe(w)
-                // Only these image labels supply index/count facts. Other text
-                // does not decide the image identity, close control or viewport.
-                val indexNode = named("include_feed_tv_index")
-                val countNode = named("include_feed_tv_comment")
-                val likeNode = named("include_feed_tv_like")
-                val bodyNode = named("include_feed_text")
-                val match = imageIndex.matchEntire(indexNode?.label().orEmpty())
-                val current = match?.groupValues?.get(1)?.toIntOrNull()
-                val total = match?.groupValues?.get(2)?.toIntOrNull()
-                val position = if (current != null && total != null && current in 1..total) ImagePosition(current, total) else null
-                val count = countNode?.label()?.let {
-                    if (it == "评论") 0 else it.toIntOrNull()?.takeIf { n -> n >= 0 }
-                }
-                val like = likeNode?.label()?.toIntOrNull()?.takeIf { it >= 0 }
-                val info = named("image_info_view")
-                // The comment container also exists while collapsed. Its displayed
-                // panel state, unlike image identity, is a geometric UI-state fact.
-                val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visibleRegion() && it.bounds.intersection(w) != null }
-                if (overlay != null) {
-                    val list = named("list_view_feed_comment", "RecyclerView", overlay)
-                    val listNodes = list?.walk()?.toList().orEmpty()
-                    val input = find("feed_comment_input_layout", overlay).singleOrNull { it.visibleRegion() }
-                    val readingRegion = safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
-                        listOfNotNull(input?.bounds))
-                    val region = readingRegion.takeIf { list?.isEnabled == true }
-                    // The platform can mark rendered comment TextViews isEditable. Only the
-                    // confirmed comment row's body qualifies for a read-only visual sample.
-                    // Actual input fields and protected native text remain excluded.
-                    val bodies = listNodes.asSequence().filter { it.id("view_comment_info") && it.kind("LinearLayout") &&
-                        it.visibleRegion() && it.walk().any { child -> child.id("iv_comment_photo") && child.kind("ImageView") }
-                    }.flatMap { row ->
-                        row.children().asSequence().filter { it.kind("LinearLayout") && !it.isEditable && !it.isPassword }
-                            .filter { column -> column.walk().any { it.id("tv_comment_name") } &&
-                                column.children().any { it.id("tv_comment_time") } }
-                            .flatMap { it.children().asSequence() }
-                            .filter { it.id("tv_comment_content") && it.kind("TextView") && it.visibleRegion() &&
-                                !it.isPassword && !it.isClickable && it.isFocusable != true }
-                    }.toList()
-                    val commentSamples = if (input == null) emptyList() else bodies.mapNotNull { node ->
-                        val bounds = readingRegion?.intersection(node.bounds) ?: return@mapNotNull null
-                        if (input.bounds.intersection(bounds) != null) return@mapNotNull null
-                        ReadingTextSample(bounds, safeText(node)?.takeIf { !node.isEditable && it.isNotBlank() })
-                    }.distinctBy { it.bounds }
-                    val end = listNodes.any { it.visibleRegion() && it.label() in setOf("没有更多评论了", "暂无评论") }
-                    val headerCount = listNodes.firstNotNullOfOrNull { commentCount(it.label()) }
-                    return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region,
-                        end || (list?.visibleRegion() == true && list.isEnabled && list.actionList.none { action -> action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }), position,
-                        comments = commentSamples, images = total, commentCount = headerCount ?: count,
-                        likes = like, progress = projection(listNodes, readingRegion))
-                }
-                val top = named("include_feed_top", "FrameLayout")
-                val functions = named("include_feed_function_layout", "LinearLayout")
-                val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
-                val viewport = safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w),
-                    exclusions)
-                val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty()
-                val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
-                return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment,
-                    body = body, images = total, commentCount = count, likes = like)
-            }
+            readImageDetail()?.let { return it }
 
             // Ordinary detail has no stable resource ID: locate a FrameLayout with a
             // header holder and sibling list. List contents cannot identify the outer page.
@@ -270,11 +157,68 @@ internal object DynamicReadingPage {
                 progress = projection(listNodes, readingArea))
         } catch (_: NodeUnavailable) {
             return null
-        } finally { owned.forEach { if (it !== root) it.recycle() } }
+        } finally { release() }
+        }
     }
 
 
-    private fun commentCount(value: String): Int? =
-        countLabel.matchEntire(value)?.groupValues?.get(1)?.toIntOrNull()
 
 }
+
+@Suppress("DEPRECATION")
+internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
+    private val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    fun own(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        owned.add(node)
+        if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId) throw NodeUnavailable()
+        return node
+    }
+    fun child(parent: AccessibilityNodeInfo, index: Int) = own(parent.getChild(index) ?: throw NodeUnavailable())
+    fun AccessibilityNodeInfo.children() = (0 until childCount).map { child(this, it) }
+    fun AccessibilityNodeInfo.walk(descend: (AccessibilityNodeInfo) -> Boolean = { true }) =
+        walkNodes(this, { it }, descend, { it.childCount }, child = ::child)
+    fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
+        val fullId = "$MOMO:id/$id"
+        val found = scope.findAccessibilityNodeInfosByViewId(fullId)
+        owned.addAll(found)
+        found.forEach { own(it) }
+        return if (scope.viewIdResourceName == fullId && found.none { it == scope }) listOf(scope) + found else found
+    }
+    fun path(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        var current = node
+        while (current != root) {
+            if (result.any { it == current }) throw NodeUnavailable()
+            result.add(current)
+            current = own(current.parent ?: throw NodeUnavailable())
+        }
+        result.add(root)
+        return result.asReversed()
+    }
+    fun textAllowed(node: AccessibilityNodeInfo) = path(node).none { it.protectedText() }
+    fun safeText(node: AccessibilityNodeInfo): String? =
+        if (textAllowed(node)) node.text?.toString() else null
+    fun AccessibilityNodeInfo.label(): String =
+        safeText(this)?.trim()?.takeIf(String::isNotEmpty) ?:
+            (if (textAllowed(this)) contentDescription?.toString()?.trim() else null).orEmpty()
+    fun textSamples(nodes: List<AccessibilityNodeInfo>, viewport: Rect?, excluded: List<Rect> = emptyList()) =
+    nodes.filter { it.visibleRegion() && !it.isEditable && !it.isPassword }
+        .mapNotNull { n ->
+            val b = viewport?.intersection(n.bounds) ?: return@mapNotNull null
+            // Never OCR a crop containing floating controls or author/action metadata.
+            if (excluded.any { it.intersection(b) != null }) return@mapNotNull null
+            ReadingTextSample(b, safeText(n)?.takeIf { it.isNotBlank() })
+        }.distinctBy { it.bounds }
+
+    /** Transient movement evidence only, not a cross-screen content history. */
+    fun projection(nodes: List<AccessibilityNodeInfo>, viewport: Rect?): List<Pair<Rect, Int>> =
+    nodes.filter { it.visibleRegion() && viewport?.intersection(it.bounds) != null }
+        .map { it.bounds to listOf(it.className?.toString(), it.viewIdResourceName, safeText(it), it.childCount).hashCode() }
+
+    fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
+        find(id, scope).singleOrNull { kind == null || it.kind(kind) }
+    fun release() { owned.forEach { if (it !== root) it.recycle() } }
+}
+
+private val countLabel = Regex("""^全部评论[(（](\d+)[)）]$""")
+internal fun commentCount(value: String): Int? = countLabel.matchEntire(value)?.groupValues?.get(1)?.toIntOrNull()
