@@ -279,9 +279,7 @@ internal class PersonalDynamicTransaction(
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()
-                val returned = detail.execute { fresh ->
-                    selectedMainTab(fresh) != null || parentSurface(fresh)?.use { true } == true || departureConfirmed(fresh)
-                } ?: return false
+                val returned = detail.execute() ?: return false
                 if (!returned.returnedToParent || returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
                     RuntimeLog.normal("个人动态", "详情结果", "childReturnResult=${returned.returnedToParent}; status=${returned.status}; reason=${returned.reason}")
                     done(ProfileVisitTransaction.VisitResult(
