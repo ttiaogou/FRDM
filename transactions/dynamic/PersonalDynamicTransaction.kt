@@ -290,7 +290,7 @@ internal class PersonalDynamicTransaction(
         if (interrupted()) throw InterruptedException()
         val current = service.rootInActiveWindow.owned()
         val target = current?.takeIf { it.packageName?.toString() == MOMO }
-            ?.let { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileAboutTab) }
+            ?.let(::profileAboutTab)
         if (current == null || target == null) {
             report("PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PERSONAL_DYNAMIC_RETURN_CONTROL_UNAVAILABLE")
