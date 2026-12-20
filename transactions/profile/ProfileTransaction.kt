@@ -232,13 +232,13 @@ internal class ProfileTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private inline fun <T : Any> awaitControl(
+    private inline fun <T : Any> readControl(
         departureConfirmed: (AccessibilityNodeInfo) -> Boolean = { selectedMainTab(it) != null || origin(it) },
         onEnded: (String) -> Unit = {},
         read: (AccessibilityNodeInfo) -> T?
     ): Pair<AccessibilityNodeInfo, T>? {
-        while (!interrupted()) {
-            val boundary = currentChange()
+        if (interrupted()) throw InterruptedException()
+        run {
             val page = service.rootInActiveWindow.owned()
             if (page != null) {
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
@@ -256,11 +256,10 @@ internal class ProfileTransaction(
                     return null
                 }
             }
-            if (!awaitChange(boundary, null)) break
         }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        RuntimeLog.normal("资料", "事务结果", "WAIT_ENDED")
-        onEnded("WAIT_ENDED")
+        report("CONTROL_UNAVAILABLE", "FAULT")
+        onEnded("CONTROL_UNAVAILABLE")
         return null
     }
 
@@ -292,7 +291,7 @@ internal class ProfileTransaction(
     }
 
     fun captureIdentity(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileResult = withRoots {
-            val (current, initial) = awaitControl(departureConfirmed) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId) }
+            val (current, initial) = readControl(departureConfirmed, { reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId) }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
@@ -314,7 +313,7 @@ internal class ProfileTransaction(
                     roots.remove(current)
                     current.recycle()
                     report("PROFILE_ID_SCROLL_COMPLETED", "NORMAL")
-                    found = awaitControl({ page -> origin(page) || departureConfirmed(page) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
+                    found = readControl({ page -> origin(page) || departureConfirmed(page) }, { reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId)?.takeIf { id -> id.value != null || id.conflict } }?.second
                         ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
                 }
                 val identity = when {
@@ -335,11 +334,11 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, label) = awaitControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
+                val (page, label) = readControl(departureConfirmed, { reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
                     val title = surface.tree.find("tv_tab_title")?.firstOrNull { it.visible() && it.label().startsWith("动态") }
                     title?.label() ?: if (profileTabSelection(surface) != null) "" else null
                 } }
-                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
+                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "CONTROL_UNAVAILABLE")
                 val count = dynamicCount(label)
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count != null && count > threshold) {
