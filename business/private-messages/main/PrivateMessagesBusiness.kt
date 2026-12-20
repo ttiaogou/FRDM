@@ -123,8 +123,12 @@ class PrivateMessagesBusiness(
                 val rows = conversationNodes(list, owned) { historyCoverage = false }.toList()
                 if (rows.isEmpty() && list.childCount > 0) historyCoverage = false
                 val named = rows.mapNotNull { row ->
-                    if (nonUser(rowField(row, "chatlist_item_iv_face", owned))) return@mapNotNull null
-                    val name = label(rowField(row, "chatlist_item_tv_name", owned))
+                    var name = ""
+                    for (field in rowNodes(row, owned)) {
+                        if (field.id("chatlist_item_iv_face") && nonUser(field)) return@mapNotNull null
+                        if (field.id("chatlist_item_tv_name") && field.isVisibleToUser && name.isEmpty())
+                            name = label(field)
+                    }
                     if (name.isBlank()) { historyCoverage = false; null } else row to name
                 }
                 for ((row, name) in named) {
@@ -219,20 +223,7 @@ class PrivateMessagesBusiness(
     private fun unreadState(row: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
                             owned: MutableSet<AccessibilityNodeInfo>): Unread? {
         var state = Unread.READ
-        val fields = walkNodes(row, identity = { it },
-            descend = { !it.protectedText() && !it.kind("RecyclerView") },
-            childCount = { it.childCount }) { parent, index ->
-            val child = parent.getChild(index)
-            if (child == null) {
-                if (state != Unread.UNREAD) state = Unread.UNKNOWN
-                return@walkNodes null
-            }
-            if (child !== row && child !== list) owned.add(child)
-            child.takeIf { it.packageName == row.packageName && it.windowId == row.windowId }
-                .also { if (it == null && state != Unread.UNREAD) state = Unread.UNKNOWN }
-        }
-        for (node in fields) {
-            if (node.protectedText()) continue
+        for (node in rowNodes(row, owned)) {
             if (node.id("chatlist_item_iv_face") && nonUser(node)) return null
             if (!node.id("chatlist_item_iv_status_point") && !node.id("chatlist_item_tv_status_new")) continue
             if (!node.isVisibleToUser || node.bounds.intersection(list.bounds) == null) {
@@ -251,7 +242,7 @@ class PrivateMessagesBusiness(
                     value !in setOf("", "已读", "无未读", "没有未读")) state = Unread.UNKNOWN
             }
         }
-        return if (state == Unread.READ && !list.bounds.contains(row.bounds)) Unread.UNKNOWN else state
+        return state
     }
 
     private fun nonUser(avatar: AccessibilityNodeInfo?) =
@@ -445,10 +436,14 @@ class PrivateMessagesBusiness(
 
     private fun rowKey(row: AccessibilityNodeInfo, name: String,
                        owned: MutableSet<AccessibilityNodeInfo>): String {
+        return rowKey(name, rowNodes(row, owned))
+    }
+
+    private fun rowKey(name: String, fields: Sequence<AccessibilityNodeInfo>): String {
         var preview = ""
         var time = ""
         var fire = false
-        for (node in rowNodes(row, owned)) {
+        for (node in fields) {
             when {
                 node.id("chatlist_item_tv_content") -> preview = label(node)
                 node.id("chatlist_item_tv_timestamp") -> time = label(node)
@@ -547,8 +542,11 @@ class PrivateMessagesBusiness(
                                 java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
                             try {
                                 val target = conversationNodes(current, refs).filter {
-                                    val n = label(rowField(it, "chatlist_item_tv_name", refs))
-                                    n == name && rowKey(it, n, refs) == rowKey
+                                    val fields = rowNodes(it, refs).toList()
+                                    val n = label(fields.firstOrNull { field ->
+                                        field.id("chatlist_item_tv_name") && field.isVisibleToUser
+                                    })
+                                    n == name && rowKey(n, fields.asSequence()) == rowKey
                                 }.toList().singleOrNull()
                                 val area = target?.takeIf { it.isEnabled }?.bounds?.intersection(current.bounds)
                                 if (area == null) {
