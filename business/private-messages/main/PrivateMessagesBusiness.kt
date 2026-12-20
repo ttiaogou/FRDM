@@ -340,7 +340,7 @@ class PrivateMessagesBusiness(
             val image = child is ImageSendTransaction
             if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt)
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
-            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent) {
+            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED) {
                 if (image && settings.interception > 0 &&
                     (receipt.status == PrivateFollowUpResult.Status.UNKNOWN || checkpoint != null)) {
                     try {
@@ -381,9 +381,7 @@ class PrivateMessagesBusiness(
                     return returnToList(if (initialRequest.taskId in progress.unresolvedTextTaskIds)
                         MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
                 }
-                PrivateReplyFollowUps.Status.PENDING ->
-                    if (settings != null && settings.interception > 0) return returnToList(MessageOutcome.RETRYABLE)
-                PrivateReplyFollowUps.Status.NOT_DUE -> Unit
+                PrivateReplyFollowUps.Status.PENDING, PrivateReplyFollowUps.Status.NOT_DUE -> Unit
             }
             val result = createMessage(target).execute(initialRequest, intakePage)
             intakePage?.recycle()
@@ -394,9 +392,6 @@ class PrivateMessagesBusiness(
                 val latest = configuration.read()
                 if (latest == null) report("FOLLOW_UP_CONFIGURATION_UNAVAILABLE", FactNature.FAULT)
                 executeFollowUps(target, latest)?.let { return it }
-                if (latest != null && latest.interception > 0 &&
-                    followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.PENDING)
-                    return returnToList(MessageOutcome.RETRYABLE)
             }
             return returnToList(result)
         } finally { intakePage?.recycle() }
