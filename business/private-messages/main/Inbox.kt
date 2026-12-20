@@ -75,14 +75,12 @@ internal class InboxRow(
     val hint: RowHint,
     val bounds: Rect,
     val target: Rect?,
-    val fire: Boolean,
     val badge: Badge,
     val avatarRegion: Rect?
 )
 
 internal class Inbox(
     val page: AccessibilityNodeInfo,
-    val listBounds: Rect,
     val forward: Boolean,
     val backward: Boolean,
     val rows: List<InboxRow>,
@@ -96,12 +94,6 @@ internal class Inbox(
     fun uniqueNickname(nickname: String) = rows.count { it.hint.name == nickname } == 1
     // Direction uses visible unread evidence, not click eligibility or history coverage.
     val readBoundary get() = !hasPrivateUnread && rows.none { it.badge.status == Unread.UNKNOWN }
-    val position by lazy { rows.map { it.hint to it.bounds } }
-    val signature by lazy {
-        listOf(listBounds, forward, backward,
-            anonymous, hasPrivateUnread, rows.map { listOf(it.hint, it.bounds, it.target, it.badge) })
-    }
-
     companion object {
         fun matches(page: AccessibilityNodeInfo, rejected: (String) -> Unit = {}): Boolean =
             messageInboxWorkspace(page, requireRows = false, rejected = rejected) { _, _ -> true } == true
@@ -168,7 +160,7 @@ internal class Inbox(
                     else -> read
                 }
                 val row = InboxRow(
-                    RowHint(n, p, if (timeOk) t else if (fireOk) "fire" else t), item.bounds, target, fireOk, state,
+                    RowHint(n, p, if (timeOk) t else if (fireOk) "fire" else t), item.bounds, target, state,
                     avatar?.takeIf { it.isVisibleToUser && it.isEnabled && item.bounds.contains(it.bounds) && list.bounds.contains(it.bounds) && it.bounds.valid() }?.bounds
                 )
                 rows += row
@@ -187,7 +179,7 @@ internal class Inbox(
             val floating = page.findAccessibilityNodeInfosByViewId("$MOMO:id/mf_view")
             val floatingBounds = try {
                 if (floating.any { it.packageName?.toString() != MOMO || it.windowId != page.windowId })
-                    return@messageInboxWorkspace Inbox(page, list.bounds,
+                    return@messageInboxWorkspace Inbox(page,
                         list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD },
                         list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD },
                         rows.sortedBy { it.bounds.top }, anonymous, null, hasPrivateUnread)
@@ -213,7 +205,7 @@ internal class Inbox(
             val region = regions.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
             val forward = list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
             val backward = list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
-            val inbox = Inbox(page, list.bounds, forward, backward, rows.sortedBy { it.bounds.top }, anonymous, region, hasPrivateUnread)
+            val inbox = Inbox(page, forward, backward, rows.sortedBy { it.bounds.top }, anonymous, region, hasPrivateUnread)
             inbox
         }
     }

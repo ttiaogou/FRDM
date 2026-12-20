@@ -49,12 +49,11 @@ private fun chatTitle(page: AccessibilityNodeInfo): String? {
     } finally { nodes.forEach { it.recycle() } }
 }
 
-/** Public conversation-detail child, created once per selected row. The caller owns the worker
- * and retries this same instance on fresh page evidence; no main-business admission here. */
+/** Owns conversation-detail recognition and physical return. */
 interface ConversationTransaction {
-    /** Target on successful entry, existing result on incomplete/failed entry; both null on stop between steps. */
+    /** Target on successful admission, failure outcome otherwise. */
     fun enter(): Pair<MessageTarget?, MessageOutcome?>
-    /** null: awaiting physical drain or valid page facts; false: return could not complete; true: confirmed list. */
+    /** Physical return action result; null on interruption. */
     fun returnToList(): Boolean?
 }
 
@@ -76,12 +75,12 @@ internal class ConversationTransactionImpl(
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
     @Suppress("DEPRECATION")
-    private fun readRoot(accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
+    private fun readRoot(): AccessibilityNodeInfo? {
         if (interrupted()) return null
         val root = service.rootInActiveWindow ?: return null
         var retained = false
         try {
-            if (root.packageName?.toString() != MOMO || interrupted() || !accept(root)) return null
+            if (root.packageName?.toString() != MOMO || interrupted()) return null
             retained = true
             return root.owned()
         } finally { if (!retained) root.recycle() }

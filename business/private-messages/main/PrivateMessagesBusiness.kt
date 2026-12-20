@@ -229,17 +229,16 @@ class PrivateMessagesBusiness(
         val settings = configuration.read()
         executeFollowUps(target, settings)?.let { return it }
         val progress = followUps.privateReplyProgress(target.scope)
-        val request = initialRequest
         when (progress.interception) {
             PrivateReplyFollowUps.Status.COMPLETED -> {
-                return returnToList(if (request.taskId in progress.unresolvedTextTaskIds)
+                return returnToList(if (initialRequest.taskId in progress.unresolvedTextTaskIds)
                     MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
             }
             PrivateReplyFollowUps.Status.PENDING ->
                 if (settings != null && settings.interception > 0) return returnToList(MessageOutcome.RETRYABLE)
             PrivateReplyFollowUps.Status.NOT_DUE -> Unit
         }
-        val result = createMessage(target).execute(request)
+        val result = createMessage(target).execute(initialRequest)
         if (Thread.currentThread().isInterrupted || result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
             result == MessageOutcome.SEND_UNKNOWN)
             return result to false

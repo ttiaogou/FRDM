@@ -208,7 +208,6 @@ internal class MessageTransactionImpl(
                 RuntimeLog.fault("数据", "未发送事实保存", "STORAGE_UNCONFIRMED", service)
             }
         }
-        fun unknownResult() = MessageOutcome.SEND_UNKNOWN
         try {
             result = run execution@{
                 var existing = data.task(scope, taskId)
@@ -432,17 +431,17 @@ internal class MessageTransactionImpl(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
-            result = if (pendingSend) unknownResult()
+            result = if (pendingSend) MessageOutcome.SEND_UNKNOWN
             else MessageOutcome.CANCELLED
         } catch (_: java.util.concurrent.CancellationException) {
             RuntimeLog.normal("消息", "事务中断", "CANCELLED")
-            result = if (pendingSend) unknownResult()
+            result = if (pendingSend) MessageOutcome.SEND_UNKNOWN
             else MessageOutcome.CANCELLED
         } catch (e: Exception) {
             if (e is ConversationDataException)
                 RuntimeLog.fault("数据", "消息事务", e.code.name, service)
             else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
-            result = if (pendingSend) unknownResult()
+            result = if (pendingSend) MessageOutcome.SEND_UNKNOWN
             else MessageOutcome.FAILED
         }
         try {
