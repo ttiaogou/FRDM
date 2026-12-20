@@ -108,7 +108,6 @@ internal class PersonalDynamicTransaction(
 ) {
     private val time = ListActiveTime()
     private var readingDurationMs: Long? = null
-    private var failureReason: String? = null
 
     private fun interrupted() = Thread.currentThread().isInterrupted
 
@@ -153,16 +152,15 @@ internal class PersonalDynamicTransaction(
         return null
     }
 
-    fun execute(): ProfileVisitTransaction.VisitResult? {
+    fun execute(): ProfileVisitTransaction.VisitResult {
         try {
             if (interrupted()) return cancel()
             while (true) {
                 val advanced = advance { return it }
                 if (interrupted()) return cancel()
                 if (!advanced) {
-                    val reason = failureReason ?: "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
-                    if (failureReason == null) report(reason, "FAULT")
-                    else report(reason, "NORMAL")
+                    val reason = "PERSONAL_DYNAMIC_EXECUTION_UNCONFIRMED"
+                    report(reason, "FAULT")
                     return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.UNKNOWN, false, reason)
                 }
                 roots.forEach { it.recycle() }
@@ -191,12 +189,12 @@ internal class PersonalDynamicTransaction(
             }
             RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
             val status = gestureTool.tap(service, page, checkNotNull(tab.bounds))
+            if (status != GestureStatus.COMPLETED) {
+                val reason = "PERSONAL_DYNAMIC_ENTRY_" + status.name
+                done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, reason))
+            }
             roots.remove(page)
             page.recycle()
-            if (status != GestureStatus.COMPLETED) {
-                failureReason = "PERSONAL_DYNAMIC_ENTRY_" + status.name
-                return false
-            }
             readingDurationMs = personalListReadingTime(count)
             RuntimeLog.normal("个人动态", "阅读开始", "count=$count")
         }
@@ -261,7 +259,6 @@ internal class PersonalDynamicTransaction(
                 page.recycle()
                 val returned = detail.execute()
                 if (!returned.returnedToParent || returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
-                    RuntimeLog.normal("个人动态", "详情结果", "childReturnResult=${returned.returnedToParent}; status=${returned.status}; reason=${returned.reason}")
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else if (returned.status == DynamicDetailTransaction.Result.Status.COMPLETED)
