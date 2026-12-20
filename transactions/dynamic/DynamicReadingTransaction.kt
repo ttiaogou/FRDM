@@ -167,7 +167,7 @@ interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(departureConfirmed: (AccessibilityNodeInfo) -> Boolean = { false }): Result?
+    fun execute(departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)? = null): Result?
 }
 
 fun createDynamicDetailTransaction(
@@ -240,7 +240,7 @@ internal class DynamicReadingTransaction(
         return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
     }
 
-    private fun awaitPage(after: Long, reason: String, departureConfirmed: (AccessibilityNodeInfo) -> Boolean, accept: (Boolean, ReadingSurface?) -> Boolean): DynamicDetailTransaction.Result? {
+    private fun awaitPage(after: Long, reason: String, departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?, accept: (Boolean, ReadingSurface?) -> Boolean): DynamicDetailTransaction.Result? {
         roots.forEach { it.recycle() }
         roots.clear()
         var boundary = after
@@ -258,7 +258,7 @@ internal class DynamicReadingTransaction(
                             if (entered != null) return scopeLeft(true)
                         } else {
                             if (surface != null && entered != null && !owns(surface)) return scopeLeft(false)
-                            if (!owns(surface) && (selectedMainTab(page) != null || departureConfirmed(page))) return scopeLeft(false)
+                            if (!owns(surface) && (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)) return scopeLeft(false)
                         }
                     }
                 }
@@ -291,7 +291,7 @@ internal class DynamicReadingTransaction(
             else -> surface.kind == entered
         }
 
-    override fun execute(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): DynamicDetailTransaction.Result? {
+    override fun execute(departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?): DynamicDetailTransaction.Result? {
         try {
             if (interrupted()) {
                 RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
@@ -322,7 +322,7 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private inline fun advance(boundary: Long, noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
+    private inline fun advance(boundary: Long, noinline departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         val page = readRoot() ?: return waitForNodes(boundary, "ROOT_UNAVAILABLE", done)
         if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft(false))
@@ -331,7 +331,7 @@ internal class DynamicReadingTransaction(
         val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (entered == null) {
             if (!atSource) {
-                if (observed != null || selectedMainTab(page) != null || departureConfirmed(page)) done(scopeLeft(false))
+                if (observed != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) done(scopeLeft(false))
                 return waitForNodes(boundary, "SOURCE_UNCONFIRMED", done)
             }
             val regions = locateRegions(page)
@@ -348,7 +348,7 @@ internal class DynamicReadingTransaction(
             done(scopeLeft(true))
         }
         if (observed == null || !owns(observed)) {
-            if (observed != null || selectedMainTab(page) != null || departureConfirmed(page)) done(scopeLeft(false))
+            if (observed != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) done(scopeLeft(false))
             return waitForNodes(boundary, "DETAIL_SURFACE_UNCONFIRMED", done)
         }
         val surface = observed
@@ -581,7 +581,7 @@ internal class DynamicReadingTransaction(
         return 0L
     }
 
-    private inline fun enter(page: AccessibilityNodeInfo, region: Rect, noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
+    private inline fun enter(page: AccessibilityNodeInfo, region: Rect, noinline departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, region)
         if (status != GestureStatus.COMPLETED) {
@@ -612,7 +612,7 @@ internal class DynamicReadingTransaction(
         return 0L
     }
 
-    private inline fun enterComments(page: AccessibilityNodeInfo, target: Rect, noinline departureConfirmed: (AccessibilityNodeInfo) -> Boolean, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
+    private inline fun enterComments(page: AccessibilityNodeInfo, target: Rect, noinline departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?, done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
         val boundary = currentChange()
         val status = gestureTool.tap(service, page, target)
         if (status != GestureStatus.COMPLETED) {
@@ -625,7 +625,7 @@ internal class DynamicReadingTransaction(
         return 0L
     }
 
-    private fun finish(page: AccessibilityNodeInfo, target: Rect, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): DynamicDetailTransaction.Result? {
+    private fun finish(page: AccessibilityNodeInfo, target: Rect, departureConfirmed: ((AccessibilityNodeInfo) -> Boolean)?): DynamicDetailTransaction.Result? {
         retireAuxiliary()
         if (interrupted()) throw InterruptedException()
         val boundary = currentChange()

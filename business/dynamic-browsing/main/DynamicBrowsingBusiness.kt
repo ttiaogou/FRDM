@@ -23,6 +23,7 @@ import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.subtract
+import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.walkNodes
 import java.util.Collections
@@ -115,7 +116,8 @@ class DynamicBrowsingBusiness(
                 try {
                     val category = homeCategory(page)
                     if (category != "动态") {
-                        if (category != null || page.packageName?.toString()?.let { it != MOMO } == true)
+                        if (category != null || page.packageName?.toString()?.let { it != MOMO } == true ||
+                            selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true)
                             roundDurationMs = null
                         return
                     }
@@ -195,7 +197,8 @@ class DynamicBrowsingBusiness(
                                 return
                             }
                         }
-                        "动态", null -> Unit
+                        "动态" -> Unit
+                        null -> if (selectedMainTab(fresh)?.let { it != "maintab_layout_nearby" } == true) return else Unit
                         else -> return
                     }
                 } finally { fresh.recycle() }
