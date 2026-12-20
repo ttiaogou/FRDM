@@ -177,7 +177,7 @@ interface ProfileVisitTransaction {
     fun enterProfile(page: AccessibilityNodeInfo? = null, target: Rect? = null): Boolean
     fun browsePersonalDynamics(threshold: Int?, departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
-    fun returnFromProfile(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): VisitResult
+    fun returnFromProfile(): VisitResult
 }
 
 fun createProfileVisitTransaction(
@@ -355,13 +355,16 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): ProfileVisitTransaction.VisitResult = withRoots {
-        val (page, backTarget) = awaitControl({ page -> origin(page) || departureConfirmed(page) }, onEnded = { reason ->
-            return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, reason)
-        }) { root -> PageTree.read(root)?.use(::profileBackControl) }
-            ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "WAIT_ENDED")
+    override fun returnFromProfile(): ProfileVisitTransaction.VisitResult = withRoots {
+        val page = readRoot()
+        val backTarget = page?.let { PageTree.read(it)?.use(::profileBackControl) }
+        if (page == null || backTarget == null) {
+            RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE", service)
+            return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PROFILE_RETURN_CONTROL_UNAVAILABLE")
+        }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
+            RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_ACTION_UNCONFIRMED", service)
             return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PROFILE_RETURN_ACTION_UNCONFIRMED")
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
