@@ -430,22 +430,18 @@ internal class MessageTransactionImpl(
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val inputPage = readRoot()
-                    val editor = inputPage?.takeIf { target.matches(it) }
-                        ?.let(MomoComposer::resolveEditor)
-                    if (editor == null) {
-                        if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE", service)
-                        return@execution MessageOutcome.FAILED
-                    }
-                    val entered = try {
-                        RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                        var firstFailureSubmitted = false
-                        val inputTrace = UUID.randomUUID().toString()
-                        input.enter(editor, text, onProgress = { point ->
+                    releaseRoot()
+                    var firstFailureSubmitted = false
+                    val inputTrace = UUID.randomUUID().toString()
+                    val entered = input.enter(acquireEditor = {
+                        val page = service.rootInActiveWindow
+                        if (page == null) null else try {
+                            page.takeIf { target.matches(it) }?.let(MomoComposer::resolveEditor)
+                        } finally { page.recycle() }
+                    }, text = text, onProgress = { point ->
                             RuntimeLog.normal("文本输入", "分段执行位置",
                                 "trace=$inputTrace; replySegment=$index; $point")
-                        }) { fact ->
+                        }) { editor, fact ->
                             recordSetTextFalse(editor, fact, index)
                             firstFailureSubmitted = true
                         }.also { result ->
@@ -456,7 +452,6 @@ internal class MessageTransactionImpl(
                             else if (!firstFailureSubmitted)
                                 RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                         }
-                    } finally { editor.recycle() }
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution (if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
                     val ready = readRoot()

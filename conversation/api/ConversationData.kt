@@ -409,16 +409,16 @@ class ConversationData internal constructor(
             // Each offset represents one alignment, not a separate match per pair of rows.
             // The previous latest tail must be present in the fresh latest view.
             val matches = mutableListOf<Triple<Int, Int, Int>>()
-            for (offset in -previous.lastIndex..current.lastIndex) {
+            for (offset in -orderedHistory.lastIndex..current.lastIndex) {
                 val old = maxOf(0, -offset);
                 val fresh = maxOf(0, offset)
-                val count = previous.size - old
+                val count = orderedHistory.size - old
                 if (count <= 0 || count > current.size - fresh) continue
 
-                fun anchored(i: Int) = anchor(previous[old + i], current[fresh + i])
+                fun anchored(i: Int) = anchor(orderedHistory[old + i], current[fresh + i])
                 if ((0 until count).any(::anchored) &&
                     (0 until count).all { i ->
-                        val a = previous[old + i];
+                        val a = orderedHistory[old + i];
                         val b = current[fresh + i]
                         exact(a, b) ||
                             (a.direction == Direction.UNKNOWN || b.direction == Direction.UNKNOWN) &&
@@ -434,11 +434,15 @@ class ConversationData internal constructor(
                 ) matches += Triple(old, fresh, count)
             }
             // Alignment reuses identities; it never selects the fresh reply range.
-            val overlap = matches.filter { (_, fresh, _) -> fresh <= rangeStart }.singleOrNull()?.takeUnless { (old, fresh, _) ->
+            val overlap = matches.filter { (_, fresh, _) ->
+                fresh <= rangeStart || current.take(fresh).none {
+                    it in requested && it.qualifiedText() != null
+                }
+            }.singleOrNull()?.takeUnless { (old, fresh, _) ->
                 // Pure memory may have missed an insertion before the matched tail.
                 // When no task owns these identities, the visible order takes precedence.
                 replyRequested && reserved.isEmpty() && pending.isEmpty() && !liveTask && fresh > 0 &&
-                    orderedHistory.takeWhile { it.stableMessageId != previous[old].stableMessageId }
+                    orderedHistory.take(old)
                         .takeLast(fresh).let { prefix ->
                             prefix.size != fresh || !prefix.zip(current.take(fresh)).all { (a, b) -> exact(a, b) }
                         }
@@ -455,7 +459,7 @@ class ConversationData internal constructor(
                     val (old, fresh, count) = overlap
                     current.drop(fresh).mapIndexed { i, row ->
                         row.withLocalIdentity(
-                            if (i < count) checkNotNull(previous[old + i].stableMessageId)
+                            if (i < count) checkNotNull(orderedHistory[old + i].stableMessageId)
                             else "local-" + UUID.randomUUID()
                         )
                     }

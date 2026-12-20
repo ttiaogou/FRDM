@@ -35,15 +35,15 @@ data class InputWriteFailure(
 )
 
 /** Independent input tool. The task selects the actual editor in its own conversation.
- * The caller owns the node for the entire synchronous invocation and selects the editor before invoking the tool. No page acquisition or sending. */
+ * The caller selects a fresh owned editor for each step. The tool releases it after use. No page acquisition or sending by the input tool. */
 class TextInput {
     private val execution = InputExecution()
 
     /** Off-main. A nonempty prefix must belong to the calling task's own draft; an empty editor starts from zero. */
     fun enter(
-        target: AccessibilityNodeInfo,
+        acquireEditor: () -> AccessibilityNodeInfo?,
         text: String,
         onProgress: (String) -> Unit = {},
-        onSetTextFalse: (InputWriteFailure) -> Unit = {}
-    ): InputResult = execution.enter(target, text, onProgress, onSetTextFalse)
+        onSetTextFalse: (AccessibilityNodeInfo, InputWriteFailure) -> Unit = { _, _ -> }
+    ): InputResult = execution.enter(acquireEditor, text, onProgress, onSetTextFalse)
 }
