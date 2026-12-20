@@ -382,9 +382,22 @@ internal class ConversationTransactionImpl(
                 private fun current(page: AccessibilityNodeInfo) = chatSurface(page)?.takeIf {
                     it.matchesMessageTarget(selected.peerName, window)
                 }
-                override fun matches(page: AccessibilityNodeInfo) = current(page) != null
+                private fun title(page: AccessibilityNodeInfo): String? {
+                    val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/chat_user_name")
+                    return try {
+                        val node = nodes.singleOrNull { it.isVisibleToUser } ?: return null
+                        val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                            ?: node.contentDescription?.toString()?.trim().orEmpty()
+                        normalizedName(label).let {
+                            if (it.startsWith("与") && it.endsWith("对话"))
+                                it.removePrefix("与").removeSuffix("对话").trim() else it
+                        }.takeIf { it.isNotBlank() }
+                    } finally { nodes.forEach { it.recycle() } }
+                }
+                override fun matches(page: AccessibilityNodeInfo) =
+                    title(page) == normalizedName(selected.peerName)
                 override fun departureConfirmed(page: AccessibilityNodeInfo) =
-                    chatSurface(page)?.title?.let { it != normalizedName(selected.peerName) } == true
+                    title(page)?.let { it != normalizedName(selected.peerName) } == true
                 override fun latestPosition(page: AccessibilityNodeInfo) = current(page)?.atLatest
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
