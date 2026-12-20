@@ -1,6 +1,7 @@
 package com.freedom.transactions.dynamic
 
 import com.freedom.transactions.page.usable
+import com.freedom.transactions.page.homeList
 import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.interactionControl
@@ -48,43 +49,6 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import kotlin.random.Random
-
-/** Native home-list geometry shared by the actual swipe and detail-entry consumers. */
-private fun homeList(page: AccessibilityNodeInfo, owned: MutableSet<AccessibilityNodeInfo>): Triple<AccessibilityNodeInfo, Rect, List<Rect>>? {
-    val window = activeBounds(page) ?: return null
-    fun find(id: String, scope: AccessibilityNodeInfo = page): List<AccessibilityNodeInfo> =
-        scope.findAccessibilityNodeInfosByViewId("$MOMO:id/$id").also { owned.addAll(it) }.filter {
-            it.packageName?.toString() == MOMO && it.windowId == page.windowId
-        }
-    val home = find("home_page_layout").singleOrNull { it.kind("ViewGroup") } ?: return null
-    val pager = find("pagertabcontent", home).singleOrNull { it.kind("ViewPager") } ?: return null
-    val visible = pager.bounds.intersection(window) ?: return null
-    val bar = find("appbar_id").singleOrNull { it.visibleRegion() }
-    val bottom = find("maintab_bottom_container").singleOrNull { it.visibleRegion() }
-    val listSpace = visible.intersection(Rect(visible.left, bar?.bounds?.bottom ?: visible.top,
-        visible.right, bottom?.bounds?.top ?: visible.bottom)) ?: return null
-    val list = walkNodes(pager, { it }, { !it.protectedText() && !it.kind("EditText") && !it.kind("RecyclerView") }, { it.childCount }) { parent, index ->
-        (parent.getChild(index) ?: throw NodeUnavailable()).also {
-            owned.add(it)
-            if (it.packageName?.toString() != MOMO || it.windowId != page.windowId) throw NodeUnavailable()
-        }
-    }.singleOrNull { it.kind("RecyclerView") && it.visibleRegion() && it.bounds.intersection(listSpace) != null } ?: return null
-    val viewport = list.bounds.intersection(listSpace) ?: return null
-    val outside = overlappingControls(page, list, viewport) ?: return null
-    return Triple(list, viewport, outside)
-}
-
-@Suppress("DEPRECATION")
-fun dynamicHomeScrollRegion(page: AccessibilityNodeInfo): Rect? {
-    val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-    return try {
-        val (list, viewport, outside) = homeList(page, owned) ?: return null
-        if (!list.isEnabled) return null
-        outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
-            .maxByOrNull { it.width().toLong() * it.height() }
-    } catch (_: NodeUnavailable) { null }
-    finally { owned.forEach { if (it !== page) it.recycle() } }
-}
 
 /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
 @Suppress("DEPRECATION")

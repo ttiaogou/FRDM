@@ -12,7 +12,7 @@ import com.freedom.ocr.OcrRecognition
 import com.freedom.runtimelog.RuntimeLog
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
-import com.freedom.transactions.dynamic.dynamicHomeScrollRegion
+import com.freedom.transactions.page.homeList
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.NodeUnavailable
 import com.freedom.transactions.page.activeBounds
@@ -108,6 +108,18 @@ class DynamicBrowsingBusiness(
     }
 
     @Suppress("DEPRECATION")
+    private fun dynamicHomeScrollRegion(page: AccessibilityNodeInfo): Rect? {
+        val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+        return try {
+            val (list, viewport, outside) = homeList(page, owned) ?: return null
+            if (!list.isEnabled) return null
+            outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
+                .maxByOrNull { it.width().toLong() * it.height() }
+        } catch (_: NodeUnavailable) { null }
+        finally { owned.forEach { if (it !== page) it.recycle() } }
+    }
+
+    @Suppress("DEPRECATION")
     fun execute() {
         try {
             while (!Thread.currentThread().isInterrupted) {
@@ -181,30 +193,20 @@ class DynamicBrowsingBusiness(
             roundDurationMs = null
             if (gesture.tap(service, page, target, description = "dynamic-exit-nearby") != GestureStatus.COMPLETED) return
         } finally { page.recycle() }
-        while (!Thread.currentThread().isInterrupted) {
-            val before = currentChange()
-            val fresh = service.rootInActiveWindow
-            if (fresh != null) {
-                try {
-                    if (fresh.packageName?.toString()?.let { it != MOMO } == true) return
-                    // Only the first click's expected tab change, not nearby admission.
-                    when (homeCategory(fresh)) {
-                        "附近" -> {
-                            val target = refreshControl(fresh)
-                            if (target != null) {
-                                if (gesture.doubleTap(service, fresh, target, description = "dynamic-exit-refresh") == GestureStatus.COMPLETED)
-                                    RuntimeLog.normal("动态首页", "业务退出", "刷新手势完成")
-                                return
-                            }
-                        }
-                        "动态" -> Unit
-                        null -> if (selectedMainTab(fresh)?.let { it != "maintab_layout_nearby" } == true) return else Unit
-                        else -> return
-                    }
-                } finally { fresh.recycle() }
-            }
-            if (!awaitChange(before, null)) return
+        val fresh = service.rootInActiveWindow
+        if (fresh == null) {
+            RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得", service)
+            return
         }
+        try {
+            val target = refreshControl(fresh)
+            if (target == null) {
+                RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得", service)
+                return
+            }
+            if (gesture.doubleTap(service, fresh, target, description = "dynamic-exit-refresh") == GestureStatus.COMPLETED)
+                RuntimeLog.normal("动态首页", "业务退出", "刷新手势完成")
+        } finally { fresh.recycle() }
     }
 
     @Suppress("DEPRECATION")
