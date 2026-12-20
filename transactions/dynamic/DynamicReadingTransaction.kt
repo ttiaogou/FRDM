@@ -423,7 +423,10 @@ internal fun startDetailAuxiliary(
         return try {
             if (root.windowId != windowId || activeBounds(root) != windowBounds) false
             else {
-                val actual = DynamicReadingPage.read(root, surface.kind)
+                val actual = when (surface.kind) {
+                    ReadingKind.IMAGE, ReadingKind.IMAGE_COMMENTS -> readImageDetail(root)
+                    else -> DynamicReadingPage.read(root, surface.kind)
+                }
                 actual != null && actual.kind == surface.kind && actual.position == surface.position &&
                     actual.body == surface.body && actual.comments == surface.comments &&
                     actual.progress == surface.progress

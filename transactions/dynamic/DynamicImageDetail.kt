@@ -18,6 +18,7 @@ import com.freedom.reading.ContentRichness
 import com.freedom.reading.Richness
 import com.freedom.runtimelog.RuntimeLog
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.NodeUnavailable
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.selectedMainTab
 import java.util.concurrent.FutureTask
@@ -33,6 +34,13 @@ import java.util.UUID
 import kotlin.random.Random
 
 private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
+
+internal fun readImageDetail(root: AccessibilityNodeInfo, facts: Boolean = true): ReadingSurface? {
+    val nodes = ReadingNodes(root, activeBounds(root) ?: return null)
+    return try { nodes.readImageDetail(entered = true, facts = facts) }
+    catch (_: NodeUnavailable) { null }
+    finally { nodes.release() }
+}
 
 internal fun ReadingNodes.readImageDetail(entered: Boolean = false, facts: Boolean = true): ReadingSurface? {
     val pager = named("viewpager", "ViewPager")
@@ -165,7 +173,7 @@ internal fun executeImageDetail(
                             RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
                             return Result(Status.COMPLETED, true)
                         }
-                        if (comments && DynamicReadingPage.read(root, ReadingKind.IMAGE, facts = false)?.kind == ReadingKind.IMAGE_COMMENTS)
+                        if (comments && readImageDetail(root, facts = false)?.kind == ReadingKind.IMAGE_COMMENTS)
                             return null
                         if (selectedMainTab(root) != null || departureConfirmed?.invoke(root) == true)
                             return scopeLeft(false)
@@ -214,7 +222,7 @@ internal fun executeImageDetail(
                         continue
                     }
                     if (sourceMatches(page)) return scopeLeft(true)
-                    val surface = DynamicReadingPage.read(page, kind, facts = content == null)
+                    val surface = readImageDetail(page, facts = content == null)
                     if (surface == null) {
                         if (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
                             return scopeLeft(false)

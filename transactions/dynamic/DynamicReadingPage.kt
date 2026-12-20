@@ -59,8 +59,6 @@ internal object DynamicReadingPage {
         try {
             // A selected feed is not a detail. Find only the required page anchors.
             if (entered == null && find("home_page_layout").any { it.kind("ViewGroup") }) return null
-            if (entered == ReadingKind.IMAGE || entered == ReadingKind.IMAGE_COMMENTS)
-                return readImageDetail(entered = true, facts = facts)
 
             val media = if (entered == null) named("lua_global_media_view", "RelativeLayout") else null
             if (entered == ReadingKind.VIDEO || (media != null && media.children().any { it.kind("View") } &&
