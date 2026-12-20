@@ -191,13 +191,7 @@ internal class ConversationTransactionImpl(
 
     private fun failure(reason: String, outcome: ConversationOutcome = ConversationOutcome.RETRYABLE): ConversationResult {
         report(reason, "FAULT")
-        val page = readRoot()
-        val returned = when {
-            page == null -> false
-            selected.sourceMatches(page) -> true
-            else -> false
-        }
-        return ConversationResult(outcome, reason, returnedToParent = returned, finished = true)
+        return ConversationResult(outcome, reason, returnedToParent = false, finished = true)
     }
 
     private fun captureIdentity(
@@ -268,10 +262,7 @@ internal class ConversationTransactionImpl(
             if (interrupted()) return null to cancel("INTERRUPTED")
             if (selected.captureListAvatar) {
                 captureIdentity(selected.sourceMatches, selected::avatarBounds)?.let {
-                    if (it.outcome == ConversationOutcome.CANCELLED) return null to it
-                    return null to ConversationResult(it.outcome, it.reason,
-                        returnedToParent = readRoot(selected.sourceMatches) != null,
-                        finished = it.finished, returnReason = it.returnReason)
+                    return null to it
                 }
             }
             val page = readRoot() ?: return null to failure("SOURCE_NOT_CONFIRMED")
@@ -282,17 +273,14 @@ internal class ConversationTransactionImpl(
             if (status != GestureStatus.COMPLETED) {
                 report("ENTRY_NO_PROGRESS", "NORMAL")
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
-                    returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
+                    returnedToParent = false, finished = true)
             }
             val entered = readRoot()
             if (entered == null || !sameChat(entered))
                 return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
             if (!selected.captureListAvatar) {
                 captureIdentity(::sameChat, { page -> if (sameChat(page)) peerAvatar(page) else null })?.let {
-                    if (it.outcome == ConversationOutcome.CANCELLED) return null to it
-                    return null to ConversationResult(it.outcome, it.reason,
-                        returnedToParent = readRoot(selected.sourceMatches) != null,
-                        finished = it.finished, returnReason = it.returnReason)
+                    return null to it
                 }
             }
             if (interrupted()) return null to cancel("INTERRUPTED")
