@@ -59,8 +59,12 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
     }
 }
 
-internal fun profileBackControl(tree: PageTree): Rect? {
-    return tree.find("iv_back")?.firstOrNull { it.kind == "ImageView" && tree.usable(it) }?.node?.bounds
+@Suppress("DEPRECATION")
+internal fun profileBackControl(root: AccessibilityNodeInfo): Rect? {
+    val nodes = root.findAccessibilityNodeInfosByViewId("$MOMO:id/iv_back")
+    return try {
+        nodes.firstOrNull { it.isVisibleToUser && it.isEnabled && it.bounds.valid() }?.bounds
+    } finally { nodes.forEach { it.recycle() } }
 }
 
 internal class IdRead(
@@ -159,10 +163,15 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
     return PersonalTab(title.label(), bounds, tab.node.isSelected || title.node.isSelected)
 }
 
-internal fun profileAboutTab(surface: ProfileSurface): Rect? {
-    val (tabs, titles, candidates) = profileTabTitles(surface) ?: return null
-    val title = titles.firstOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
-    return candidates.firstOrNull { title.below(it) && surface.tree.usable(it) }?.node?.bounds
+@Suppress("DEPRECATION")
+internal fun profileAboutTab(root: AccessibilityNodeInfo): Rect? {
+    val nodes = root.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+    return try {
+        nodes.firstOrNull {
+            it.text?.toString()?.trim() in setOf("关于他", "关于她", "关于TA") &&
+                it.isVisibleToUser && it.isEnabled && it.bounds.valid()
+        }?.bounds
+    } finally { nodes.forEach { it.recycle() } }
 }
 
 /** Direct profile visit. The parent supplies target locators and its actual stop condition. */
@@ -357,7 +366,7 @@ internal class ProfileTransaction(
 
     override fun returnFromProfile(): ProfileVisitTransaction.VisitResult = withRoots {
         val page = readRoot()
-        val backTarget = page?.let { PageTree.read(it)?.use(::profileBackControl) }
+        val backTarget = page?.let(::profileBackControl)
         if (page == null || backTarget == null) {
             RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE", service)
             return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, false, "PROFILE_RETURN_CONTROL_UNAVAILABLE")
