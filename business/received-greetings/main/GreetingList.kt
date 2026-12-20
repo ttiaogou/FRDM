@@ -158,7 +158,7 @@ internal class GreetingList(
             return excluded
         }
 
-        fun backControl(page: AccessibilityNodeInfo): Rect? = workspace(page) { read, _, toolbar ->
+        fun backControl(page: AccessibilityNodeInfo, onExcluded: () -> Unit = {}): Rect? = workspace(page, onExcluded) { read, _, toolbar ->
             read.children(toolbar).singleOrNull {
                 it.kind("ImageButton") && it.usable(toolbar.bounds) &&
                     it.bounds.right <= toolbar.bounds.left + toolbar.bounds.width() / 3

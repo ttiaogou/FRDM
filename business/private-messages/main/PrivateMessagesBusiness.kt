@@ -157,11 +157,6 @@ class PrivateMessagesBusiness(
         else RuntimeLog.normal("私聊", "业务结果", reason)
     }
 
-    fun admissionRejection(page: AccessibilityNodeInfo): String? {
-        var reason = "INBOX_ANCHOR_STRUCTURE"
-        return if (Inbox.matches(page) { reason = it }) null else reason
-    }
-
     private fun executeFollowUps(
         target: MessageTarget, settings: PrivateReplyConfiguration.Settings?
     ): Pair<MessageOutcome, Boolean>? {

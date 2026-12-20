@@ -17,7 +17,6 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.page.selectedMainTab
-import com.freedom.transactions.page.nativeActive
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
@@ -169,11 +168,6 @@ class ReceivedGreetingsBusiness(
         var contact: String? = null
     }
 
-    fun admissionRejection(page: AccessibilityNodeInfo): String? = when {
-        GreetingList.matches(page) -> null
-        else -> "GREETINGS_LIST_UNCONFIRMED"
-    }
-
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (round != null) report(reason, nature)
         round = null
@@ -198,7 +192,7 @@ class ReceivedGreetingsBusiness(
     /** The greeting business owns inbox evidence and decides when its round has returned. */
     @Suppress("DEPRECATION")
     private fun returnToInbox(): AccessibilityNodeInfo? {
-        fun readSide(): Pair<AccessibilityNodeInfo, Boolean>? {
+        fun readSide(): Pair<AccessibilityNodeInfo, android.graphics.Rect?>? {
             val page = service.rootInActiveWindow ?: return null
             var delivered = false
             try {
@@ -206,20 +200,19 @@ class ReceivedGreetingsBusiness(
                     stopRound("ROUND_DEFERRED")
                     return null
                 }
-                if (!nativeActive(page)) return null
-                val source = if (!GreetingList.matches(page)) false else {
-                    var rejection: String? = null
-                    messageInboxWorkspace(page, requireRows = false, rejected = { rejection = it }) { _, _ -> true }
-                    rejection == "INBOX_LIST_EXCLUDED" || rejection == "INBOX_OTHER_TAB_CONFIRMED"
+                var excluded = false
+                val back = GreetingList.backControl(page) { excluded = true }
+                if (back != null) {
+                    delivered = true
+                    return page to back
                 }
-                val destination = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true &&
-                    GreetingList.excludes(page)
-                if (source == destination) {
-                    if (!source && departureConfirmed(page)) stopRound("ROUND_DEFERRED")
-                    return null
+                if (excluded && messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true) {
+                    delivered = true
+                    return page to null
                 }
-                delivered = true
-                return page to destination
+                if (selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true)
+                    stopRound("ROUND_DEFERRED")
+                return null
             } catch (_: RuntimeException) {
                 return null
             } finally {
@@ -227,11 +220,11 @@ class ReceivedGreetingsBusiness(
             }
         }
         val initial = readSide() ?: return null
-        if (initial.second) return initial.first
+        if (initial.second == null) return initial.first
         val source = initial.first
         val boundary = currentChange()
         val status = try {
-            val target = GreetingList.backControl(source) ?: return null
+            val target = initial.second ?: return null
             gesture.tap(service, source, target)
         } finally {
             source.recycle()
@@ -249,7 +242,7 @@ class ReceivedGreetingsBusiness(
                 return null
             }
             if (side != null) {
-                if (side.second) return side.first
+                if (side.second == null) return side.first
                 side.first.recycle()
             }
             if (observed != after) {
@@ -300,8 +293,6 @@ class ReceivedGreetingsBusiness(
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
     internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
-        if (!nativeActive(page)) return false
-        if (GreetingList.matches(page)) return false
         val inbox = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true
         if (inbox) return round?.closing == null
         return selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
@@ -321,8 +312,7 @@ class ReceivedGreetingsBusiness(
                 }
                 val work = round
                 val progressed = if (work != null && (work.closing != null || work.reachedLimit)) {
-                    if (departureConfirmed(root)) stopRound("ROUND_DEFERRED")
-                    else finish(work)
+                    finish(work)
                     false
                 } else {
                     val list = GreetingList.read(root) ?: run {
@@ -343,10 +333,6 @@ class ReceivedGreetingsBusiness(
 
     private fun drive(page: AccessibilityNodeInfo, list: GreetingList): Boolean {
         val work = checkNotNull(round)
-        if (work.closing != null || work.reachedLimit) {
-            finish(work)
-            return false
-        }
         if (list.loading) return false
         if (work.capacityReached) {
             work.defer()
