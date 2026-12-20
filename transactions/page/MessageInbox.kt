@@ -59,11 +59,25 @@ fun <T> messageInboxWorkspace(
             }
         }
 
-        val entries = if (requireRows) {
-            val rows = tree.descendants(list)?.filter { !it.node.protectedText() }
-                ?: return reject("INBOX_TRUNCATED_TREE")
-            rows
-        } else listOf(list)
-        return consume(list.node, entries.map { it.node to it.parents })
+        if (!requireRows) return consume(list.node, listOf(list.node to list.parents))
+        val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+        try {
+            val entries = ArrayList<Pair<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>>()
+            val pending = ArrayDeque<Pair<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>>()
+            pending.addLast(list.node to list.parents)
+            while (pending.isNotEmpty()) {
+                val (node, parents) = pending.removeLast()
+                if (node.protectedText()) continue
+                entries.add(node to parents)
+                for (index in node.childCount - 1 downTo 0) {
+                    val child = node.getChild(index) ?: continue
+                    if (child !== root && child !== list.node) owned.add(child)
+                    if (child.packageName?.toString() != MOMO || child.windowId != root.windowId ||
+                        child == node || parents.any { it == child }) continue
+                    pending.addLast(child to (parents + node))
+                }
+            }
+            return consume(list.node, entries)
+        } finally { owned.forEach { it.recycle() } }
     }
 }

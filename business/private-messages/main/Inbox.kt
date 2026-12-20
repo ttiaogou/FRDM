@@ -11,6 +11,7 @@ import com.freedom.transactions.page.id
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
+import com.freedom.transactions.page.protectedText
 
 private const val MOMO = "com.immomo.momo"
 
@@ -125,7 +126,10 @@ internal class Inbox(
             val rows = ArrayList<InboxRow>()
             val native = HashMap<InboxRow, Pair<AccessibilityNodeInfo, AccessibilityNodeInfo?>>()
             val holders = entries.filter { it.second.lastOrNull() == list }.map { it.first }
-            var anonymous = holders.size != list.childCount
+            val childCounts = entries.groupingBy { it.second.lastOrNull() }.eachCount()
+            var anonymous = holders.size != list.childCount || entries.any { (node, _) ->
+                !node.protectedText() && (childCounts[node] ?: 0) != node.childCount
+            }
             var hasPrivateUnread = false
             for (holder in holders) {
                 if (!holder.isVisibleToUser || !holder.bounds.intersects(list.bounds)) continue
@@ -165,11 +169,13 @@ internal class Inbox(
                 val t = timestamp?.label().orEmpty()
                 val timeOk = clock.matches(t.replace(" ", ""))
                 val fireOk = fire?.isVisibleToUser == true
-                val target = intersection(item.bounds, list.bounds)?.takeIf {
+                val target = item.bounds.intersection(list.bounds)?.takeIf {
                     item.isVisibleToUser && item.isEnabled && !item.isPassword && !item.isEditable && n.isNotBlank()
                 }
                 val state = unread ?: when {
-                    visibleBadges.isEmpty() -> if (badges.isEmpty() && item.visibleIn(list.bounds)) read else unknown
+                    visibleBadges.isEmpty() -> if (badges.isEmpty() && item.visibleIn(list.bounds) && fields.all { (node, _) ->
+                        node.protectedText() || (childCounts[node] ?: 0) == node.childCount
+                    }) read else unknown
                     visibleBadges.any { (_, state) -> state.status == Unread.UNKNOWN } -> unknown
                     else -> read
                 }

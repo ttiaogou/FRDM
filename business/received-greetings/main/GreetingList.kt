@@ -5,7 +5,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.conversation.api.Badge
 import com.freedom.conversation.api.Unread
-import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.id
 import com.freedom.transactions.page.bounds
@@ -42,14 +41,25 @@ private class GreetingRead(private val root: AccessibilityNodeInfo) : AutoClosea
         return found.map(::accept)
     }
     fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-        return (0 until node.childCount).map { accept(node.getChild(it) ?: throw Unavailable()) }
+        return (0 until node.childCount).mapNotNull { node.getChild(it)?.let(::accept) }
     }
-    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> {
-        return walkNodes(scope, identity = { it },
-            descend = { !it.protected() && descend(it) },
-            childCount = { it.childCount },
-            child = { parent, index -> accept(parent.getChild(index) ?: throw Unavailable()) },
-            failure = { Unavailable() })
+    var missing = false
+        private set
+    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> = sequence {
+        val pending = ArrayDeque<Pair<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>>()
+        pending.addLast(scope to emptyList())
+        while (pending.isNotEmpty()) {
+            val (node, parents) = pending.removeLast()
+            if (parents.any { it == node }) continue
+            yield(node)
+            if (!node.protected() && descend(node)) {
+                for (index in node.childCount - 1 downTo 0) {
+                    val child = node.getChild(index)
+                    if (child == null) { missing = true; continue }
+                    pending.addLast(accept(child) to (parents + node))
+                }
+            }
+        }
     }
     override fun close() { owned.forEach { it.recycle() } }
 }
@@ -185,6 +195,7 @@ internal class GreetingList(
                 if (!holder.kind("ViewGroup") || !holder.isVisibleToUser ||
                     !holder.bounds.overlaps(list.bounds)) return@mapNotNull null
                 // Do not enter nested recommendation/card lists.
+                val missingBefore = read.missing
                 val fields = read.walk(holder) { !it.kind("RecyclerView") }.toList()
                 if (fields.any { it.kind("RecyclerView") }) return@mapNotNull null
                 fun field(id: String) = fields.singleOrNull { it.id(id) }
@@ -208,7 +219,7 @@ internal class GreetingList(
                 }?.bounds?.let { Rect(it).apply { intersect(list.bounds) } }
                 val marker = markers.singleOrNull()
                 val badge = when {
-                    markers.isEmpty() -> if (message != null && holder.usable(list.bounds)) Badge(Unread.READ, 0) else Badge(Unread.UNKNOWN)
+                    markers.isEmpty() -> if (!missingBefore && !read.missing && message != null && holder.usable(list.bounds)) Badge(Unread.READ, 0) else Badge(Unread.UNKNOWN)
                     marker == null || !marker.usable(holder.bounds) || !marker.labelAvailable() -> Badge(Unread.UNKNOWN)
                     marker.kind("ImageView") && marker.label().isBlank() -> Badge(Unread.UNREAD)
                     marker.kind("ImageView") || marker.kind("TextView") -> {
@@ -238,7 +249,7 @@ internal class GreetingList(
                 it.valid() && it.bottom - it.top >= (list.bounds.bottom - list.bounds.top) / 4
             }
             val loading = read.walk(list) { it == list || !it.kind("RecyclerView") }.any { it.kind("ProgressBar") && it.isVisibleToUser && it.bounds.overlaps(list.bounds) }
-            val unresolved = visibleHolders.any { holder ->
+            val unresolved = read.missing || holders.size != list.childCount || visibleHolders.any { holder ->
                 read.walk(holder) { !it.kind("RecyclerView") }.any { it.id("profile_container") || it.id("hilist_tv_red") } &&
                     rows.none { it.bounds == holder.bounds && it.target != null && it.badge.status != Unread.UNKNOWN }
             }
