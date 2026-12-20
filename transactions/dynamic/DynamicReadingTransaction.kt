@@ -333,7 +333,7 @@ internal class DynamicReadingTransaction(
             } finally { root.recycle() }
         }
         val task = FutureTask<Pair<Int?, Int?>> {
-            if (!matchesContent()) return@FutureTask native
+            if (!current()) return@FutureTask native
             captureNative(service, windowId, windowBounds, ::matchesContent,
                 { minOf(2_000L, (originalDeadline - clock()).coerceAtLeast(0L)) },
                 { _, _ -> native }, { native }, {
