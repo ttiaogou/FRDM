@@ -372,13 +372,14 @@ internal class MessageTransactionImpl(
                     }
                     val entered = try {
                         RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                        input.enter(editor, text)
+                        input.enter(editor, text).also { result ->
+                            val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
+                                (result.detail?.let { "; detail=$it" } ?: "")
+                            if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED)
+                                RuntimeLog.normal("文本输入", "输入结果", inputFact)
+                            else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
+                        }
                     } finally { editor.recycle() }
-                    val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}" +
-                        (entered.detail?.let { "; detail=$it" } ?: "")
-                    if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED)
-                        RuntimeLog.normal("文本输入", "输入结果", inputFact)
-                    else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
