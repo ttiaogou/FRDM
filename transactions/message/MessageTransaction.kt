@@ -485,12 +485,14 @@ internal class MessageTransactionImpl(
         if (!active()) throw InterruptedException()
         val page = readRoot()
         if (page != null && page.packageName?.toString() == MOMO && target.matches(page)) {
-            if (MessageParser.newOutgoingSendFailed(page, previous)) {
-                RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
-                return MessageResult(MessageOutcome.FAILED, "SEND_EXPLICIT_FAILURE", confirmedCount)
+            when (MessageParser.outgoingSendStatus(page, previous)) {
+                MessageParser.SendStatus.FAILED -> {
+                    RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
+                    return MessageResult(MessageOutcome.FAILED, "SEND_EXPLICIT_FAILURE", confirmedCount)
+                }
+                MessageParser.SendStatus.SUCCESS -> return null
+                MessageParser.SendStatus.UNKNOWN -> Unit
             }
-            if (MessageParser.newOutgoingNodeId(page, previous) != null)
-                return null
         }
         RuntimeLog.fault("消息", "发送确认", "SEND_UNCONFIRMED", service)
         return MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_UNCONFIRMED", confirmedCount)
