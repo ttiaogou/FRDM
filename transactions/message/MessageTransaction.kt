@@ -221,7 +221,7 @@ internal class MessageTransactionImpl(
                 RuntimeLog.fault("输入对照测试", "会话目标", "CONVERSATION_TARGET_UNCONFIRMED", service)
                 return MessageOutcome.FAILED
             }
-            RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T03", service)
+            RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T04", service)
             val observed = observeMessages(page)
             RuntimeLog.normal("输入对照测试", "消息采集",
                 "status=${observed.status}; OCR=${observed.ocrStatus}; rows=${observed.rows.size}")
@@ -230,8 +230,8 @@ internal class MessageTransactionImpl(
                     "MESSAGE_INTAKE_UNAVAILABLE; status=${observed.status}; rows=${observed.rows.size}", service)
                 return MessageOutcome.FAILED
             }
-            // T03: run only the real history alignment and context projection before the same fixed input.
-            // No reply task enqueue, AI generation, draft preparation or physical send.
+            // T04: real history alignment and AI generation before the unchanged fixed input.
+            // No reply task enqueue, draft preparation or physical send.
             val aligned = frame(request.taskId, freshIntake = true, observed = observed)
                 ?: return MessageOutcome.FAILED
             val targetIds = aligned.replyTargets.mapTo(HashSet()) { it.messageId }
@@ -242,8 +242,39 @@ internal class MessageTransactionImpl(
                 "T03; existingContact=${aligned.existingContact}; rows=${aligned.rows.size}; " +
                     "replyRows=${aligned.replyRows.size}; replyTargets=${aligned.replyTargets.size}; " +
                     "contextRows=${context.size}; settled=${aligned.replySettled}")
+            val replyTargetIndices = context.indices.filterTo(HashSet()) { context[it].stableMessageId in targetIds }
             releaseRoot()
-            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND; T03")
+            val aiRequest = AiRequest(
+                context.map { AiMessage(if (it.direction == Direction.INCOMING) AiRole.USER else AiRole.ASSISTANT,
+                    it.text, it.precedingText) },
+                replyTargetIndices
+            )
+            RuntimeLog.normal("输入对照测试", "AI请求", "T04; contextRows=${context.size}; targets=${replyTargetIndices.size}")
+            val started = android.os.SystemClock.elapsedRealtime()
+            val decision = ai.generate(aiRequest)
+            val elapsed = android.os.SystemClock.elapsedRealtime() - started
+            when (decision) {
+                is AiResult.Failure -> {
+                    val detail = "${decision.code}; attempts=${decision.attempts}; elapsedMs=$elapsed; T04"
+                    if (decision.code == AiError.CANCELLED || decision.code == AiError.SAFETY_BLOCKED)
+                        RuntimeLog.normal("AI", "生成结果", detail)
+                    else RuntimeLog.fault("AI", "生成结果", detail, service)
+                    return when (decision.code) {
+                        AiError.CANCELLED -> MessageOutcome.CANCELLED
+                        AiError.SAFETY_BLOCKED -> MessageOutcome.NO_REPLY
+                        else -> MessageOutcome.FAILED
+                    }
+                }
+                is AiResult.Decision -> {
+                    val detail = "attempts=${decision.attempts}; elapsedMs=$elapsed; T04"
+                    if (decision.localFallback) {
+                        RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; $detail", service)
+                        return MessageOutcome.FAILED
+                    }
+                    RuntimeLog.normal("AI", "生成结果", "REMOTE; $detail")
+                }
+            }
+            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND; T04")
             val result = enterDraft(text) ?: return MessageOutcome.FAILED
             RuntimeLog.normal("输入对照测试", "结束", "${result.status}; NOT_SENT")
             return if (result.status in setOf(InputStatus.COMPLETE, InputStatus.CANCELLED))
