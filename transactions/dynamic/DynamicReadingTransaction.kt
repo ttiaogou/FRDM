@@ -55,13 +55,12 @@ fun createDynamicDetailTransaction(
     gestureTool: GestureApi,
     ocr: com.freedom.ocr.OcrRecognition?,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    // null = target changed; empty = current target temporarily unavailable.
-    locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
+    regions: List<Rect>,
 
 
     currentChange: () -> Long,
     awaitChange: (Long, Long?) -> Boolean
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, locateRegions, currentChange = currentChange, awaitChange = awaitChange)
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, regions, currentChange = currentChange, awaitChange = awaitChange)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
@@ -69,7 +68,7 @@ internal class DynamicReadingTransaction(
     private val gestureTool: GestureApi,
     private val text: DynamicText,
     private val sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    private val locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
+    private val regions: List<Rect>,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
@@ -205,20 +204,14 @@ internal class DynamicReadingTransaction(
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         val page = readRoot() ?: return waitForNodes(boundary, "ROOT_UNAVAILABLE", done)
         if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft(false))
-        if (activeBounds(page) == null) return waitForNodes(boundary, "ACTIVE_BOUNDS_UNAVAILABLE", done)
-        val atSource = sourceMatches(page)
-        val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (entered == null) {
-            if (!atSource) {
-                if (observed != null || selectedMainTab(page) != null || departureConfirmed(page)) done(scopeLeft(false))
-                return waitForNodes(boundary, "SOURCE_UNCONFIRMED", done)
-            }
-            val regions = locateRegions(page)
-            if (regions == null) done(scopeLeft(true))
-            if (regions.isEmpty()) return waitForNodes(boundary, "ENTRY_REGION_UNAVAILABLE", done)
+            if (regions.isEmpty()) return null
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random), departureConfirmed, done)
         }
+        if (activeBounds(page) == null) return waitForNodes(boundary, "ACTIVE_BOUNDS_UNAVAILABLE", done)
+        val atSource = sourceMatches(page)
+        val observed = if (atSource) null else DynamicReadingPage.read(page)
         if (atSource) {
             done(scopeLeft(true))
         }
