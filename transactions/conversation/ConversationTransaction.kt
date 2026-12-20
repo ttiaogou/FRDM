@@ -303,9 +303,9 @@ internal class ConversationTransactionImpl(
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            awaitPage(boundary) { sameChat(it) }?.let { return null to cancel(it) }
+            awaitPage(boundary, ::sameChat)?.let { return null to cancel(it) }
             if (!selected.captureListAvatar) {
-                captureIdentity({ sameChat(it) }, { if (sameChat(it)) peerAvatar(it) else null })?.let {
+                captureIdentity(::sameChat, ::peerAvatar)?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
                     return null to ConversationResult(it.outcome, it.reason,
                         returnedToParent = readRoot(selected.sourceMatches) != null,
@@ -387,15 +387,17 @@ internal class ConversationTransactionImpl(
 
     private fun returnToParent(): Boolean? {
         var accepted: AccessibilityNodeInfo? = null
+        var atSource = false
         val reason = awaitPage(currentChange()) { page ->
-            (selected.sourceMatches(page) || sameChat(page)).also { if (it) accepted = page }
+            atSource = selected.sourceMatches(page)
+            (atSource || sameChat(page)).also { if (it) accepted = page }
         }
         if (reason != null) {
             cancel(reason)
             return false
         }
         val page = checkNotNull(accepted)
-        if (selected.sourceMatches(page)) return true
+        if (atSource) return true
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
