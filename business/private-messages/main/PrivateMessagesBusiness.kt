@@ -360,7 +360,7 @@ class PrivateMessagesBusiness(
                 }
             } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING ||
                 settings.interception == 0) return null
-            val child = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
+            val child = if (imagePending) ImageSendTransaction(service, gesture, progress.imageAttempt,
                 { followUps.reservePrivateImage(target.scope, it) }, { followUps.releasePrivateImage(target.scope, it) },
                 target::matches)
             else InterceptionTransaction(service, gesture, target::matches)
@@ -582,7 +582,7 @@ class PrivateMessagesBusiness(
                 executeVisit(child, request, target, admittedPage)
             }
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-            val cleared = if (completedVisit || (historical &&
+            val cleared = if (completedVisit || (historicalVisit != null &&
                 outcome != MessageOutcome.CANCELLED && outcome != MessageOutcome.SEND_UNKNOWN)) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
@@ -592,7 +592,7 @@ class PrivateMessagesBusiness(
                 }
             } else false
             RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=$returned")
-            if (historical && cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true")
+            if (historicalVisit != null && cleared) RuntimeLog.normal("私聊", "历史任务清理", "cleared=true")
             return returned
         } catch (_: RuntimeException) {
             report("PRIVATE_EXECUTION_UNCONFIRMED", FactNature.FAULT)
