@@ -17,6 +17,7 @@ import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.PageTree
 import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.bounds
+import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.id
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.protectedText
@@ -82,10 +83,18 @@ class PrivateMessagesBusiness(
             val page = service.rootInActiveWindow ?: return
             try {
                 PageTree.read(page)?.use { tree ->
-                    privateList(tree) ?: return
+                    val list = privateList(tree)?.node ?: return
                     admitted = true
                     report("ROUND_STARTED")
-                    // Traversal consumption and task completion are restored in IB03–IB07.
+                    val owned = java.util.Collections.newSetFromMap(
+                        java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+                    try {
+                        val rows = conversationNodes(list, owned)
+                        val unread = rows.any { unreadState(it, list, owned) == Unread.UNREAD }
+                        // Selection and directional progression follow in IB04–IB05.
+                    } finally {
+                        owned.forEach { it.recycle() }
+                    }
                 }
             } finally {
                 page.recycle()
@@ -132,6 +141,40 @@ class PrivateMessagesBusiness(
             if (child !== list) owned.add(child)
             child.takeIf { it.packageName == list.packageName && it.windowId == list.windowId }
         }.filter { it.id("item_layout") && it.isVisibleToUser && !it.protectedText() }
+
+    private fun unreadState(row: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
+                            owned: MutableSet<AccessibilityNodeInfo>): Unread? {
+        var state = Unread.READ
+        val fields = walkNodes(row, identity = { it },
+            descend = { !it.protectedText() && !it.kind("RecyclerView") },
+            childCount = { it.childCount }) { parent, index ->
+            val child = parent.getChild(index)
+            if (child == null) {
+                if (state != Unread.UNREAD) state = Unread.UNKNOWN
+                return@walkNodes null
+            }
+            if (child !== row && child !== list) owned.add(child)
+            child.takeIf { it.packageName == row.packageName && it.windowId == row.windowId }
+                .also { if (it == null && state != Unread.UNREAD) state = Unread.UNKNOWN }
+        }
+        for (node in fields) {
+            if (node.protectedText()) continue
+            if (node.id("chatlist_item_iv_face") && node.kind("FrameLayout") &&
+                !node.isClickable && !node.isFocusable &&
+                node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_CLICK }) return null
+            if (!node.isVisibleToUser || node.bounds.intersection(list.bounds) == null) continue
+            if (node.id("chatlist_item_iv_status_point")) state = Unread.UNREAD
+            if (node.id("chatlist_item_tv_status_new")) {
+                val value = node.text?.toString().orEmpty().replace(Regex("\\s+"), "")
+                val positive = Regex("^[1-9]\\d*\\+?$").matches(value) ||
+                    Regex("^(?:[1-9]\\d{0,3}条?(?:未读(?:消息)?|新消息|新信息)|(?:未读(?:消息)?|新消息|新信息)[1-9]\\d{0,3})$").matches(value)
+                if (positive) state = Unread.UNREAD
+                else if (state != Unread.UNREAD && value !in setOf("", "0", "已读", "无未读", "没有未读"))
+                    state = Unread.UNKNOWN
+            }
+        }
+        return state
+    }
 
     private fun report(reason: String, nature: FactNature = FactNature.NORMAL) {
         if (nature == FactNature.FAULT) RuntimeLog.fault("私聊", "业务结果", reason, service)
