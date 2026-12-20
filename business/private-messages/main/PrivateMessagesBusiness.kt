@@ -199,8 +199,8 @@ class PrivateMessagesBusiness(
                     settings.interception == 0) return null
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
-                    target::matches, target::departureConfirmed, currentChange, awaitChange)
-                else InterceptionTransaction(service, gesture, target::matches, target::departureConfirmed, currentChange, awaitChange)
+                    target::matches, currentChange, awaitChange)
+                else InterceptionTransaction(service, gesture, target::matches, currentChange, awaitChange)
                 next
             }
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
