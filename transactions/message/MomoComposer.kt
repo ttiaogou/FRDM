@@ -28,7 +28,7 @@ internal object MomoComposer {
         try {
             val button = buttons.singleOrNull() ?: return null
             if (!button.isVisibleToUser || !button.isEnabled || !button.isClickable) return null
-            return Rect().also { button.getBoundsInScreen(it) }.takeUnless { it.isEmpty }
+            return Rect().also { button.getBoundsInScreen(it) }
         } finally { buttons.forEach { it.recycle() } }
     }
 }
