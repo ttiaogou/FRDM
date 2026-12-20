@@ -161,10 +161,10 @@ internal class MessageTransactionImpl(
             val boundary = currentChange()
             val page = readRoot()
             if (page != null) {
-                if (activeBounds(page) != null) {
+                if (page.packageName?.toString() == MOMO) {
                     resolve(page)?.let { return it }
                 }
-                if (page.packageName?.toString()?.let { it != MOMO } == true || (activeBounds(page) != null && (selectedMainTab(page) != null || target.departureConfirmed(page)))) {
+                if (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null || target.departureConfirmed(page)) {
                     RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED")
                     releaseRoot()
                     onEnded("PAGE_DEPARTED")
@@ -275,7 +275,7 @@ internal class MessageTransactionImpl(
                 val freshIntake = existing == null && continuedTaskId == null
                 val initial = if (existing?.segments?.isNotEmpty() == true) null else {
                     val observed = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (target.latestPosition(page) != true) null
+                        if (activeBounds(page) == null || target.latestPosition(page) != true) null
                         else observeMessages(page).takeIf { it.listBounds != null }
                     }
                     frame(taskId, freshIntake, observed)
@@ -417,7 +417,7 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
                     val button = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (!target.matches(page)) null
+                        if (activeBounds(page) == null || !target.matches(page)) null
                         else MomoComposer.resolveSend(page)
                     }
                     val ready = checkNotNull(currentRoot)
