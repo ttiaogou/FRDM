@@ -93,8 +93,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
             createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
-                    createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate)
+                    createDetail = { regions ->
+                        createDynamicDetailTransaction(this, gestures, ocr, regions)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { target ->
@@ -104,8 +104,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createConversation = { entry ->
                 createConversationTransaction(this, gestures, entry,
-                    createDetail = { source, locate ->
-                        createDynamicDetailTransaction(this, gestures, ocr, source, locate)
+                    createDetail = { regions ->
+                        createDynamicDetailTransaction(this, gestures, ocr, regions)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             },
             createMessage = { target ->
@@ -115,14 +115,14 @@ class FreedomAccessibilityService : AccessibilityService() {
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
             createProfile = { source, locate ->
                 createProfileVisitTransaction(this, gestures, source, locate,
-                    createDetail = { parent, regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, parent, regions)
+                    createDetail = { regions ->
+                        createDynamicDetailTransaction(this, gestures, ocr, regions)
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = { after, timeout -> awaitChange(after, timeout) },
-            createDetail = { source, locate ->
-                createDynamicDetailTransaction(this, gestures, ocr, source, locate)
+            createDetail = { regions ->
+                createDynamicDetailTransaction(this, gestures, ocr, regions)
             })
         val initial = synchronized(nativeChange) {
             connected = true
