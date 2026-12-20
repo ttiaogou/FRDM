@@ -121,7 +121,7 @@ class FloatingWindowService : Service() {
             .Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_freedom)
             .setContentTitle("Freedom 悬浮窗")
-            .setContentText("长按测试：隐藏窗；长按存树：取证测试")
+            .setContentText("T07真实发送：长按发送测隐藏窗；长按存树保留窗")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(R.drawable.ic_freedom, "关闭悬浮窗", stop).build())
             .build()
@@ -152,7 +152,7 @@ class FloatingWindowService : Service() {
             clipChildren = true
             isClickable = true
             isFocusable = true
-            contentDescription = "长按开始输入测试，双击返回桌面；下方存树"
+            contentDescription = "长按启动一次真实发送测试，双击返回桌面；下方存树"
         }
         // Keep the full capsule's rounded ends; clip the part outside the touchable window.
         val surface = View(this).apply {
@@ -167,7 +167,7 @@ class FloatingWindowService : Service() {
         holder.addView(surface, FrameLayout.LayoutParams(width, height, Gravity.LEFT or Gravity.TOP))
         holder.addView(icon, FrameLayout.LayoutParams(-1, rowHeight, Gravity.TOP))
         holder.addView(TextView(this).apply {
-            text = "测试"
+            text = "发送测"
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(android.graphics.Color.WHITE)
@@ -178,7 +178,7 @@ class FloatingWindowService : Service() {
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(android.graphics.Color.WHITE)
-            contentDescription = "单击保存节点树，长按启动保留悬浮窗的取证测试"
+            contentDescription = "单击保存节点树，长按启动保留悬浮窗的真实发送测试"
             setOnClickListener { saveCurrentNodes() }
             setOnLongClickListener {
                 startInputComparison(keepVisible = true)
