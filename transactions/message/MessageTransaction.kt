@@ -26,8 +26,6 @@ interface MessageTarget {
     /** The selected conversation as a safe message target, not just page structure. */
     fun matches(page: AccessibilityNodeInfo): Boolean
 
-    /** Actual latest-position fact. */
-    fun latestPosition(page: AccessibilityNodeInfo): Boolean
 }
 
 class MessageRequest(
@@ -152,7 +150,7 @@ internal class MessageTransactionImpl(
     private fun observeMessages(
         page: AccessibilityNodeInfo
     ): MessageObservation {
-        val native = MessageParser.parse(page)
+        val native = MessageParser.parse(page, requireLatest = true)
         val candidates = MessageParser.ocrCandidates(native)
         if (candidates.isEmpty())
             return native
@@ -234,8 +232,10 @@ internal class MessageTransactionImpl(
                     existing.safetyTerminal || existing.segments.isNotEmpty())) null else {
                     val page = readRoot()
                     val observed = page?.takeIf {
-                        target.matches(it) && target.latestPosition(it)
-                    }?.let(::observeMessages)?.takeIf { it.listBounds != null }
+                        target.matches(it)
+                    }?.let(::observeMessages)?.takeIf {
+                        it.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
+                    }
                     if (observed == null) {
                         if (!active()) throw InterruptedException()
                         RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)

@@ -49,17 +49,6 @@ private fun chatTitle(page: AccessibilityNodeInfo): String? {
     } finally { nodes.forEach { it.recycle() } }
 }
 
-@Suppress("DEPRECATION")
-private fun chatAtLatest(page: AccessibilityNodeInfo): Boolean {
-    val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/message_chat_recycler_view")
-    return try {
-        val list = nodes.singleOrNull { it.isVisibleToUser } ?: return false
-        val actions = list.actionList
-        !actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } &&
-            (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD } || !list.isScrollable)
-    } finally { nodes.forEach { it.recycle() } }
-}
-
 enum class ConversationOutcome { SENT, ALREADY_COMPLETED, NO_REPLY, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }
 
 class ConversationResult(
@@ -145,7 +134,6 @@ internal class ConversationTransactionImpl(
                 override val scope = conversationScope
                 override fun matches(page: AccessibilityNodeInfo) =
                     page.packageName?.toString() == MOMO && sameChat(page)
-                override fun latestPosition(page: AccessibilityNodeInfo) = chatAtLatest(page)
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
             return target to null

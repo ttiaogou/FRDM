@@ -143,7 +143,7 @@ object MessageParser {
     fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Set<String>): SendStatus =
         MomoMessages.outgoingSendStatus(root, before)
 
-    fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
+    fun parse(root: AccessibilityNodeInfo, requireLatest: Boolean = false): MessageObservation = MomoMessages.parse(root, requireLatest)
 
     fun ocrCandidates(native: MessageObservation): List<MessageRow> =
         MessageVisualOcr.recognitionCandidates(native)

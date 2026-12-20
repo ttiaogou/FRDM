@@ -197,7 +197,7 @@ object MomoMessages {
             MessageParser.SendStatus.SUCCESS
         }
 
-    internal fun parse(root: AccessibilityNodeInfo): MessageObservation {
+    internal fun parse(root: AccessibilityNodeInfo, requireLatest: Boolean = false): MessageObservation {
         val observation = MessageObservationId(root.windowId, SystemClock.elapsedRealtime())
         fun result(status: ObservationStatus, listBounds: Rect? = null,
                    rows: List<MessageRow> = emptyList()) =
@@ -206,6 +206,13 @@ object MomoMessages {
             val listEvidence = read.find(LIST) ?: return@use result(ObservationStatus.TRUNCATED)
             val lists = listEvidence.map { it.node }.distinct()
             if (lists.isEmpty()) return@use result(ObservationStatus.NOT_CHAT)
+            if (requireLatest) {
+                val list = lists.singleOrNull() ?: return@use result(ObservationStatus.NO_UNIQUE_LIST)
+                val actions = list.actionList
+                if (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } ||
+                    (actions.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD } && list.isScrollable))
+                    return@use result(ObservationStatus.STALE)
+            }
             val slots = lists.flatMap(read::rows).distinct()
             val listBounds = Rect(lists.first().bounds)
             lists.drop(1).forEach { listBounds.union(it.bounds) }
