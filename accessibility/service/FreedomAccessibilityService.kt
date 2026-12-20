@@ -152,18 +152,13 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        val root = rootInActiveWindow ?: return
-        try {
-            if (root.packageName?.toString() != targetPackage) return
-            synchronized(nativeChange) {
-                if (connected) {
-                    changeMarker++
-                    nativeChange.notifyAll()
-                }
+        // Diagnostic comparison: notification only. Each business checks its actual active root.
+        if (event.packageName?.toString() != targetPackage) return
+        synchronized(nativeChange) {
+            if (connected) {
+                changeMarker++
+                nativeChange.notifyAll()
             }
-        } finally {
-            @Suppress("DEPRECATION")
-            root.recycle()
         }
     }
 
