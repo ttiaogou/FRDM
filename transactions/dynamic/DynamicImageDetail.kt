@@ -180,7 +180,6 @@ internal fun executeImageDetail(
         return Result(Status.CANCELLED, false, "INTERRUPTED")
     }
 
-    var commentRequested = false
     var content: ReadingContent? = null
     var started = 0L
     var deadline = 0L
@@ -225,12 +224,8 @@ internal fun executeImageDetail(
                 release()
                 return confirmReturn()
             }
-            if (commentRequested && content == null && surface.kind == ReadingKind.IMAGE) {
-                if (!waitFor("COMMENT_ENTRY_UNCONFIRMED")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
-                continue
-            }
             if ((surface.kind == ReadingKind.IMAGE && surface.imageCountUnknown()) ||
-                (commentRequested && surface.kind == ReadingKind.IMAGE)) {
+                (content != null && direction == null && surface.kind == ReadingKind.IMAGE)) {
                 val close = surface.close
                 if (close == null) {
                     if (!waitFor("RETURN_CONTROL_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
@@ -239,9 +234,9 @@ internal fun executeImageDetail(
                 if (surface.imageCountUnknown()) RuntimeLog.normal("动态详情", "阅读阶段结束", "IMAGE_COUNT_UNKNOWN")
                 return finish(close)
             }
-            if (surface.kind == ReadingKind.IMAGE_COMMENTS && !commentRequested) {
-                commentRequested = true
+            if (surface.kind == ReadingKind.IMAGE_COMMENTS && direction != null) {
                 content = null
+                direction = null
                 continue
             }
             val kind = surface.kind
@@ -312,8 +307,24 @@ internal fun executeImageDetail(
                 if (comment != null) {
                     val status = gestureTool.tap(service, page, comment)
                     if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
-                    commentRequested = true
-                    content = null
+                    release()
+                    while (!Thread.currentThread().isInterrupted) {
+                        val observed = currentChange()
+                        val root = service.rootInActiveWindow
+                        try {
+                            if (root != null) {
+                                if (root.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
+                                if (activeBounds(root) != null) {
+                                    if (sourceMatches(root)) return scopeLeft(true)
+                                    if (readImageDetail(root, facts = false)?.kind == ReadingKind.IMAGE_COMMENTS) break
+                                    if (selectedMainTab(root) != null || departureConfirmed?.invoke(root) == true)
+                                        return scopeLeft(false)
+                                }
+                            }
+                        } finally { root?.recycle() }
+                        if (!waitForChange(observed, "COMMENT_ENTRY_UNCONFIRMED"))
+                            return Result(Status.CANCELLED, false, "WAIT_ENDED")
+                    }
                     continue
                 }
                 return finish(requireNotNull(surface.close))
