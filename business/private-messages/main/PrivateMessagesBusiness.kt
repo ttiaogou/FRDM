@@ -319,12 +319,7 @@ class PrivateMessagesBusiness(
         repeat(2) {
             val progress = reconcileFollowUps(target.scope, settings)
             val imagePending = progress.image == PrivateReplyFollowUps.Status.PENDING
-            if (imagePending) {
-                if (progress.imageAttempt == null && settings.resources.size != 1) {
-                    report("IMAGE_RESOURCE_COUNT_UNAVAILABLE", FactNature.FAULT)
-                    return MessageOutcome.FAILED to false
-                }
-            } else if (progress.interception != PrivateReplyFollowUps.Status.PENDING) return null
+            if (!imagePending && progress.interception != PrivateReplyFollowUps.Status.PENDING) return null
             val child = if (imagePending) ImageSendTransaction(service, gesture, progress.imageAttempt,
                 { followUps.reservePrivateImage(target.scope, it) }, { followUps.releasePrivateImage(target.scope, it) },
                 target::matches)
@@ -336,11 +331,10 @@ class PrivateMessagesBusiness(
                 return (if ((child as? ImageSendTransaction)?.checkpoint != null)
                     MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
             }
-            val image = child is ImageSendTransaction
             if (receipt.reason == "FOLLOW_UP_SOURCE_UNCONFIRMED") return failure(receipt)
             val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED) {
-                if (image && settings.interception > 0 &&
+                if (imagePending && settings.interception > 0 &&
                     (receipt.status == PrivateFollowUpResult.Status.UNKNOWN || checkpoint != null)) {
                     try {
                         followUps.withdrawPrivateFollowUps(target.scope, image = false, interception = true)
@@ -351,7 +345,7 @@ class PrivateMessagesBusiness(
                 return failure(receipt)
             }
             val recorded = try {
-                followUps.completePrivateFollowUp(target.scope, image, checkpoint)
+                followUps.completePrivateFollowUp(target.scope, imagePending, checkpoint)
             } catch (_: ConversationDataException) { false }
             if (!recorded) {
                 report("FOLLOW_UP_RECORD_UNCONFIRMED", FactNature.FAULT)
