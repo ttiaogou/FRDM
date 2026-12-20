@@ -57,12 +57,12 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
         internal val bounds: Rect,
         internal val reader: HomeRead,
         internal val tabs: AccessibilityNodeInfo,
-        private val pager: AccessibilityNodeInfo
+        private val home: AccessibilityNodeInfo
     ) : AutoCloseable {
-        fun read(random: kotlin.random.Random): DynamicFeed? = try { DynamicFeed.read(page, bounds, reader, pager, random) }
+        fun read(random: kotlin.random.Random): DynamicFeed? = try { DynamicFeed.read(page, bounds, reader, home, random) }
             catch (_: HomeRead.Unavailable) { null }
         fun regionsFor(card: DynamicCard): List<Rect>? = try {
-            withList(page, bounds, reader, pager) { list, viewport, outside ->
+            withList(page, bounds, reader, home) { list, viewport, outside ->
                 val row = visibleRows(reader, list, viewport).getOrNull(card.slot)
                 if (row == null || row.bounds != card.bounds || projection(reader, row) != card.projection) null
                 else safeRegions(row, viewport, outside)
@@ -70,7 +70,7 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
         } catch (_: HomeRead.Unavailable) { null }
         /** A swipe needs geometry, actual obstructions, not card text. */
         fun scrollRegion(): Rect? = try {
-            withList(page, bounds, reader, pager) { list, viewport, outside ->
+            withList(page, bounds, reader, home) { list, viewport, outside ->
                 if (list.isEnabled)
                     uncovered(viewport, outside).maxByOrNull { it.width().toLong() * it.height() }
                 else null
@@ -103,9 +103,8 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
                     if (read.walk(tabs).firstOrNull { it.id("tab_title") && it.kind("TextView") } != active ||
                         read.find(first, "tab_title").none { it == active }) return null
                 }
-                val pager = read.find(home, "pagertabcontent").singleOrNull { it.kind("ViewPager") } ?: return null
                 retained = true
-                return HomeScope(page, bounds, read, tabs, pager)
+                return HomeScope(page, bounds, read, tabs, home)
             } catch (_: HomeRead.Unavailable) { return null }
             finally { if (!retained) read.close() }
         }
@@ -143,8 +142,9 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
             outside.fold(listOf(rect)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
 
         private fun <T> withList(page: AccessibilityNodeInfo, w: Rect, read: HomeRead,
-                                 pager: AccessibilityNodeInfo,
+                                 home: AccessibilityNodeInfo,
                                  consume: (AccessibilityNodeInfo, Rect, List<Rect>) -> T): T? {
+            val pager = read.find(home, "pagertabcontent").singleOrNull { it.kind("ViewPager") } ?: return null
             val visible = pager.bounds.intersection(w) ?: return null
             val bar = read.find(page, "appbar_id").singleOrNull { it.visibleRegion() }
             val bottom = read.find(page, "maintab_bottom_container").singleOrNull { it.visibleRegion() }
@@ -178,9 +178,9 @@ internal data class DynamicFeed(val scrollRegion: Rect?, val card: DynamicCard?)
                 .filter { it.width() > 2 && it.height() > 2 }.distinct()
         }
 
-        private fun read(page: AccessibilityNodeInfo, w: Rect, read: HomeRead, pager: AccessibilityNodeInfo,
+        private fun read(page: AccessibilityNodeInfo, w: Rect, read: HomeRead, home: AccessibilityNodeInfo,
                          random: kotlin.random.Random): DynamicFeed? =
-            withList(page, w, read, pager) { list, viewport, outside ->
+            withList(page, w, read, home) { list, viewport, outside ->
                 val selected = visibleRows(read, list, viewport).withIndex().shuffled(random)
                     .firstOrNull { safeRegions(it.value, viewport, outside).isNotEmpty() }
                 val card = selected?.let { DynamicCard(it.index, it.value.bounds, projection(read, it.value)) }
