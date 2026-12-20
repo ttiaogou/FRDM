@@ -332,7 +332,7 @@ internal class ProfileTransaction(
             return@withRoots ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
-        if (gestureTool.tap(service, page, backTarget) != GestureStatus.COMPLETED) {
+        if (gestureTool.tap(service, page, backTarget, description = "资料返回") != GestureStatus.COMPLETED) {
             return@withRoots ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")

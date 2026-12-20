@@ -139,7 +139,7 @@ class NearbyBrowseBusiness(
                 val returned = returnResult == ProfileVisitTransaction.Status.COMPLETED
                 preferProfile = false
                 if (!returned) {
-                    if (visit?.status == ProfileVisitTransaction.Status.CANCELLED || visit?.reason == "DYNAMIC_SCOPE_LEFT" || returnResult == ProfileVisitTransaction.Status.CANCELLED)
+                    if (visit?.status == ProfileVisitTransaction.Status.CANCELLED || visit?.reason == "DYNAMIC_SCOPE_LEFT")
                         RuntimeLog.normal("附近", "资料查阅结束", visit?.reason ?: "CANCELLED")
                     else RuntimeLog.normal("附近", "资料查阅中断", "childReturnResult=false")
                     stopRound("ROUND_DEFERRED")
