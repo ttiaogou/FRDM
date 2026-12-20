@@ -21,7 +21,6 @@ import com.freedom.transactions.message.MessageOutcome
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.gesture.api.*
-import com.freedom.transactions.page.selectedMainTab
 import java.util.UUID
 
 /** Selected row and its durable visit intent have one owner: this traversal. */

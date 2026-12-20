@@ -202,11 +202,16 @@ class ReceivedGreetingsBusiness(
                 }
                 var excluded = false
                 val back = GreetingList.backControl(page) { excluded = true }
+                var rejection: String? = null
+                val inbox = if (back != null || excluded)
+                    messageInboxWorkspace(page, requireRows = false, rejected = { rejection = it }) { _, _ -> true } == true
+                else false
                 if (back != null) {
+                    if (rejection != "INBOX_LIST_EXCLUDED" && rejection != "INBOX_OTHER_TAB_CONFIRMED") return null
                     delivered = true
                     return page to back
                 }
-                if (excluded && messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true) {
+                if (excluded && inbox) {
                     delivered = true
                     return page to null
                 }
@@ -220,11 +225,10 @@ class ReceivedGreetingsBusiness(
             }
         }
         val initial = readSide() ?: return null
-        if (initial.second == null) return initial.first
+        val target = initial.second ?: return initial.first
         val source = initial.first
         val boundary = currentChange()
         val status = try {
-            val target = initial.second ?: return null
             gesture.tap(service, source, target)
         } finally {
             source.recycle()
@@ -292,7 +296,7 @@ class ReceivedGreetingsBusiness(
     }
 
     /** Positive departure, not absence of an entry or a child-page fingerprint. */
-    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
+    private fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
         val inbox = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true
         if (inbox) return round?.closing == null
         return selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
@@ -311,7 +315,7 @@ class ReceivedGreetingsBusiness(
                     return
                 }
                 val work = round
-                val progressed = if (work != null && (work.closing != null || work.reachedLimit)) {
+                val progressed = if (work?.closing != null) {
                     finish(work)
                     false
                 } else {
@@ -320,7 +324,10 @@ class ReceivedGreetingsBusiness(
                         return
                     }
                     if (work == null && !begin()) return
-                    drive(root, list)
+                    if (work?.reachedLimit == true) {
+                        finish(work)
+                        false
+                    } else drive(root, list)
                 }
                 if (round == null) return
                 if (progressed) continue

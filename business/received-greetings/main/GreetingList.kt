@@ -152,12 +152,6 @@ internal class GreetingList(
         }
 
         fun matches(page: AccessibilityNodeInfo): Boolean = workspace(page) { _, _, _ -> true } == true
-        fun excludes(page: AccessibilityNodeInfo): Boolean {
-            var excluded = false
-            workspace(page, { excluded = true }) { _, _, _ -> true }
-            return excluded
-        }
-
         fun backControl(page: AccessibilityNodeInfo, onExcluded: () -> Unit = {}): Rect? = workspace(page, onExcluded) { read, _, toolbar ->
             read.children(toolbar).singleOrNull {
                 it.kind("ImageButton") && it.usable(toolbar.bounds) &&
