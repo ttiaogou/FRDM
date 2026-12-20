@@ -221,29 +221,23 @@ internal class ConversationTransactionImpl(
         }
         if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
             return cancel(if (interrupted()) "INTERRUPTED" else "PROFILE_CANCELLED")
+        if (bindingFailed) return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
+        if (identity.contactId == null) return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
         val profileDeparted: (AccessibilityNodeInfo) -> Boolean = { page ->
             selectedMainTab(page) != null || source(page) || chatTitle(page) != null
         }
-        val dynamics = if (identity.contactId != null)
-            profile.browsePersonalDynamics(selected.dynamicCountThreshold, profileDeparted) else null
-        if (dynamics?.returnedToParent == false && dynamics.reason == "DYNAMIC_SCOPE_LEFT")
+        val dynamics = profile.browsePersonalDynamics(selected.dynamicCountThreshold, profileDeparted)
+        if (!dynamics.returnedToParent && dynamics.reason == "DYNAMIC_SCOPE_LEFT")
             return cancel("DYNAMIC_SCOPE_LEFT")
-        if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
+        if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
-        val returnResult = if (dynamics == null || (dynamics.returnedToParent && dynamics.status == ProfileVisitTransaction.Status.COMPLETED)) profile.returnFromProfile() else null
+        val returnResult = if (dynamics.returnedToParent && dynamics.status == ProfileVisitTransaction.Status.COMPLETED) profile.returnFromProfile() else null
         if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
         val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
-            return ConversationResult(ConversationOutcome.RETRYABLE, returnResult?.reason ?: dynamics?.reason ?: "PROFILE_RETURN_UNCONFIRMED", finished = true)
-        }
-        if (bindingFailed) {
-            return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
-        }
-        if (contactId == null) {
-            report("PROFILE_ID_UNCONFIRMED", "NORMAL")
-            return ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED", finished = true)
+            return ConversationResult(ConversationOutcome.RETRYABLE, returnResult?.reason ?: dynamics.reason ?: "PROFILE_RETURN_UNCONFIRMED", finished = true)
         }
         return null
     }
