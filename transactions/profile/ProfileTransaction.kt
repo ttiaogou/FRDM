@@ -346,7 +346,6 @@ internal class ProfileTransaction(
                     page.recycle()
                     return@withRoots PersonalDynamicTransaction(
                         service, gestureTool, count, createDetail,
-                        currentChange = currentChange, awaitChange = awaitChange,
                         departureConfirmed = departureConfirmed
                     ).execute()
                 } else {
