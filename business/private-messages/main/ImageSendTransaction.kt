@@ -126,19 +126,16 @@ internal class ImageSendTransaction(
     }
 
     private fun handBack(result: PrivateFollowUpResult): PrivateFollowUpResult {
-        val actual = if (!active()) {
-            if (result.status == PrivateFollowUpResult.Status.COMPLETED ||
-                result.status == PrivateFollowUpResult.Status.UNKNOWN)
-                result.copy(returnedToParent = false)
-            else if (checkpoint != null) {
-                RuntimeLog.fault("图片", "发送证据", "IMAGE_STOPPED_SEND_UNCONFIRMED", service)
-                PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, "IMAGE_STOPPED_SEND_UNCONFIRMED")
-            }
-            else result.copy(returnedToParent = false)
+        RuntimeLog.normal("图片", "事务结果", "status=${result.status}; returned=${result.returnedToParent}; reason=${result.reason}")
+        return result
+    }
+
+    private fun interruptedResult(): PrivateFollowUpResult {
+        if (checkpoint != null) {
+            RuntimeLog.fault("图片", "发送证据", "IMAGE_STOPPED_SEND_UNCONFIRMED", service)
+            return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, "IMAGE_STOPPED_SEND_UNCONFIRMED"))
         }
-            else result
-        RuntimeLog.normal("图片", "事务结果", "status=${actual.status}; returned=${actual.returnedToParent}; reason=${actual.reason}")
-        return actual
+        return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
     }
 
     private fun finishUnavailable(reason: String,
@@ -249,7 +246,7 @@ internal class ImageSendTransaction(
     override fun executeWorker(): PrivateFollowUpResult {
         var sendStatus: GestureStatus? = null
         try {
-            if (!active()) return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
+            if (!active()) return interruptedResult()
             val chat = readRoot(::original) ?: run {
                 if (active()) RuntimeLog.fault("图片", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED", service)
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
@@ -307,7 +304,8 @@ internal class ImageSendTransaction(
                 releaseRoots()
             }
             var restoredPage = chat.takeIf { restoredCheckpoint != null }
-            while (active()) {
+            while (true) {
+                if (!active()) return interruptedResult()
                 val page = restoredPage ?: readRoot(::original) ?: return finishUnavailable("IMAGE_RETURN_UNCONFIRMED")
                 restoredPage = null
                 val evidence = proof(page) ?: return handBackUnknown()
@@ -356,8 +354,6 @@ internal class ImageSendTransaction(
                 if (click { if (it.windowId == retryWindow) ImageSendEvidence.retryConfirm(it) else null } != GestureStatus.COMPLETED)
                     return returnUnavailable("RETRY_CONFIRM_NOT_COMPLETED")
             }
-            if (!active())
-                return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
             return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "IMAGE_SENT_RETURNED"))
 
         } catch (e: ConversationDataException) {
