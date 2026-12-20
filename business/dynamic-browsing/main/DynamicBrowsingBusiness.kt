@@ -35,8 +35,8 @@ class DynamicBrowsingBusiness(
     private val random: Random = Random.Default,
     private val currentChange: () -> Long,
     private val awaitChange: (Long, Long?) -> Boolean,
-    private val createDetail: ((AccessibilityNodeInfo) -> Boolean, List<Rect>) -> DynamicDetailTransaction =
-        { source, locate -> createDynamicDetailTransaction(service, gesture, null, source, locate) }
+    private val createDetail: (List<Rect>) -> DynamicDetailTransaction =
+        { regions -> createDynamicDetailTransaction(service, gesture, null, regions) }
 ) {
 
 
@@ -169,7 +169,7 @@ class DynamicBrowsingBusiness(
                         else Unit
                     }
                     is ListStep.Selected -> {
-                        val child = createDetail(DynamicFeed::matches, next.card.regions)
+                        val child = createDetail(next.card.regions)
                         val result = child.execute()
                         if (!result.returnedToParent || result.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
                             RuntimeLog.normal("动态首页", "首页任务中断", "childReturnResult=${result.returnedToParent}; status=${result.status}; reason=${result.reason}")
