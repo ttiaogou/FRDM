@@ -43,9 +43,9 @@ object RuntimeLog {
     fun faultAsync(source: String, action: String, result: String, service: AccessibilityService? = null) =
         submitFault(source, action, result, service, waitForSave = false)
 
-    /** Requested evidence is not a business failure. It uses the existing fault evidence path. */
+    /** Save the entry node tree before continuing; do not consume the OCR screenshot allowance. */
     fun snapshot(source: String, action: String, result: String, service: AccessibilityService) =
-        submitFault(source, action, result, service, waitForSave = true, fault = false)
+        submitFault(source, action, result, service, waitForSave = true, fault = false, nodesOnly = true)
 
     /** Explicit UI request uses the existing writer, not the possibly stalled business worker. */
     fun snapshotNodes(service: AccessibilityService, completed: (Boolean) -> Unit) =
