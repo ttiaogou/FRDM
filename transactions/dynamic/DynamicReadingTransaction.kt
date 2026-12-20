@@ -41,12 +41,12 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import kotlin.random.Random
 
-/** A direct caller supplies target locators and its real stop condition, not page samples. */
+/** A direct caller supplies selected regions and the return destination. */
 interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(): Result?
+    fun execute(): Result
 }
 
 fun createDynamicDetailTransaction(
@@ -55,8 +55,6 @@ fun createDynamicDetailTransaction(
     ocr: com.freedom.ocr.OcrRecognition?,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
     regions: List<Rect>,
-
-
 ): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), sourceMatches, regions)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
@@ -69,8 +67,6 @@ internal class DynamicReadingTransaction(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) },
-
-
 ) : DynamicDetailTransaction {
 
     private data class Turn(val direction: ImageDirection? = null)
@@ -109,9 +105,9 @@ internal class DynamicReadingTransaction(
         } finally { if (!retained) root.recycle() }
     }
 
-    private fun scopeLeft(returned: Boolean): DynamicDetailTransaction.Result {
+    private fun scopeLeft(): DynamicDetailTransaction.Result {
         report("DYNAMIC_SCOPE_LEFT", "NORMAL")
-        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
+        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, false, "DYNAMIC_SCOPE_LEFT")
     }
 
     private fun report(reason: String, nature: String) {
@@ -119,14 +115,14 @@ internal class DynamicReadingTransaction(
         else RuntimeLog.normal("动态详情", "事务结果", reason)
     }
 
-    override fun execute(): DynamicDetailTransaction.Result? {
+    override fun execute(): DynamicDetailTransaction.Result {
         try {
             if (interrupted()) {
                 RuntimeLog.normal("动态详情", "事务结果", "INTERRUPTED")
                 return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.CANCELLED, false, "INTERRUPTED")
             }
             while (true) {
-                val delay = try { advance() { result -> if (result != null) return result; return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.UNKNOWN, false, failureReason ?: "DYNAMIC_EXECUTION_UNCONFIRMED") } } finally {
+                val delay = try { advance { result -> return result } } finally {
                     roots.forEach { it.recycle() }
                     roots.clear()
                 }
@@ -149,10 +145,10 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private inline fun advance(done: (DynamicDetailTransaction.Result?) -> Nothing): Long? {
+    private inline fun advance(done: (DynamicDetailTransaction.Result) -> Nothing): Long? {
         if (auxiliary != null && clock() >= deadline) retireAuxiliary()
         val page = readRoot() ?: return pageUnconfirmed("ROOT_UNAVAILABLE")
-        if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft(false))
+        if (page.packageName?.toString()?.let { it != MOMO } == true) done(scopeLeft())
         if (!entered) {
             if (regions.isEmpty()) return null
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
@@ -368,10 +364,7 @@ internal class DynamicReadingTransaction(
             GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L),
             GestureExecutionContext(coordinates), "dynamic-vertical")
         val status = gestureTool.submitDirect(service, page, request)
-        if (status != GestureStatus.COMPLETED) {
-            failureReason = "DYNAMIC_VERTICAL_" + status.name
-            return null
-        }
+        if (status != GestureStatus.COMPLETED) return pageUnconfirmed("DYNAMIC_VERTICAL_" + status.name)
         index++
         RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
@@ -391,10 +384,7 @@ internal class DynamicReadingTransaction(
             GestureIntent.HorizontalPagingSwipe(rect(viewport), direction),
             GestureExecutionContext(coordinates), "dynamic-horizontal")
         val status = gestureTool.submitDirect(service, page, request)
-        if (status != GestureStatus.COMPLETED) {
-            failureReason = "DYNAMIC_HORIZONTAL_" + status.name
-            return null
-        }
+        if (status != GestureStatus.COMPLETED) return pageUnconfirmed("DYNAMIC_HORIZONTAL_" + status.name)
         index++
         RuntimeLog.normal("动态详情", "动作推进", "direction=$direction; completed=$index; planned=${actions.size}; actionElapsedMs=${clock() - readingSince}; elapsedMs=${clock() - started}")
         return 0L
@@ -406,27 +396,23 @@ internal class DynamicReadingTransaction(
         return 0L
     }
 
-    private fun finish(page: AccessibilityNodeInfo, target: Rect): DynamicDetailTransaction.Result? {
+    private fun finish(page: AccessibilityNodeInfo, target: Rect): DynamicDetailTransaction.Result {
         retireAuxiliary()
         if (interrupted()) throw InterruptedException()
         val status = gestureTool.tap(service, page, target)
         if (status != GestureStatus.COMPLETED) {
-            failureReason = "DYNAMIC_RETURN_" + status.name
-            return null
+            val reason = "DYNAMIC_RETURN_" + status.name
+            report(reason, "FAULT")
+            return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, reason)
         }
         val returned = readRoot()?.let(sourceMatches) == true
         if (!returned) {
             report("SOURCE_RETURN_UNCONFIRMED", "FAULT")
             return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, "SOURCE_RETURN_UNCONFIRMED")
         }
-        val reason = failureReason
-        val resultStatus = when {
-            failureReason != null -> DynamicDetailTransaction.Result.Status.FAILED
-            else -> DynamicDetailTransaction.Result.Status.COMPLETED
-        }
-        if (interrupted()) return null
+        if (interrupted()) throw InterruptedException()
         RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
-        return DynamicDetailTransaction.Result(resultStatus, true, reason)
+        return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, true)
     }
 
     private fun pageUnconfirmed(code: String): Long? {
