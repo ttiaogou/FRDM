@@ -336,18 +336,38 @@ class ReceivedGreetingsBusiness(
         }
     }
 
-    private fun drive(page: AccessibilityNodeInfo, list: GreetingList): Boolean {
-        val work = checkNotNull(round)
+    /** One visible row only, no unread admission, no durable round or visit. */
+    fun executeInputComparison(): Boolean {
+        val page = service.rootInActiveWindow ?: return false
+        try {
+            val list = GreetingList.read(page) ?: return false
+            if (list.loading) return false
+            RuntimeLog.normal("输入对照测试", "选择", "GREETINGS")
+            drive(page, list, inputComparison = true)
+            return true
+        } finally { page.recycle() }
+    }
+
+    private fun drive(page: AccessibilityNodeInfo, list: GreetingList, inputComparison: Boolean = false): Boolean {
+        val work = if (inputComparison) GreetingRound.start(id, "com.immomo.momo", GreetingSettings())
+        else checkNotNull(round)
         if (list.loading) return false
         if (work.capacityReached) {
             work.defer()
             report("GREETINGS_ROUND_CAPACITY")
             return false
         }
-        val pending = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull()
+        val pending = if (inputComparison) emptyList() else runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull()
             ?: run { RuntimeLog.fault("招呼", "访问记录读取", "待处理访问读取失败", service); return false }
-        val selected = work.select(list, pending)
+        val selected = if (inputComparison) list.rows.firstOrNull { row ->
+            row.target != null && row.targetRegion != null && row.avatarRegion != null &&
+                row.name.isNotBlank() && list.rows.count { it.rowKey == row.rowKey } == 1
+        }?.let { GreetingRound.Selection(it, null) } else work.select(list, pending)
         if (selected == null) {
+            if (inputComparison) {
+                RuntimeLog.normal("输入对照测试", "结束", "GREETINGS_NO_VALID_ROW")
+                return false
+            }
             if (list.forward == false) {
                 if (list.unresolvedRows || pending.isNotEmpty()) work.defer()
                 finish(work)
@@ -358,7 +378,8 @@ class ReceivedGreetingsBusiness(
         val row = selected.row
         val existing = selected.visit
         RuntimeLog.normal("招呼", "目标已选中", "rowKey=${row.rowKey}; historical=${existing != null}")
-        val visit = existing ?: runCatching {
+        val visit = if (inputComparison) VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
+            row.nameKey, row.rowKey) else existing ?: runCatching {
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
                 row.nameKey, row.rowKey))
         }.getOrNull() ?: run { RuntimeLog.fault("招呼", "访问记录", "目标访问记录未取得", service); return false }
@@ -376,7 +397,7 @@ class ReceivedGreetingsBusiness(
                 return@visitWork MessageOutcome.CANCELLED to false
             val captured = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
             try {
-                visits.bindVisit(visit, captured)
+                if (!inputComparison) visits.bindVisit(visit, captured)
             } catch (_: RuntimeException) {
                 report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
                 return@visitWork MessageOutcome.RETRYABLE to false
@@ -413,11 +434,15 @@ class ReceivedGreetingsBusiness(
             val result = try {
                 val (target, failure) = child.enter(admittedPage)
                 if (target == null) return@visitWork (failure ?: MessageOutcome.FAILED) to false
-                createMessage(target).execute(MessageRequest(visit.replyTaskId ?: visit.taskId, false), admittedPage)
+                createMessage(target).execute(MessageRequest(visit.replyTaskId ?: visit.taskId, false, inputComparison), admittedPage)
             } finally { admittedPage.recycle() }
-            val returned = result !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&
+            val returned = !inputComparison && result !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&
                 !Thread.currentThread().isInterrupted && child.returnToList() == true
             result to returned
+        }
+        if (inputComparison) {
+            RuntimeLog.normal("招呼", "访问结束", "outcome=$outcome; childReturnResult=false")
+            return false
         }
         val recorded = run {
             val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)

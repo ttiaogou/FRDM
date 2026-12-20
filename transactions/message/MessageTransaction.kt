@@ -30,7 +30,8 @@ interface MessageTarget {
 
 class MessageRequest(
     val taskId: String,
-    val includeHistory: Boolean
+    val includeHistory: Boolean,
+    val inputComparison: Boolean = false
 )
 
 enum class MessageOutcome {
@@ -102,8 +103,6 @@ internal class MessageTransactionImpl(
     private val target: MessageTarget
 ) : MessageTransaction {
     private val scope = target.scope
-    // Temporary comparison branch only: never merge into main.
-    private val inputComparisonOnly = true
 
 
 
@@ -192,7 +191,52 @@ internal class MessageTransactionImpl(
         return Frame(evidence, observed, currentRange)
     }
 
+    private fun enterDraft(text: String): com.freedom.input.api.InputResult? {
+        val inputPage = readRoot()
+        val editor = inputPage?.takeIf { target.matches(it) }
+            ?.let(MomoComposer::resolveEditor)
+        if (editor == null) {
+            if (!active()) throw InterruptedException()
+            RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE", service)
+            return null
+        }
+        return try {
+            RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
+            input.enter(editor, text).also { result ->
+                val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
+                    (result.detail?.let { "; detail=$it" } ?: "")
+                if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED)
+                    RuntimeLog.normal("文本输入", "输入结果", inputFact)
+                else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
+            }
+        } finally { editor.recycle() }
+    }
+
+    private fun compareInput(request: MessageRequest, admittedPage: AccessibilityNodeInfo?): MessageOutcome {
+        val text = "这是用于输入对照的固定测试文本。今天记录一组普通文字，检查每一段是否能够连续写入，直到最后一个字符完整显示。测试结束后不要发送这条内容。"
+        try {
+            if (!active()) return MessageOutcome.CANCELLED
+            val page = admittedPage ?: readRoot()
+            if (page == null || !target.matches(page)) {
+                RuntimeLog.fault("输入对照测试", "会话目标", "CONVERSATION_TARGET_UNCONFIRMED", service)
+                return MessageOutcome.FAILED
+            }
+            val observed = observeMessages(page)
+            RuntimeLog.normal("输入对照测试", "消息采集", "status=${observed.status}; rows=${observed.rows.size}")
+            releaseRoot()
+            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND")
+            val result = enterDraft(text) ?: return MessageOutcome.FAILED
+            RuntimeLog.normal("输入对照测试", "结束", "${result.status}; NOT_SENT")
+            return if (result.status in setOf(InputStatus.COMPLETE, InputStatus.CANCELLED))
+                MessageOutcome.CANCELLED else MessageOutcome.FAILED
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return MessageOutcome.CANCELLED
+        } finally { releaseRoot() }
+    }
+
     override fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo?): MessageOutcome {
+        if (request.inputComparison) return compareInput(request, admittedPage)
         if (!active()) {
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
             return MessageOutcome.CANCELLED
@@ -351,35 +395,10 @@ internal class MessageTransactionImpl(
                 }
                 for (segment in segments) {
                     val index = segment.index
-                    val text = if (inputComparisonOnly)
-                        "这是用于输入对照的固定测试文本。今天记录一组普通文字，检查每一段是否能够连续写入，直到最后一个字符完整显示。测试结束后不要发送这条内容。"
-                    else checkNotNull(segment.originalText)
-                    val inputPage = readRoot()
-                    val editor = inputPage?.takeIf { target.matches(it) }
-                        ?.let(MomoComposer::resolveEditor)
-                    if (editor == null) {
-                        if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE", service)
-                        return@execution MessageOutcome.FAILED
-                    }
-                    val entered = try {
-                        RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                        if (inputComparisonOnly)
-                            RuntimeLog.normal("输入对照测试", "开始", "includeHistory=${request.includeHistory}; length=${text.length}; NO_SEND")
-                        input.enter(editor, text).also { result ->
-                            val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
-                                (result.detail?.let { "; detail=$it" } ?: "")
-                            if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED)
-                                RuntimeLog.normal("文本输入", "输入结果", inputFact)
-                            else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
-                        }
-                    } finally { editor.recycle() }
+                    val text = checkNotNull(segment.originalText)
+                    val entered = enterDraft(text) ?: return@execution MessageOutcome.FAILED
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution (if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
-                    if (inputComparisonOnly) {
-                        RuntimeLog.normal("输入对照测试", "结束", "COMPLETE; NOT_SENT")
-                        return@execution MessageOutcome.CANCELLED
-                    }
                     val ready = readRoot()
                     val button = ready?.takeIf { target.matches(it) }
                         ?.let(MomoComposer::resolveSend)

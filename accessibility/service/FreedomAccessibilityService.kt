@@ -35,6 +35,18 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         val isConnected: Boolean get() = nativeService != null
 
+        // Test branch only. Arm one chosen list; ordinary business rounds remain disabled.
+        fun requestInputComparison(greetings: Boolean): Boolean =
+            nativeService?.armInputComparison(greetings) == true
+
+        fun cancelInputComparison() {
+            nativeService?.let { instance ->
+                synchronized(instance.nativeChange) {
+                    if (!instance.comparisonRunning) instance.comparisonRequest = null
+                }
+            }
+        }
+
         @Volatile
         var targetPackage: String = DEFAULT_TARGET
             private set
@@ -49,6 +61,16 @@ class FreedomAccessibilityService : AccessibilityService() {
     private val nativeChange = Object()
     private var changeMarker = 0L
     private var connected = false
+    private var comparisonRequest: Boolean? = null
+    private var comparisonRunning = false
+
+    private fun armInputComparison(greetings: Boolean): Boolean = synchronized(nativeChange) {
+        if (!connected || comparisonRunning) return@synchronized false
+        comparisonRequest = greetings
+        changeMarker++
+        nativeChange.notifyAll()
+        true
+    }
 
     private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
 
@@ -129,10 +151,22 @@ class FreedomAccessibilityService : AccessibilityService() {
                 try {
                     while (awaitChange(boundary)) {
                         boundary = currentChange()
-                        privateMessages?.execute()
-                        receivedGreetings?.execute()
-                        nearbyBrowse?.execute()
-                        dynamicBrowsing?.execute()
+                        val requested = synchronized(nativeChange) {
+                            comparisonRequest?.also { comparisonRunning = true }
+                        } ?: continue
+                        var consumed = false
+                        try {
+                            consumed = if (requested) receivedGreetings?.executeInputComparison() == true
+                            else privateMessages?.executeInputComparison() == true
+                        } catch (failure: RuntimeException) {
+                            consumed = true
+                            RuntimeLog.fault("输入对照测试", "执行结果", failure.javaClass.simpleName, this)
+                        } finally {
+                            synchronized(nativeChange) {
+                                if (consumed) comparisonRequest = null
+                                comparisonRunning = false
+                            }
+                        }
                     }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -174,6 +208,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun disconnect() {
         synchronized(nativeChange) {
             connected = false
+            comparisonRequest = null
             nativeChange.notifyAll()
         }
         if (nativeService === this) {

@@ -146,7 +146,7 @@ class HomePage(
         body.addView(Space(context), LayoutParams(1, 0, 1f))
         body.addView(filterCard(), marginParams(0, context.dp(12), 0, 0))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(footer(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(88)))
+        addView(comparisonFooter(), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     private fun header(): View =
@@ -481,6 +481,43 @@ class HomePage(
         valueLabels[field] = value
         addView(value, LayoutParams(context.dp(52), context.dp(34)))
         value.setOnClickListener { editValue(field) }
+    }
+
+    private fun comparisonFooter(): View = vertical(context).apply {
+        setPadding(pageInset, context.dp(4), pageInset, context.dp(8))
+        addView(label(context, "输入测试：点击按钮后，在陌陌打开对应列表；只测试首个有效会话，不发送。", 12f, UiColors.forest),
+            LayoutParams(-1, -2))
+        addView(horizontal(context).apply {
+            for ((title, greetings) in listOf("私聊输入测试" to false, "招呼输入测试" to true)) {
+                addView(android.widget.Button(context).apply {
+                    text = title
+                    setOnClickListener { startInputComparison(greetings) }
+                }, LayoutParams(0, -2, 1f))
+            }
+        }, LayoutParams(-1, -2))
+        addView(android.widget.Button(context).apply {
+            text = "取消尚未开始的测试"
+            setOnClickListener { FreedomAccessibilityService.cancelInputComparison() }
+        }, LayoutParams(-1, -2))
+    }
+
+    private fun startInputComparison(greetings: Boolean) {
+        FreedomAccessibilityService.setTargetPackage(FreedomAccessibilityService.DEFAULT_TARGET)
+        val launch = context.packageManager.getLaunchIntentForPackage(FreedomAccessibilityService.DEFAULT_TARGET)
+        if (launch == null) {
+            Toast.makeText(context, "无法启动陌陌", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!FreedomAccessibilityService.requestInputComparison(greetings)) {
+            Toast.makeText(context, "请连接无障碍服务，或等待当前测试结束", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            context.startActivity(launch)
+        } catch (_: Exception) {
+            FreedomAccessibilityService.cancelInputComparison()
+            Toast.makeText(context, "无法启动陌陌", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun footer(): View =

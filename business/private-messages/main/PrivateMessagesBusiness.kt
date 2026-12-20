@@ -67,6 +67,35 @@ class PrivateMessagesBusiness(
     }
     private val id = "private-messages"
 
+    /** True consumes exactly one explicitly armed test, even when no valid row exists. */
+    fun executeInputComparison(): Boolean {
+        val page = service.rootInActiveWindow ?: return false
+        try {
+            return PageTree.read(page)?.use { tree ->
+                val list = privateList(tree)?.node ?: return@use false
+                val owned = java.util.Collections.newSetFromMap(
+                    java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+                try {
+                    val rows = conversationNodes(list, owned).sortedBy { it.bounds.top }.toList()
+                    for (row in rows) {
+                        val fields = rowNodes(row, owned).toList()
+                        val avatar = fields.firstOrNull { it.id("chatlist_item_iv_face") && it.isVisibleToUser }
+                        if (avatar == null || nonUser(avatar)) continue
+                        val name = label(fields.firstOrNull { it.id("chatlist_item_tv_name") && it.isVisibleToUser })
+                        val region = row.bounds.intersection(list.bounds)?.takeIf { row.isEnabled }
+                        if (name.isBlank() || region == null) continue
+                        RuntimeLog.normal("输入对照测试", "选择", "PRIVATE")
+                        processVisit(page, list, row, name, region, owned, rows, fields,
+                            rowKey = rowKey(name, fields.asSequence()), inputComparison = true)
+                        return@use true
+                    }
+                    RuntimeLog.normal("输入对照测试", "结束", "PRIVATE_NO_VALID_ROW")
+                    true
+                } finally { owned.forEach { it.recycle() } }
+            } ?: false
+        } finally { page.recycle() }
+    }
+
     fun execute() {
         var admitted = false
         var complete = false
@@ -350,6 +379,9 @@ class PrivateMessagesBusiness(
             fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
                 return outcome to (child.returnToList() == true)
             }
+            if (initialRequest.inputComparison) {
+                return createMessage(target).execute(initialRequest, intakePage) to false
+            }
             val settings = configuration.read()
             executeFollowUps(target, settings) {
                 intakePage?.recycle()
@@ -407,9 +439,10 @@ class PrivateMessagesBusiness(
                              fields: List<AccessibilityNodeInfo>,
                              historicalVisit: VisitCheckpoint? = null,
                              rowKey: String,
-                             uniqueName: Boolean? = null): Boolean {
+                             uniqueName: Boolean? = null,
+                             inputComparison: Boolean = false): Boolean {
         val nameKey = historicalVisit?.nameKey ?: lookupKey(name)
-        val existingVisit = historicalVisit ?: run {
+        val existingVisit = if (inputComparison) null else historicalVisit ?: run {
             val matches = visits().filter { it.nameKey == nameKey && it.rowKey == rowKey }
             if (matches.size > 1) {
                 RuntimeLog.fault("私聊", "业务结果", "VISIT_HINT_AMBIGUOUS", service)
@@ -421,7 +454,8 @@ class PrivateMessagesBusiness(
         RuntimeLog.normal("私聊", "会话目标", "historical=${historicalVisit != null}; rowKey=${rowKey}")
         return try {
             val visit = try {
-                existingVisit ?: data.rememberVisit(
+                if (inputComparison) VisitCheckpoint(id, "com.immomo.momo", taskId, nameKey, rowKey)
+                else existingVisit ?: data.rememberVisit(
                     VisitCheckpoint(id, "com.immomo.momo", taskId, nameKey, rowKey)
                 )
             } catch (failure: RuntimeException) {
@@ -431,7 +465,7 @@ class PrivateMessagesBusiness(
             val changedHistoricalRow = historicalVisit != null && visit.rowKey != rowKey
             val request = MessageRequest(
                 visit.replyTaskId ?: visit.taskId,
-                true
+                true, inputComparison
             )
             val (outcome, returned) = run visitWork@{
                 val matched = if (changedHistoricalRow) null
@@ -444,7 +478,7 @@ class PrivateMessagesBusiness(
                 val contact: String
                 if (matched != null) {
                     contact = matched
-                    data.bindVisit(visit, contact)
+                    if (!inputComparison) data.bindVisit(visit, contact)
                     if (gesture.tap(service, page, region) != GestureStatus.COMPLETED)
                         return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                 } else {
@@ -463,8 +497,10 @@ class PrivateMessagesBusiness(
                         return@visitWork MessageOutcome.CANCELLED to false
                     contact = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
                     try {
-                        data.bindVisit(visit, contact)
-                        data.rememberIdentity(visit.platform, name, contact)
+                        if (!inputComparison) {
+                            data.bindVisit(visit, contact)
+                            data.rememberIdentity(visit.platform, name, contact)
+                        }
                     } catch (_: RuntimeException) {
                         RuntimeLog.fault("私聊", "业务结果", "IDENTITY_BINDING_UNCONFIRMED", service)
                         return@visitWork MessageOutcome.RETRYABLE to false
@@ -515,7 +551,7 @@ class PrivateMessagesBusiness(
                 executeVisit(child, request, target, admittedPage)
             }
             val completedVisit = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
-            if (completedVisit) {
+            if (!inputComparison && completedVisit) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
                     actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single(), completed = true))
