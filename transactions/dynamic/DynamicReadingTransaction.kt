@@ -1,8 +1,6 @@
 package com.freedom.transactions.dynamic
 
 import com.freedom.transactions.page.usable
-import com.freedom.transactions.page.PageTree
-import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.interactionControl
@@ -54,26 +52,42 @@ import kotlin.random.Random
 /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
 @Suppress("DEPRECATION")
 private fun dynamicEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
-    return PageTree.read(page)?.use { tree ->
-        try {
-            val cards = tree.walk(Entry(page, emptyList())).filter {
-                it.node.kind("FrameLayout") && it.node.usable()
-            }.toList().shuffled(random)
-            for (card in cards) {
-                val viewport = card.parents.fold(card.node.bounds.intersection(tree.window)) { region, parent ->
-                    region?.intersection(parent.bounds)
-                } ?: continue
-                val regions = dynamicContentRegions(card.node).mapNotNull { it.intersection(viewport) }
-                if (regions.isEmpty()) continue
-                val outside = overlappingControls(page, card.node, viewport) ?: continue
-                val safe = regions.flatMap { region ->
-                    outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } }
-                }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-                if (safe.isNotEmpty()) return@use safe
+    val window = activeBounds(page) ?: return emptyList()
+    val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+    fun children(node: AccessibilityNodeInfo): Iterator<Int> =
+        (0 until node.childCount).shuffled(random).iterator()
+    val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Iterator<Int>>>()
+    var node = page
+    return try {
+        while (true) {
+            if (node.kind("FrameLayout") && node.usable() && !node.protectedText()) {
+                val viewport = stack.fold(node.bounds.intersection(window)) { region, parent ->
+                    region?.intersection(parent.first.bounds)
+                }
+                if (viewport != null) {
+                    val regions = dynamicContentRegions(node).mapNotNull { it.intersection(viewport) }
+                    if (regions.isNotEmpty()) {
+                        val outside = overlappingControls(page, node, viewport) ?: return emptyList()
+                        val safe = regions.flatMap { region ->
+                            outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } }
+                        }.filter { it.width() > 2 && it.height() > 2 }.distinct()
+                        if (safe.isNotEmpty()) return safe
+                    }
+                }
             }
-            null
-        } catch (_: NodeUnavailable) { emptyList() }
-    }
+            if (!node.protectedText() && node.isVisibleToUser && node.bounds.intersection(window) != null)
+                stack.addLast(node to children(node))
+            while (stack.isNotEmpty() && !stack.last().second.hasNext()) stack.removeLast()
+            if (stack.isEmpty()) break
+            val (parent, indices) = stack.last()
+            node = parent.getChild(indices.next()) ?: throw NodeUnavailable()
+            owned.add(node)
+            if (node.packageName?.toString() != MOMO || node.windowId != page.windowId ||
+                stack.any { it.first == node }) throw NodeUnavailable()
+        }
+        null
+    } catch (_: NodeUnavailable) { emptyList() }
+    finally { owned.forEach { if (it !== page) it.recycle() } }
 }
 
 /** Actual content controls of one dynamic card; shared by home and personal dynamic entry. */
