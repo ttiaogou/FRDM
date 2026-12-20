@@ -17,8 +17,9 @@ internal object FaultEvidence {
     fun capture(
         service: AccessibilityService?,
         storage: LogStorage,
-        directory: String
-    ) {
+        directory: String,
+        nodesOnly: Boolean = false
+    ): Boolean {
         fun failure(name: String, reason: String) {
             try {
                 val file = storage.evidenceFile(directory, name)
@@ -30,11 +31,12 @@ internal object FaultEvidence {
         }
         if (service == null) {
             failure("nodes-error.txt", "Accessibility service unavailable")
-            failure("screenshot-error.txt", "Accessibility service unavailable")
-            return
+            if (!nodesOnly) failure("screenshot-error.txt", "Accessibility service unavailable")
+            return false
         }
         // The native tree is captured and written before requesting any screenshot.
         val nodes = ArrayList<Map<String, Any?>>()
+        var nodesSaved = false
         try {
             val root = service.rootInActiveWindow ?: error("Active window root unavailable")
             readNodes(root, nodes)
@@ -53,13 +55,15 @@ internal object FaultEvidence {
                         writer.newLine()
                     }
                 }
+                nodesSaved = true
             } catch (e: Exception) {
                 failure("nodes-error.txt", e.toString())
             }
         }
+        if (nodesOnly) return nodesSaved
         if (Build.VERSION.SDK_INT < 30) {
             failure("screenshot-error.txt", "Screenshot requires Android 11")
-            return
+            return nodesSaved
         }
 
         val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
@@ -77,7 +81,7 @@ internal object FaultEvidence {
         } catch (e: Exception) {
             if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
             failure("screenshot-error.txt", e.toString())
-            return
+            return nodesSaved
         }
         val shot = try {
             // Native screenshot receipt bound, matching the existing 2-second capture budget.
@@ -86,7 +90,7 @@ internal object FaultEvidence {
             if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
             failure("screenshot-error.txt", e.toString())
             if (e is InterruptedException) Thread.currentThread().interrupt()
-            return
+            return nodesSaved
         }
         val buffer = shot.hardwareBuffer
         try {
@@ -113,6 +117,7 @@ internal object FaultEvidence {
         } finally {
             buffer.close()
         }
+        return nodesSaved
     }
 
     @Suppress("DEPRECATION")

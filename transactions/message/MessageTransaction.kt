@@ -221,6 +221,7 @@ internal class MessageTransactionImpl(
                 RuntimeLog.fault("输入对照测试", "会话目标", "CONVERSATION_TARGET_UNCONFIRMED", service)
                 return MessageOutcome.FAILED
             }
+            RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T03", service)
             val observed = observeMessages(page)
             RuntimeLog.normal("输入对照测试", "消息采集",
                 "status=${observed.status}; OCR=${observed.ocrStatus}; rows=${observed.rows.size}")

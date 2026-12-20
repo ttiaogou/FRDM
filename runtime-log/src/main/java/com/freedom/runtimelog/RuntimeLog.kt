@@ -43,28 +43,52 @@ object RuntimeLog {
     fun faultAsync(source: String, action: String, result: String, service: AccessibilityService? = null) =
         submitFault(source, action, result, service, waitForSave = false)
 
+    /** Requested evidence is not a business failure. It uses the existing fault evidence path. */
+    fun snapshot(source: String, action: String, result: String, service: AccessibilityService) =
+        submitFault(source, action, result, service, waitForSave = true, fault = false)
+
+    /** Explicit UI request uses the existing writer, not the possibly stalled business worker. */
+    fun snapshotNodes(service: AccessibilityService, completed: (Boolean) -> Unit) =
+        submitFault("手动取证", "保存节点树", "USER_REQUESTED", service,
+            waitForSave = false, fault = false, nodesOnly = true, completed = completed)
+
     private fun submitFault(source: String, action: String, result: String,
-                            service: AccessibilityService?, waitForSave: Boolean) = isolate {
+                            service: AccessibilityService?, waitForSave: Boolean,
+                            fault: Boolean = true, nodesOnly: Boolean = false,
+                            completed: ((Boolean) -> Unit)? = null) = isolate {
         val target = storage
         if (target == null) {
             Log.e(TAG, "Runtime log not initialized")
+            completed?.invoke(false)
             return@isolate
         }
-        val record = LogRecord(System.currentTimeMillis(), source, action, result, true,
+        val record = LogRecord(System.currentTimeMillis(), source, action, result, fault,
             "faults/" + UUID.randomUUID())
         // One writer owns the entire fault record and evidence, including export ordering.
-        val saved = writer.submit {
-            try {
-                target.prepareEvidence(requireNotNull(record.evidence))
-            } catch (failure: Exception) {
-                Log.e(TAG, "Fault evidence directory unavailable", failure)
+        val saved = try {
+            writer.submit {
+                var success = false
+                try {
+                    try {
+                        target.prepareEvidence(requireNotNull(record.evidence))
+                    } catch (failure: Exception) {
+                        Log.e(TAG, "Fault evidence directory unavailable", failure)
+                    }
+                    target.append(record)
+                    val captured = try {
+                        FaultEvidence.capture(service, target, requireNotNull(record.evidence), nodesOnly)
+                    } finally {
+                        target.trim()
+                    }
+                    success = captured &&
+                        target.evidenceFile(requireNotNull(record.evidence), "nodes.txt")?.isFile == true
+                } finally {
+                    completed?.invoke(success)
+                }
             }
-            target.append(record)
-            try {
-                FaultEvidence.capture(service, target, requireNotNull(record.evidence))
-            } finally {
-                target.trim()
-            }
+        } catch (failure: Exception) {
+            completed?.invoke(false)
+            throw failure
         }
         if (!waitForSave) return@isolate
         try {

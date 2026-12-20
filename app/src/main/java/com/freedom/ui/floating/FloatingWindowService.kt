@@ -27,6 +27,7 @@ import android.widget.ImageView
 import android.widget.Toast
 import com.freedom.R
 import com.freedom.accessibility.service.FreedomAccessibilityService
+import com.freedom.runtimelog.RuntimeLog
 import android.widget.TextView
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.runButtonBackground
@@ -48,6 +49,7 @@ class FloatingWindowService : Service() {
     private var right = true
     private var tucked = false
     private var comparisonHidden = false
+    private var comparisonVisible = false
     private var pressed = false
     private var dragged = false
     private var downX = 0f
@@ -55,7 +57,8 @@ class FloatingWindowService : Service() {
     private var originX = 0
     private var originY = 0
     private val width by lazy { dp(56) }
-    private val height by lazy { dp(32) }
+    private val rowHeight by lazy { dp(32) }
+    private val height by lazy { rowHeight * 2 }
     private val hiddenWidth by lazy { floatingHiddenWidth(width, dp(28)) }
     private val touchSlop by lazy { ViewConfiguration.get(this).scaledTouchSlop }
     private val idle = Runnable {
@@ -118,7 +121,7 @@ class FloatingWindowService : Service() {
             .Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_freedom)
             .setContentTitle("Freedom 悬浮窗")
-            .setContentText("长按悬浮窗测试；双击返回桌面")
+            .setContentText("长按测试：隐藏窗；长按存树：取证测试")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(R.drawable.ic_freedom, "关闭悬浮窗", stop).build())
             .build()
@@ -149,7 +152,7 @@ class FloatingWindowService : Service() {
             clipChildren = true
             isClickable = true
             isFocusable = true
-            contentDescription = "长按开始输入测试，双击返回桌面"
+            contentDescription = "长按开始输入测试，双击返回桌面；下方存树"
         }
         // Keep the full capsule's rounded ends; clip the part outside the touchable window.
         val surface = View(this).apply {
@@ -162,14 +165,27 @@ class FloatingWindowService : Service() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         holder.addView(surface, FrameLayout.LayoutParams(width, height, Gravity.LEFT or Gravity.TOP))
-        holder.addView(icon, FrameLayout.LayoutParams(-1, -1))
+        holder.addView(icon, FrameLayout.LayoutParams(-1, rowHeight, Gravity.TOP))
         holder.addView(TextView(this).apply {
             text = "测试"
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(android.graphics.Color.WHITE)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(-1, -1))
+        }, FrameLayout.LayoutParams(-1, rowHeight, Gravity.TOP))
+        val save = TextView(this).apply {
+            text = "存树"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(android.graphics.Color.WHITE)
+            contentDescription = "单击保存节点树，长按启动保留悬浮窗的取证测试"
+            setOnClickListener { saveCurrentNodes() }
+            setOnLongClickListener {
+                startInputComparison(keepVisible = true)
+                true
+            }
+        }
+        holder.addView(save, FrameLayout.LayoutParams(-1, rowHeight, Gravity.BOTTOM))
         val layout = windowParams(
             width, height, floatingEdgeX(screen.x, width, 0, true),
             clampY((screen.y * 0.42f).roundToInt())
@@ -204,9 +220,19 @@ class FloatingWindowService : Service() {
         }
     }
 
-    /** Remove the actual touchable overlay before submitting a single test. Restore after delivery. */
-    private fun startInputComparison() {
-        if (comparisonHidden) return
+    private fun saveCurrentNodes() {
+        FreedomAccessibilityService.requestNodeSnapshot { saved ->
+            main.post {
+                if (active === this)
+                    Toast.makeText(this, if (saved) "节点树已保存，可随日志导出" else "节点树保存失败，请查看日志",
+                        Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** The original hidden-window test remains available; capture mode keeps this window available. */
+    private fun startInputComparison(keepVisible: Boolean = false) {
+        if (comparisonHidden || comparisonVisible) return
         if (!FreedomAccessibilityService.isConnected ||
             FreedomAccessibilityService.targetPackage != FreedomAccessibilityService.DEFAULT_TARGET) {
             Toast.makeText(this, "请连接无障碍服务并选择陌陌", Toast.LENGTH_SHORT).show()
@@ -218,23 +244,35 @@ class FloatingWindowService : Service() {
         main.removeCallbacks(idle)
         animation?.cancel()
         animation = null
-        val failure = floatingPlatformFailure { windows.removeViewImmediate(view) }
-        if (failure != null) {
-            Toast.makeText(this, "悬浮窗移除失败，未启动测试", Toast.LENGTH_SHORT).show()
-            return
+        if (keepVisible) {
+            comparisonVisible = true
+            tucked = false
+            capsule?.alpha = EXPANDED_BACKGROUND_ALPHA
+            applyPosition(floatingEdgeX(screen.x, width, 0, right), layout.y, width)
+        } else {
+            val failure = floatingPlatformFailure { windows.removeViewImmediate(view) }
+            if (failure != null) {
+                Toast.makeText(this, "悬浮窗移除失败，未启动测试", Toast.LENGTH_SHORT).show()
+                return
+            }
+            comparisonHidden = true
         }
-        comparisonHidden = true
+        RuntimeLog.normal("输入对照测试", "启动方式", if (keepVisible) "OVERLAY_VISIBLE" else "OVERLAY_HIDDEN")
         val accepted = FreedomAccessibilityService.requestInputComparison { admitted ->
             main.post {
-                if (active === this && launcher === view && comparisonHidden) {
-                    restoreComparisonWindow(view, layout)
+                if (active === this && launcher === view) {
+                    if (comparisonHidden) restoreComparisonWindow(view, layout)
+                    comparisonVisible = false
+                    scheduleIdle()
                     if (!admitted)
                         Toast.makeText(this, "未识别到有效私聊或招呼列表", Toast.LENGTH_SHORT).show()
                 }
             }
         }
         if (!accepted) {
-            restoreComparisonWindow(view, layout)
+            if (comparisonHidden) restoreComparisonWindow(view, layout)
+            comparisonVisible = false
+            scheduleIdle()
             Toast.makeText(this, "测试未启动：服务未就绪或已有测试", Toast.LENGTH_SHORT).show()
         }
     }
@@ -364,7 +402,7 @@ class FloatingWindowService : Service() {
 
     private fun scheduleIdle() {
         main.removeCallbacks(idle)
-        if (!comparisonHidden && !pressed && !tucked && launcher != null) main.postDelayed(idle, IDLE_MS)
+        if (!comparisonHidden && !comparisonVisible && !pressed && !tucked && launcher != null) main.postDelayed(idle, IDLE_MS)
     }
 
     private fun removeWindow(view: View) {

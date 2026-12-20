@@ -39,6 +39,12 @@ class FreedomAccessibilityService : AccessibilityService() {
         fun requestInputComparison(onFinished: (Boolean) -> Unit): Boolean =
             nativeService?.submitInputComparison(onFinished) == true
 
+        fun requestNodeSnapshot(completed: (Boolean) -> Unit) {
+            val service = nativeService
+            if (service == null) completed(false)
+            else RuntimeLog.snapshotNodes(service, completed)
+        }
+
         @Volatile
         var targetPackage: String = DEFAULT_TARGET
             private set
