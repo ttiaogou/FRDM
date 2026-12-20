@@ -120,10 +120,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     }, currentChange = ::currentChange, awaitChange = ::awaitChange)
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
-            currentChange = ::currentChange, awaitChange = { after, timeout -> awaitChange(after, timeout) },
-            createDetail = { source, locate ->
-                createDynamicDetailTransaction(this, gestures, ocr, source, locate, currentChange = ::currentChange, awaitChange = ::awaitChange)
-            })
+            currentChange = ::currentChange, awaitChange = ::awaitChange, ocr = ocr)
         val initial = synchronized(nativeChange) {
             connected = true
             changeMarker

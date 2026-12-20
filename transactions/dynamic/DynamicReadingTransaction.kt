@@ -88,7 +88,7 @@ fun dynamicHomeScrollRegion(page: AccessibilityNodeInfo): Rect? {
 
 /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
 @Suppress("DEPRECATION")
-fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
+private fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
     val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     return try {
         val (list, viewport, outside) = homeList(page, owned) ?: return null
@@ -167,7 +167,7 @@ interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(departureConfirmed: (AccessibilityNodeInfo) -> Boolean): Result?
+    fun execute(departureConfirmed: (AccessibilityNodeInfo) -> Boolean = { false }): Result?
 }
 
 fun createDynamicDetailTransaction(
@@ -176,7 +176,7 @@ fun createDynamicDetailTransaction(
     ocr: com.freedom.ocr.OcrRecognition?,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
     // null = no entry target for this visit; empty = temporarily unavailable, await native change.
-    locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
+    locateRegions: (AccessibilityNodeInfo) -> List<Rect>? = { dynamicHomeEntryRegions(it, Random.Default) },
 
 
     currentChange: () -> Long,

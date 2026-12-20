@@ -112,6 +112,23 @@ fun GestureApi.swipeUp(service: AccessibilityService, page: AccessibilityNodeInf
             GestureExecutionContext(coordinates), description))
 }
 
+/** Use the existing physical double-tap intent and the same safety/result path as tap. */
+fun GestureApi.doubleTap(service: AccessibilityService, page: AccessibilityNodeInfo,
+                         target: Rect, description: String): GestureStatus {
+    if (target.isEmpty) {
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty target", service)
+        return GestureStatus.NOT_DISPATCHED
+    }
+    val coordinates = coordinates() ?: run {
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable", service)
+        return GestureStatus.NOT_DISPATCHED
+    }
+    val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
+    return perform(service, page, GestureIntentRequest(java.util.UUID.randomUUID().toString(),
+        GestureIntent.DoubleTap(rect, rect, 90L, kotlin.random.Random.nextLong(140L, 181L)),
+        GestureExecutionContext(coordinates), description))
+}
+
 fun GestureApi.submitDirect(service: AccessibilityService, page: AccessibilityNodeInfo,
                             request: GestureIntentRequest): GestureStatus =
     perform(service, page, request)
