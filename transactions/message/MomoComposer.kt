@@ -25,20 +25,13 @@ internal object MomoComposer {
 
     /** The caller owns the returned native editor. */
     fun resolveEditor(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val bounds = windowBounds(root) ?: return null
         val editors = root.findAccessibilityNodeInfosByViewId(EDITOR)
         var retained: AccessibilityNodeInfo? = null
         try {
             val editor = editors.singleOrNull() ?: return null
-            if (!usable(editor, root, bounds) || !editor.isEditable || editor.isPassword ||
-                editor.className?.toString() != "android.widget.EditText") return null
-            val parent = editor.parent ?: return null
-            try {
-                if (parent.viewIdResourceName != LAYOUT || !parent.isVisibleToUser ||
-                    !inside(parent.bounds(), editor.bounds())) return null
-                retained = editor
-                return editor
-            } finally { parent.recycle() }
+            if (!editor.isVisibleToUser || !editor.isEnabled || !editor.isEditable || editor.isPassword) return null
+            retained = editor
+            return editor
         } finally { editors.forEach { if (it !== retained) it.recycle() } }
     }
 
