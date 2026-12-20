@@ -395,26 +395,34 @@ internal class MessageTransactionImpl(
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val entered = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        MomoComposer.resolveEditor(page)?.let { editor ->
-                            try {
-                                RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
-                                input.enter(editor, text).also { result ->
-                                    val inputFact = "${result.status}; confirmed=${result.confirmedUtf16Length}" +
-                                        (result.detail?.let { "; detail=$it" } ?: "")
-                                    if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED) RuntimeLog.normal("文本输入", "输入结果", inputFact)
-                                    else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
-                                }
-                            } finally { editor.recycle() }
-                        }
+                    val inputPage = readRoot()
+                    val editor = inputPage?.takeIf { it.packageName?.toString() == MOMO && target.matches(it) }
+                        ?.let(MomoComposer::resolveEditor)
+                    if (editor == null) {
+                        if (!active()) throw InterruptedException()
+                        RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE", service)
+                        return@execution MessageResult(MessageOutcome.FAILED, "INPUT_CONTROL_UNAVAILABLE", confirmedCount)
                     }
+                    val entered = try {
+                        RuntimeLog.normal("消息", "输入目标", "输入控件已识别")
+                        input.enter(editor, text)
+                    } finally { editor.recycle() }
+                    val inputFact = "${entered.status}; confirmed=${entered.confirmedUtf16Length}" +
+                        (entered.detail?.let { "; detail=$it" } ?: "")
+                    if (entered.status == InputStatus.COMPLETE || entered.status == InputStatus.CANCELLED)
+                        RuntimeLog.normal("文本输入", "输入结果", inputFact)
+                    else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
-                    val button = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        MomoComposer.resolveSend(page)
+                    val ready = readRoot()
+                    val button = ready?.takeIf { it.packageName?.toString() == MOMO && target.matches(it) }
+                        ?.let(MomoComposer::resolveSend)
+                    if (ready == null || button == null) {
+                        if (!active()) throw InterruptedException()
+                        RuntimeLog.fault("消息", "发送目标", "SEND_CONTROL_UNAVAILABLE", service)
+                        return@execution MessageResult(MessageOutcome.FAILED, "SEND_CONTROL_UNAVAILABLE", confirmedCount)
                     }
-                    val ready = checkNotNull(currentRoot)
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: run {
                         RuntimeLog.fault("消息", "执行目标", "OUTGOING_NODE_ID_UNAVAILABLE", service)
