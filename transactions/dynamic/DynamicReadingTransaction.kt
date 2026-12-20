@@ -395,7 +395,6 @@ internal class DynamicReadingTransaction(
             report(reason, "FAULT")
             return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.FAILED, false, reason)
         }
-        if (interrupted()) throw InterruptedException()
         RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
         return DynamicDetailTransaction.Result(DynamicDetailTransaction.Result.Status.COMPLETED, true)
     }
