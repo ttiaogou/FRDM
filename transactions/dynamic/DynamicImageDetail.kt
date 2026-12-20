@@ -3,11 +3,12 @@ package com.freedom.transactions.dynamic
 import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result
 import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result.Status
 
-import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.visibleRegion
-import com.freedom.transactions.page.id
+import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.Entry
+import com.freedom.transactions.page.safeViewport
 import com.freedom.transactions.page.protectedText
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
@@ -40,33 +41,32 @@ private fun imagePosition(label: String): Pair<ImagePosition?, Int?> {
     return (if (current != null && total != null && current in 1..total) ImagePosition(current, total) else null) to total
 }
 
-private fun ReadingNodes.commentTotal() = named("include_feed_tv_comment")?.label()?.let {
+private fun PageTree.commentTotal() = find("include_feed_tv_comment")?.singleOrNull()?.label()?.let {
     if (it == "评论") 0 else it.toIntOrNull()?.takeIf { n -> n >= 0 }
 }
 
-internal fun ReadingNodes.readImageDetail(entered: Boolean = false): ReadingSurface? {
-    val pager = named("viewpager", "ViewPager")
-    val close = named("include_feed_img_close", "ImageView")?.safe(w)
-    val indexNode = named("include_feed_tv_index")
-    val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
-    if (indexNode != null || comment != null || (entered && close != null)) {
-        val (position, total) = imagePosition(indexNode?.label().orEmpty())
-        val info = named("image_info_view")
-        val top = named("include_feed_top", "FrameLayout")
-        val functions = named("include_feed_function_layout", "LinearLayout")
-        val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
-        val viewport = safeViewport(pager?.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w),
-            exclusions)
-        return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment, images = total)
-    }
+internal fun isImageDetail(root: AccessibilityNodeInfo): Boolean = PageTree.read(root)?.use { tree ->
+    (tree.find("include_feed_tv_index") ?: throw NodeUnavailable()).size == 1 ||
+        (tree.find("include_feed_comment_container") ?: throw NodeUnavailable()).singleOrNull { it.kind == "LinearLayout" }
+            ?.let(tree::usable) == true
+} ?: false
 
-    return null
-}
+private fun PageTree.imageBody(): List<ReadingTextSample> =
+    (find("include_feed_text") ?: throw NodeUnavailable()).singleOrNull()?.let { entry ->
+        entry.node.takeIf { it.visibleRegion() && !it.isEditable && !it.isPassword }?.bounds?.intersection(window)
+            ?.let { ReadingTextSample(it, entry.text()?.takeIf(String::isNotBlank)) }
+    }?.let { listOf(it) }.orEmpty()
 
-private fun ReadingSurface.imageCountUnknown() = images == null || images <= 0
-
-private fun ReadingSurface.atImageBoundary(direction: ImageDirection): Boolean =
-    images == 1 || position?.let { it.current == if (direction == ImageDirection.LEFT) it.total else 1 } == true
+private fun commentSamples(rows: Sequence<Entry>, region: Rect?, input: List<Rect>) = rows
+    .filter { it.id == "tv_comment_content" && it.kind == "TextView" && it.node.visibleRegion() &&
+        !it.node.isPassword && !it.node.isClickable && !it.node.isFocusable &&
+        it.node.actionList.none { action -> action.id == AccessibilityNodeInfo.ACTION_SET_TEXT } }
+    .mapNotNull { entry ->
+        val bounds = region?.intersection(entry.node.bounds) ?: return@mapNotNull null
+        if (input.any { it.intersection(bounds) != null } ||
+            entry.parents.any { it.protectedText() || it.viewIdResourceName == "$MOMO:id/feed_comment_input_layout" }) return@mapNotNull null
+        ReadingTextSample(bounds, entry.text()?.takeIf(String::isNotBlank))
+    }.distinctBy { it.bounds }.toList()
 
 private fun swipeImage(service: AccessibilityService, gestureTool: GestureApi,
                         page: AccessibilityNodeInfo, viewport: Rect, direction: ImageDirection): GestureStatus? {
@@ -135,18 +135,6 @@ internal fun executeImageDetail(
     }
 
     var imagePlan: com.freedom.reading.ImageReadingPlan? = null
-    fun readImage(root: AccessibilityNodeInfo, w: Rect): ReadingSurface? {
-        val nodes = ReadingNodes(root, w)
-        return try {
-            with(nodes) {
-                val surface = readImageDetail(entered = true) ?: return null
-                if (imagePlan != null || surface.imageCountUnknown()) surface else surface.copy(
-                    body = named("include_feed_text")?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty(),
-                    commentCount = commentTotal(), likes = named("include_feed_tv_like")?.label()?.toIntOrNull()?.takeIf { it >= 0 })
-            }
-        } catch (_: NodeUnavailable) { null }
-        finally { nodes.release() }
-    }
     var readComments = false
     var deadline = 0L
     var next = 0L
@@ -158,97 +146,83 @@ internal fun executeImageDetail(
         val page = service.rootInActiveWindow
         var released = false
         try {
-            if (page != null) {
-                if (page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
-                val w = activeBounds(page)
-                if (w != null && sourceMatches(page)) return scopeLeft(true)
-                val surface = w?.let { readImage(page, it) }
-                if (surface != null) {
-                    val unknown = surface.imageCountUnknown()
+            if (page != null && page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
+            val tree = page?.let { PageTree.read(it) }
+            if (page != null && tree != null) try {
+                if (sourceMatches(page)) return scopeLeft(true)
+                val index = (tree.find("include_feed_tv_index") ?: throw NodeUnavailable()).singleOrNull()
+                val close = (tree.find("include_feed_img_close") ?: throw NodeUnavailable()).singleOrNull { it.kind == "ImageView" }
+                    ?.takeIf(tree::usable)?.node?.bounds
+                val comment = (tree.find("include_feed_comment_container") ?: throw NodeUnavailable()).singleOrNull { it.kind == "LinearLayout" }
+                    ?.takeIf(tree::usable)?.node?.bounds
+                if (index != null || close != null || comment != null) {
+                    val (position, total) = imagePosition(index?.label().orEmpty())
+                    val unknown = total == null || total <= 0
                     if (!unknown && imagePlan == null) {
-                        val native = DynamicText.nativeCounts(surface.body, surface.comments)
-                        val facts = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
+                        val body = tree.imageBody()
+                        val native = DynamicText.nativeCounts(body, emptyList())
+                        val facts = ReadingContent(native.first, native.second, total, tree.commentTotal(),
+                            tree.find("include_feed_tv_like")?.singleOrNull()?.label()?.toIntOrNull()?.takeIf { it >= 0 })
                         val richness = ReadingPolicy.assess(facts)
                         val started = clock()
-                        val plan = ReadingPolicy.imagePlan(surface.images, surface.position, random) ?: return fault("DYNAMIC_EXECUTION_UNCONFIRMED")
+                        val plan = ReadingPolicy.imagePlan(total, position, random) ?: return fault("DYNAMIC_EXECUTION_UNCONFIRMED")
                         deadline = started + plan.totalMs
                         next = started + plan.totalMs / plan.targetImages
                         readComments = richness.readComments
-                        RuntimeLog.normal("动态详情", "阅读计划", "kind=IMAGE; budgetMs=${plan.totalMs}; planned=${plan.targetImages - 1}; direction=${plan.direction}; position=${surface.position}")
-                        val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
+                        RuntimeLog.normal("动态详情", "阅读计划", "kind=IMAGE; budgetMs=${plan.totalMs}; planned=${plan.targetImages - 1}; direction=${plan.direction}; position=$position")
+                        val maximum = DynamicText.maximumCounts(body, emptyList(), native)
                         if (richness.readComments != ReadingPolicy.assess(facts.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second)).readComments) {
-                            val counts = text.captureCounts(service, page, surface, native, deadline, clock) { root -> activeBounds(root)?.let { readImage(root, it) } }
+                            val counts = text.captureCounts(service, page, body, emptyList(), native, deadline, clock) { root ->
+                                try { PageTree.read(root)?.use { actual ->
+                                    val actualIndex = actual.find("include_feed_tv_index")?.singleOrNull()
+                                    actualIndex != null && imagePosition(actualIndex.label()).first == position && actual.imageBody() == body
+                                } == true } catch (_: NodeUnavailable) { false }
+                            }
                             if (clock() < deadline) readComments = readComments || ReadingPolicy.assess(facts.copy(bodyCharacters = counts.first, commentCharacters = counts.second)).readComments
                         }
                         imagePlan = plan
                         continue
-                    }
-                    val plan = imagePlan
-                    if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
-                    if (unknown || plan == null || completed >= plan.targetImages - 1 || surface.atImageBoundary(plan.direction)) {
-                        val comment = surface.commentControl.takeIf { !unknown && readComments }
-                        if (comment != null) {
-                            val status = gestureTool.tap(service, page, comment)
-                            if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
-                            break
-                        }
-                        surface.close?.let { close ->
-                            val status = gestureTool.tap(service, page, close)
-                            if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
-                            page.recycle()
-                            released = true
+                    } else {
+                        val plan = imagePlan
+                        if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
+                        if (unknown || plan == null || completed >= plan.targetImages - 1 || total == 1 ||
+                            position?.let { it.current == if (plan.direction == ImageDirection.LEFT) it.total else 1 } == true) {
+                            if (!unknown && readComments && comment != null) {
+                                val status = gestureTool.tap(service, page, comment)
+                                if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
+                                break
+                            }
+                            if (close != null) {
+                                val status = gestureTool.tap(service, page, close)
+                                if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
+                                tree.close(); page.recycle(); released = true
                             return confirmReturn()
+                            }
+                        } else {
+                            val pager = (tree.find("viewpager") ?: throw NodeUnavailable()).singleOrNull { it.kind == "ViewPager" }
+                                ?.node?.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(tree.window)
+                            val obstacles = listOf("include_feed_top" to "FrameLayout", "image_info_view" to null, "include_feed_function_layout" to "LinearLayout")
+                                .mapNotNull { (id, kind) -> (tree.find(id) ?: throw NodeUnavailable()).singleOrNull { kind == null || it.kind == kind }
+                                    ?.node?.takeIf { it.visibleRegion() }?.bounds }
+                            val viewport = safeViewport(pager, obstacles)
+                            if (viewport != null) {
+                                val now = clock()
+                                next = now + (deadline - now).coerceAtLeast(0L) / (plan.targetImages - 1 - completed)
+                                val status = swipeImage(service, gestureTool, page, viewport, plan.direction) ?: return fault("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
+                                if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_HORIZONTAL_" + status.name)
+                                completed++
+                                RuntimeLog.normal("动态详情", "动作推进", "direction=${plan.direction}; completed=$completed; planned=${plan.targetImages - 1}")
+                                continue
+                            }
                         }
-                    } else if (surface.viewport != null) {
-                        val now = clock()
-                        next = now + (deadline - now).coerceAtLeast(0L) / (plan.targetImages - 1 - completed)
-                        val status = swipeImage(service, gestureTool, page, surface.viewport, plan.direction)
-                            ?: return fault("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
-                        if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_HORIZONTAL_" + status.name)
-                        completed++
-                        RuntimeLog.normal("动态详情", "动作推进", "direction=${plan.direction}; completed=$completed; planned=${plan.targetImages - 1}")
-                        continue
                     }
-                } else if (w != null && (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)) return scopeLeft(false)
-            }
-        } finally { if (!released) page?.recycle() }
+                } else if (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) return scopeLeft(false)
+            } finally { if (!released) tree.close() }
+        } catch (_: NodeUnavailable) { } finally { if (!released) page?.recycle() }
         if (!waitForChange(observed, "READING_NODE_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
     }
 
     var plan: com.freedom.reading.ReadingPlan? = null
-    fun readCommentFacts(root: AccessibilityNodeInfo, w: Rect): ReadingSurface? {
-        val nodes = ReadingNodes(root, w)
-        return with(nodes) {
-            try {
-                val list = named("list_view_feed_comment", "RecyclerView") ?: return null
-                val input = find("feed_comment_input_layout").filter { it.visibleRegion() }.map { it.bounds }
-                val region = safeViewport(list.takeIf { it.visibleRegion() }?.bounds?.intersection(w), input)
-                val close = named("include_feed_img_close", "ImageView")?.safe(w)
-                val viewport = region.takeIf { list.isEnabled }
-                val end = list.visibleRegion() && list.isEnabled && list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
-                fun terminal(node: AccessibilityNodeInfo) = node.visibleRegion() && node.label() in setOf("没有更多评论了", "暂无评论")
-                if (plan != null) return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, viewport, end || list.walk().any(::terminal))
-                val rows = list.walk().toList()
-                val samples = rows.asSequence()
-                    .filter { it.id("tv_comment_content") && it.kind("TextView") && it.visibleRegion() &&
-                        !it.isPassword && !it.isClickable && !it.isFocusable &&
-                        it.actionList.none { action -> action.id == AccessibilityNodeInfo.ACTION_SET_TEXT } }
-                    .mapNotNull { node ->
-                        val bounds = region?.intersection(node.bounds) ?: return@mapNotNull null
-                        if (input.any { it.intersection(bounds) != null } ||
-                            path(node).dropLast(1).any { it.protectedText() || it.id("feed_comment_input_layout") }) return@mapNotNull null
-                        ReadingTextSample(bounds, safeText(node)?.takeIf { it.isNotBlank() })
-                    }.distinctBy { it.bounds }.toList()
-                val count = rows.firstNotNullOfOrNull { commentCount(it.label()) }
-                    ?: commentTotal()
-                val (position, total) = imagePosition(named("include_feed_tv_index")?.label().orEmpty())
-                val likes = named("include_feed_tv_like")?.label()?.toIntOrNull()?.takeIf { it >= 0 }
-                ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, viewport, end || rows.any(::terminal), position, comments = samples,
-                    images = total, commentCount = count, likes = likes, progress = projection(rows, region))
-            } catch (_: NodeUnavailable) { null }
-            finally { release() }
-        }
-    }
     var started = 0L
     var commentNext = 0L
     var swipes = 0
@@ -259,27 +233,43 @@ internal fun executeImageDetail(
         val page = service.rootInActiveWindow
         var released = false
         try {
-            if (page != null) {
-                if (page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
-                val w = activeBounds(page)
-                if (w != null && sourceMatches(page)) return scopeLeft(true)
-                val surface = w?.let { readCommentFacts(page, it) }
-                if (surface != null) {
+            if (page != null && page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
+            val tree = page?.let { PageTree.read(it) }
+            if (page != null && tree != null) try {
+                if (sourceMatches(page)) return scopeLeft(true)
+                val list = (tree.find("list_view_feed_comment") ?: throw NodeUnavailable()).singleOrNull { it.kind == "RecyclerView" }
+                if (list != null) {
+                    val input = (tree.find("feed_comment_input_layout") ?: throw NodeUnavailable()).filter { it.node.visibleRegion() }.map { it.node.bounds }
+                    val region = safeViewport(list.node.takeIf { it.visibleRegion() }?.bounds?.intersection(tree.window), input)
+                    fun terminal(entry: Entry) = entry.node.visibleRegion() && entry.label() in setOf("没有更多评论了", "暂无评论")
+                    val end = list.node.visibleRegion() && list.node.isEnabled && list.node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
                     if (plan == null) {
-                        val native = DynamicText.nativeCounts(surface.body, surface.comments)
-                        val facts = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
+                        val rows = tree.walk(list).toList()
+                        val samples = commentSamples(rows.asSequence(), region, input)
+                        val native = DynamicText.nativeCounts(emptyList(), samples)
+                        val (position, total) = imagePosition(tree.find("include_feed_tv_index")?.singleOrNull()?.label().orEmpty())
+                        val facts = ReadingContent(native.first, native.second, total, rows.firstNotNullOfOrNull { commentCount(it.label()) } ?: tree.commentTotal(),
+                            tree.find("include_feed_tv_like")?.singleOrNull()?.label()?.toIntOrNull()?.takeIf { it >= 0 })
                         val richness = ReadingPolicy.assess(facts)
                         started = clock()
                         var initial = ReadingPolicy.verticalPlan(richness, random)
                         RuntimeLog.normal("动态详情", "阅读计划", "kind=IMAGE_COMMENTS; budgetMs=${initial.totalMs}; planned=${initial.swipeCount}")
-                        val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
+                        val maximum = DynamicText.maximumCounts(emptyList(), samples, native)
                         if (richness.tier == Richness.RICH && ReadingPolicy.assess(facts.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second)).tier == Richness.VERY_RICH) {
-                            val counts = text.captureCounts(service, page, surface, native, started + initial.totalMs, clock) { root -> activeBounds(root)?.let { readCommentFacts(root, it) } }
+                            val counts = text.captureCounts(service, page, emptyList(), samples, native, started + initial.totalMs, clock) { root ->
+                                try { PageTree.read(root)?.use { actual ->
+                                    val actualList = actual.find("list_view_feed_comment")?.singleOrNull { it.kind == "RecyclerView" } ?: return@use false
+                                    val actualInput = actual.find("feed_comment_input_layout")?.filter { it.node.visibleRegion() }?.map { it.node.bounds } ?: return@use false
+                                    val actualRegion = safeViewport(actualList.node.takeIf { it.visibleRegion() }?.bounds?.intersection(actual.window), actualInput)
+                                    imagePosition(actual.find("include_feed_tv_index")?.singleOrNull()?.label().orEmpty()).first == position &&
+                                        commentSamples(actual.walk(actualList), actualRegion, actualInput) == samples
+                                } == true } catch (_: NodeUnavailable) { false }
+                            }
                             val richer = ReadingPolicy.assess(facts.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
                             val elapsed = clock() - started
                             if (elapsed < initial.totalMs && richer.tier > richness.tier) {
                                 val extension = ReadingPolicy.extendVerticalPlan(richer, initial.totalMs, elapsed, 0, initial.swipeCount, random)
-                                initial = if (surface.bottom) extension.copy(swipeCount = 0) else extension
+                                initial = if (end || rows.any(::terminal)) extension.copy(swipeCount = 0) else extension
                             }
                         }
                         plan = initial
@@ -288,27 +278,27 @@ internal fun executeImageDetail(
                     }
                     val actual = requireNotNull(plan)
                     if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
-                    val end = started + actual.totalMs
-                    if (surface.bottom || swipes >= actual.swipeCount) {
-                        surface.close?.let { close ->
+                    if (swipes >= actual.swipeCount || end || tree.walk(list).any(::terminal)) {
+                        val close = (tree.find("include_feed_img_close") ?: throw NodeUnavailable()).singleOrNull { it.kind == "ImageView" }
+                            ?.takeIf(tree::usable)?.node?.bounds
+                        if (close != null) {
                             val status = gestureTool.tap(service, page, close)
                             if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_RETURN_" + status.name)
-                            page.recycle()
-                            released = true
-                            return confirmReturn()
+                            tree.close(); page.recycle(); released = true
+                                return confirmReturn()
                         }
-                    } else if (surface.viewport != null) {
+                    } else if (region != null && list.node.isEnabled) {
                         val now = clock()
-                        commentNext = now + (end - now).coerceAtLeast(0L) / (actual.swipeCount - swipes)
-                        val status = gestureTool.swipeUp(service, page, surface.viewport, "dynamic-vertical")
+                        commentNext = now + (started + actual.totalMs - now).coerceAtLeast(0L) / (actual.swipeCount - swipes)
+                        val status = gestureTool.swipeUp(service, page, region, "dynamic-vertical")
                         if (status != GestureStatus.COMPLETED) return Result(Status.UNKNOWN, false, "DYNAMIC_VERTICAL_" + status.name)
                         swipes++
                         RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$swipes; planned=${actual.swipeCount}")
                         continue
                     }
-                } else if (w != null && (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)) return scopeLeft(false)
-            }
-        } finally { if (!released) page?.recycle() }
+                } else if (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true) return scopeLeft(false)
+            } finally { if (!released) tree.close() }
+        } catch (_: NodeUnavailable) { } finally { if (!released) page?.recycle() }
         if (!waitForChange(observed, "READING_NODE_UNAVAILABLE")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
     }
     return Result(Status.CANCELLED, false, "INTERRUPTED")

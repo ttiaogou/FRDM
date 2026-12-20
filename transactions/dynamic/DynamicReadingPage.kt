@@ -10,7 +10,7 @@ import com.freedom.transactions.page.NodeUnavailable
 import android.graphics.Rect
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
-import com.freedom.transactions.page.subtract
+import com.freedom.transactions.page.safeViewport
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.visibleRegion
@@ -19,7 +19,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 
 internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO }
-internal data class ReadingTextSample(val bounds: Rect, val text: String?)
 
 internal data class ReadingSurface(
     val kind: ReadingKind,
@@ -39,13 +38,6 @@ internal data class ReadingSurface(
 internal fun AccessibilityNodeInfo.safe(w: Rect) = bounds.let { b ->
     b.takeIf { it.valid() && w.contains(it) && isVisibleToUser && isEnabled && !isEditable && !isPassword }
 }
-private fun area(b: Rect) = (b.right - b.left).toLong() * (b.bottom - b.top)
-internal fun safeViewport(bounds: Rect?, exclusions: List<Rect>): Rect? =
-    bounds?.let { initial ->
-        exclusions.fold(listOf(initial)) { regions, obstacle -> regions.flatMap { it.subtract(obstacle) } }
-            .filter { it.right - it.left > 2 && it.bottom - it.top > 2 }.maxByOrNull(::area)
-    }
-
 internal object DynamicReadingPage {
     private val digits = Regex("""^\d+$""")
 
@@ -76,7 +68,7 @@ internal object DynamicReadingPage {
                     else ReadingSurface(ReadingKind.VIDEO, close, null)
             }
 
-            if (entered == null) readImageDetail()?.let { return it }
+            if (entered == null && isImageDetail(root)) return ReadingSurface(ReadingKind.IMAGE, null, null)
 
             // Ordinary detail has no stable resource ID: locate a FrameLayout with a
             // header holder and sibling list. List contents cannot identify the outer page.
@@ -226,6 +218,3 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
         find(id, scope).singleOrNull { kind == null || it.kind(kind) }
     fun release() { owned.forEach { if (it !== root) it.recycle() } }
 }
-
-private val countLabel = Regex("""^全部评论[(（](\d+)[)）]$""")
-internal fun commentCount(value: String): Int? = countLabel.matchEntire(value)?.groupValues?.get(1)?.toIntOrNull()

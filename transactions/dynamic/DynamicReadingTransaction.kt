@@ -239,8 +239,10 @@ internal class DynamicReadingTransaction(
                         val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
                         val upper = ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
                         if (richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH) {
-                            val counts = text.captureCounts(service, page, surface, native, deadline, clock) {
-                                DynamicReadingPage.read(it, surface.kind)
+                            val counts = text.captureCounts(service, page, surface.body, surface.comments, native, deadline, clock) {
+                                val actual = DynamicReadingPage.read(it, surface.kind)
+                                actual != null && actual.kind == surface.kind && actual.position == surface.position &&
+                                    actual.body == surface.body && actual.comments == surface.comments && actual.progress == surface.progress
                             }
                             val richer = ReadingPolicy.assess(content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
                             val elapsed = clock() - started

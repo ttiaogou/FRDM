@@ -267,3 +267,10 @@ fun homeList(page: AccessibilityNodeInfo, owned: MutableSet<AccessibilityNodeInf
     val outside = overlappingControls(page, list, viewport) ?: return null
     return Triple(list, viewport, outside)
 }
+
+private fun area(b: Rect) = (b.right - b.left).toLong() * (b.bottom - b.top)
+fun safeViewport(bounds: Rect?, exclusions: List<Rect>): Rect? =
+    bounds?.let { initial ->
+        exclusions.fold(listOf(initial)) { regions, obstacle -> regions.flatMap { it.subtract(obstacle) } }
+            .filter { it.right - it.left > 2 && it.bottom - it.top > 2 }.maxByOrNull(::area)
+    }

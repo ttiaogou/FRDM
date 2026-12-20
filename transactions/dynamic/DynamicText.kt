@@ -12,6 +12,8 @@ import android.os.SystemClock
 import com.freedom.ocr.ContentSemantics
 import com.freedom.ocr.OcrRecognition
 
+internal data class ReadingTextSample(val bounds: Rect, val text: String?)
+
 /** Text acquisition and interpretation; callers own reading decisions. */
 internal class DynamicText(
     private val ocr: OcrRecognition? = null,
@@ -21,9 +23,10 @@ internal class DynamicText(
 
     @Suppress("DEPRECATION")
     internal fun captureCounts(
-        service: AccessibilityService, page: AccessibilityNodeInfo, surface: ReadingSurface,
+        service: AccessibilityService, page: AccessibilityNodeInfo,
+        body: List<ReadingTextSample>, comments: List<ReadingTextSample>,
         native: Pair<Int?, Int?>, deadline: Long, clock: () -> Long,
-        read: (AccessibilityNodeInfo) -> ReadingSurface?
+        contentMatches: (AccessibilityNodeInfo) -> Boolean
     ): Pair<Int?, Int?> {
         fun current() = !Thread.currentThread().isInterrupted && clock() < deadline
         if (!current()) return native
@@ -37,9 +40,7 @@ internal class DynamicText(
             if (!current()) false else {
                 val root = service.rootInActiveWindow
                 if (root == null) false else try {
-                    val actual = if (root.windowId == windowId && activeBounds(root) == bounds) read(root) else null
-                    actual != null && actual.kind == surface.kind && actual.position == surface.position &&
-                        actual.body == surface.body && actual.comments == surface.comments && actual.progress == surface.progress
+                    root.windowId == windowId && activeBounds(root) == bounds && contentMatches(root)
                 } finally { root.recycle() }
             }
         }, { minOf(2_000L, (deadline - clock()).coerceAtLeast(0L)) },
@@ -47,7 +48,7 @@ internal class DynamicText(
                 if (current()) RuntimeLog.fault("动态详情", "事务结果", "DYNAMIC_CAPTURE_PLATFORM_ERROR", service)
                 native
             }) { bitmap, source, _ ->
-                count(bitmap, source, surface.body, surface.comments,
+                count(bitmap, source, body, comments,
                     elapsedMs() + (deadline - clock()).coerceAtLeast(0L), native, ::current)
             }
         if (!current()) return native
@@ -135,3 +136,6 @@ internal class DynamicText(
             .filter { Character.isLetterOrDigit(it) }.count().toInt()
     }
 }
+
+private val countLabel = Regex("""^全部评论[(（](\d+)[)）]$""")
+internal fun commentCount(value: String): Int? = countLabel.matchEntire(value)?.groupValues?.get(1)?.toIntOrNull()
