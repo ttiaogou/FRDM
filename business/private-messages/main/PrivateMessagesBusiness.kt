@@ -296,10 +296,7 @@ class PrivateMessagesBusiness(
         // The selected immutable row identity is bound to this direct child invocation.
         // Do not read the mutable traversal from the gesture dispatch thread.
         return inbox.rows.singleOrNull { it.hint == current.hint }
-            ?.takeIf {
-                it.full && it.target != null &&
-                    (current.historical || it.badge.status == Unread.UNREAD)
-            }
+            ?.takeIf { it.target != null }
     }
 
     private fun processVisit(inbox: Inbox, selected: SessionSelection): Boolean {
