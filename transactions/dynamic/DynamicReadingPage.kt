@@ -52,17 +52,19 @@ internal object DynamicReadingPage {
     private val digits = Regex("""^\d+$""")
 
     @Suppress("DEPRECATION")
-    fun read(root: AccessibilityNodeInfo): ReadingSurface? {
+    fun read(root: AccessibilityNodeInfo, entered: ReadingKind? = null, facts: Boolean = true): ReadingSurface? {
         val w = activeBounds(root) ?: return null
         val nodes = ReadingNodes(root, w)
         return with(nodes) {
         try {
             // A selected feed is not a detail. Find only the required page anchors.
-            if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
+            if (entered == null && find("home_page_layout").any { it.kind("ViewGroup") }) return null
+            if (entered == ReadingKind.IMAGE || entered == ReadingKind.IMAGE_COMMENTS)
+                return readImageDetail(entered = true, facts = facts)
 
-            val media = named("lua_global_media_view", "RelativeLayout")
-            if (media != null && media.children().any { it.kind("View") } &&
-                path(media).dropLast(1).any { it.kind("ViewPager") }) {
+            val media = if (entered == null) named("lua_global_media_view", "RelativeLayout") else null
+            if (entered == ReadingKind.VIDEO || (media != null && media.children().any { it.kind("View") } &&
+                path(media).dropLast(1).any { it.kind("ViewPager") })) {
                 // Search the known title, then only its actual ancestor chain.
                 val toolbars = find("tab_title_lua").flatMap { title ->
                     val path = path(title)
@@ -77,7 +79,7 @@ internal object DynamicReadingPage {
                 return ReadingSurface(ReadingKind.VIDEO, close, null)
             }
 
-            readImageDetail()?.let { return it }
+            if (entered == null) readImageDetail()?.let { return it }
 
             // Ordinary detail has no stable resource ID: locate a FrameLayout with a
             // header holder and sibling list. List contents cannot identify the outer page.
@@ -85,8 +87,9 @@ internal object DynamicReadingPage {
             fun header(n: AccessibilityNodeInfo): Boolean =
                 n.kind("ViewGroup") && n.children().size >= 3 &&
                     n.children()[0].kind("ImageView") && n.children()[1].kind("FrameLayout") &&
-                    n.children()[1].walk().any { it.kind("ImageView") } &&
-                    n.children()[2].kind("ViewGroup") && n.children()[2].walk().any { it.kind("TextView") }
+                    n.children()[2].kind("ViewGroup") &&
+                    (entered != null || (n.children()[1].walk().any { it.kind("ImageView") } &&
+                        n.children()[2].walk().any { it.kind("TextView") }))
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
             var matchedScreen: AccessibilityNodeInfo? = null
             for (container in root.walk { !it.kind("RecyclerView") }) {
@@ -121,6 +124,8 @@ internal object DynamicReadingPage {
                     .takeIf(Rect::valid)
             }
             val viewport = safeViewport(readingArea.takeIf { list.isEnabled }, outside)
+            if (!facts) return ReadingSurface(ReadingKind.ORDINARY, header.children().first().safe(w), viewport,
+                terminal != null)
             val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
                 ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
             val post = listNodes.asSequence().drop(1).firstOrNull { n ->

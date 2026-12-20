@@ -230,9 +230,9 @@ internal class DynamicReadingTransaction(
                         continue
                     }
                     if (sourceMatches(page)) return detailScopeLeft(true)
-                    val surface = DynamicReadingPage.read(page)
-                    if (surface == null || surface.kind != entered) {
-                        if (surface != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
+                    val surface = DynamicReadingPage.read(page, entered, facts = facts == null)
+                    if (surface == null) {
+                        if (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
                             return detailScopeLeft(false)
                         if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
@@ -361,15 +361,11 @@ private fun awaitDetailPage(
                 if (page.packageName?.toString()?.let { it != MOMO } == true) return detailScopeLeft(false)
                 if (activeBounds(page) != null) {
                     val atSource = sourceMatches(page)
-                    val surface = if (atSource) null else DynamicReadingPage.read(page)
+                    // Only entry classifies the detail. Return consumes the actual source fact.
+                    val surface = if (!atSource && entered == null) DynamicReadingPage.read(page) else null
                     if (accept(atSource, surface)) return null
-                    if (atSource) {
-                        if (entered != null) return detailScopeLeft(true)
-                    } else {
-                        val owned = surface != null && surface.kind == entered
-                        if (surface != null && entered != null && !owned) return detailScopeLeft(false)
-                        if (!owned && (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)) return detailScopeLeft(false)
-                    }
+                    if (!atSource && (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true))
+                        return detailScopeLeft(false)
                 }
             }
         } finally { page?.recycle() }
@@ -436,7 +432,7 @@ internal fun startDetailAuxiliary(
         return try {
             if (root.windowId != windowId || activeBounds(root) != windowBounds) false
             else {
-                val actual = DynamicReadingPage.read(root)
+                val actual = DynamicReadingPage.read(root, surface.kind)
                 actual != null && actual.kind == surface.kind && actual.position == surface.position &&
                     actual.body == surface.body && actual.comments == surface.comments &&
                     actual.progress == surface.progress

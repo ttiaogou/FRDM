@@ -33,18 +33,18 @@ import kotlin.random.Random
 
 private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 
-internal fun ReadingNodes.readImageDetail(): ReadingSurface? {
+internal fun ReadingNodes.readImageDetail(entered: Boolean = false, facts: Boolean = true): ReadingSurface? {
     val pager = named("viewpager", "ViewPager")
-    if (pager != null && find("imagebrowser_iv_switcher", pager).any {
+    val close = named("include_feed_img_close", "ImageView")?.safe(w)
+    if (if (entered) pager != null || close != null else pager != null && find("imagebrowser_iv_switcher", pager).any {
             it.kind("ViewSwitcher") && it.children().any { child -> child.kind("ImageView") }
         }) {
-        val close = named("include_feed_img_close", "ImageView")?.safe(w)
         // Only these image labels supply index/count facts. Other text
         // does not decide the image identity, close control or viewport.
         val indexNode = named("include_feed_tv_index")
-        val countNode = named("include_feed_tv_comment")
-        val likeNode = named("include_feed_tv_like")
-        val bodyNode = named("include_feed_text")
+        val countNode = if (facts) named("include_feed_tv_comment") else null
+        val likeNode = if (facts) named("include_feed_tv_like") else null
+        val bodyNode = if (facts) named("include_feed_text") else null
         val match = imageIndex.matchEntire(indexNode?.label().orEmpty())
         val current = match?.groupValues?.get(1)?.toIntOrNull()
         val total = match?.groupValues?.get(2)?.toIntOrNull()
@@ -64,6 +64,9 @@ internal fun ReadingNodes.readImageDetail(): ReadingSurface? {
             val readingRegion = safeViewport(list?.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.intersection(overlay.bounds),
                 listOfNotNull(input?.bounds))
             val region = readingRegion.takeIf { list?.isEnabled == true }
+            val end = listNodes.any { it.visibleRegion() && it.label() in setOf("没有更多评论了", "暂无评论") } ||
+                (list?.visibleRegion() == true && list.isEnabled && list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
+            if (!facts) return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region, end, position, images = total)
             // The platform can mark rendered comment TextViews isEditable. Only the
             // confirmed comment row's body qualifies for a read-only visual sample.
             // Actual input fields and protected native text remain excluded.
@@ -82,17 +85,16 @@ internal fun ReadingNodes.readImageDetail(): ReadingSurface? {
                 if (input.bounds.intersection(bounds) != null) return@mapNotNull null
                 ReadingTextSample(bounds, safeText(node)?.takeIf { !node.isEditable && it.isNotBlank() })
             }.distinctBy { it.bounds }
-            val end = listNodes.any { it.visibleRegion() && it.label() in setOf("没有更多评论了", "暂无评论") }
             val headerCount = listNodes.firstNotNullOfOrNull { commentCount(it.label()) }
             return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region,
-                end || (list?.visibleRegion() == true && list.isEnabled && list.actionList.none { action -> action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }), position,
+                end, position,
                 comments = commentSamples, images = total, commentCount = headerCount ?: count,
                 likes = like, progress = projection(listNodes, readingRegion))
         }
         val top = named("include_feed_top", "FrameLayout")
         val functions = named("include_feed_function_layout", "LinearLayout")
         val exclusions = listOfNotNull(top, info, functions).filter { it.visibleRegion() }.map { it.bounds }
-        val viewport = safeViewport(pager.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w),
+        val viewport = safeViewport(pager?.takeIf { it.visibleRegion() && it.isEnabled }?.bounds?.intersection(w),
             exclusions)
         val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersection(w)) }.orEmpty()
         val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
@@ -102,8 +104,6 @@ internal fun ReadingNodes.readImageDetail(): ReadingSurface? {
 
     return null
 }
-
-private fun isImageDetail(kind: ReadingKind) = kind == ReadingKind.IMAGE || kind == ReadingKind.IMAGE_COMMENTS
 
 private fun ReadingSurface.imageCountUnknown() = images == null || images <= 0
 
@@ -172,10 +172,9 @@ internal fun executeImageDetail(
                             RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_CONFIRMED")
                             return Result(Status.COMPLETED, true)
                         }
-                        val actual = DynamicReadingPage.read(root)
-                        if (comments && actual?.kind == ReadingKind.IMAGE_COMMENTS) return null
-                        if (actual != null && !isImageDetail(actual.kind)) return scopeLeft(false)
-                        if (actual == null && (selectedMainTab(root) != null || departureConfirmed?.invoke(root) == true))
+                        if (comments && DynamicReadingPage.read(root, ReadingKind.IMAGE, facts = false)?.kind == ReadingKind.IMAGE_COMMENTS)
+                            return null
+                        if (selectedMainTab(root) != null || departureConfirmed?.invoke(root) == true)
                             return scopeLeft(false)
                     }
                 }
@@ -227,9 +226,9 @@ internal fun executeImageDetail(
                         continue
                     }
                     if (sourceMatches(page)) return scopeLeft(true)
-                    val surface = DynamicReadingPage.read(page)
-                    if (surface == null || !isImageDetail(surface.kind)) {
-                        if (surface != null || selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
+                    val surface = DynamicReadingPage.read(page, kind, facts = content == null)
+                    if (surface == null) {
+                        if (selectedMainTab(page) != null || departureConfirmed?.invoke(page) == true)
                             return scopeLeft(false)
                         if (!waitFor("DETAIL_SURFACE_UNCONFIRMED")) return Result(Status.CANCELLED, false, "WAIT_ENDED")
                         continue
