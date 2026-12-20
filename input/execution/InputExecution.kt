@@ -8,12 +8,23 @@ import com.freedom.input.api.InputStatus
 import com.freedom.input.api.InputWriteFailure
 import java.text.BreakIterator
 import java.util.Locale
+import java.util.concurrent.locks.LockSupport
 import java.util.regex.Pattern
 import kotlin.random.Random
 
 /** Single bounded input invocation. Only this tool writes segments and confirms the final text. */
 internal class InputExecution(
-    private val pause: (Long) -> Unit = { Thread.sleep(it) },
+    private val pause: (Long) -> Unit = { delay ->
+        // Diagnostic A/B: retain the synchronous caller and the original dwell;
+        // use timed parking rather than Thread.sleep. Spurious returns cannot shorten it.
+        val deadline = System.nanoTime() + delay * 1_000_000L
+        while (true) {
+            if (Thread.interrupted()) throw InterruptedException()
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0L) break
+            LockSupport.parkNanos(remaining)
+        }
+    },
     private val chooseChunk: (List<Int>) -> Int = { it.random() }
 ) {
 

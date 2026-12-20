@@ -443,6 +443,13 @@ class ConversationData internal constructor(
                             prefix.size != fresh || !prefix.zip(current.take(fresh)).all { (a, b) -> exact(a, b) }
                         }
             }
+            // A fresh intake after a visible outgoing boundary is independent of
+            // unrelated older tasks. Do not manufacture identities for an ambiguous
+            // occurrence or change any old task/receipt.
+            val independentFreshRange = replyRequested && replyTaskId != null &&
+                scopedTasks.none { it.request.taskId == replyTaskId } &&
+                requested.isNotEmpty() && requested.any { it.qualifiedText() != null } &&
+                current.take(rangeStart).any { it.direction == Direction.OUTGOING }
             val mapped = when {
                 overlap != null -> {
                     val (old, fresh, count) = overlap
@@ -455,16 +462,23 @@ class ConversationData internal constructor(
                 }
                 history.isEmpty() && (!replyRequested || scopedTasks.isEmpty()) ->
                     current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-                replyRequested && pending.isEmpty() && !liveTask -> {
-                    // Reuse the detached-chain path when chat memory cannot align.
-                    // Matching a reserved revision is ambiguity, not proof of the same occurrence.
-                    // Do not create a new identity while that actual task association is unproved.
+                replyRequested && (pending.isEmpty() && !liveTask || independentFreshRange) -> {
+                    // Retain disconnected historical rows and task reservations.
+                    // A matching pending/reserved body is not proof of a new occurrence.
+                    val protectedIds = reservedIds + pending
+                    val protectedRows = history.filter { it.stableMessageId in protectedIds }
                     val conflict = current.indexOfLast { row ->
-                        history.any { it.stableMessageId in reservedIds && exact(it, row) } ||
-                            row.direction == Direction.INCOMING && reserved.any { it.revision == row.contentRevision }
+                        protectedRows.any { previous ->
+                            exact(previous, row) ||
+                                row.direction == Direction.INCOMING &&
+                                previous.direction == Direction.INCOMING &&
+                                (previous.contentRevision == row.contentRevision ||
+                                    previous.qualifiedText()?.let { it == row.qualifiedText() } == true)
+                        } || row.direction == Direction.INCOMING && reserved.any { it.revision == row.contentRevision }
                     }
                     val detached = current.drop(conflict + 1)
                     if (conflict >= rangeStart || detached.isEmpty()) {
+                        if (pending.isNotEmpty() || liveTask) return@synchronized null
                         // Accept current facts even when a durable task association is ambiguous.
                         // No new IDs, pending obligations or send baseline may be invented.
                         return@synchronized project { LatestObservation(current, lazyOf(emptyList()), history.isNotEmpty()) }

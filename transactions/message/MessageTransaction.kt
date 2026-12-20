@@ -304,12 +304,12 @@ internal class MessageTransactionImpl(
                 val initial = if (existing != null && (existing.state != TaskState.PENDING ||
                     existing.safetyTerminal || existing.segments.isNotEmpty())) null else {
                     val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
-                    val observed = page?.let(::observeMessages)?.takeIf {
-                        it.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
-                    }
-                    if (observed == null) {
+                    val observed = page?.let(::observeMessages)
+                    if (observed == null || observed.status !in setOf(
+                            ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)) {
                         if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
+                        RuntimeLog.fault("消息", "采集未完成",
+                            "MESSAGE_INTAKE_UNAVAILABLE; status=${observed?.status}; rows=${observed?.rows?.size}", service)
                         return@execution MessageOutcome.FAILED
                     }
                     frame(taskId, freshIntake, observed)
