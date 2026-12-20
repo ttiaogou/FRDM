@@ -177,6 +177,10 @@ class DynamicBrowsingBusiness(
                             return
                         }
                         if (result.reason == "ENTRY_TARGET_UNAVAILABLE") {
+                            if (roundDurationMs != null && clock() - started >= checkNotNull(roundDurationMs)) {
+                                finish()
+                                return
+                            }
                             val fresh = service.rootInActiveWindow ?: return
                             owned = fresh
                             if (!DynamicFeed.matches(fresh)) return

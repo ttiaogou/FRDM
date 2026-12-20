@@ -1,5 +1,6 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.transactions.page.NodeUnavailable
 import com.freedom.runtimelog.RuntimeLog
 
 
@@ -68,7 +69,7 @@ fun dynamicHomeScrollRegion(page: AccessibilityNodeInfo): Rect? = try {
         outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
             .maxByOrNull { it.width().toLong() * it.height() }
     }
-} catch (_: DynamicNodes.Unavailable) { null }
+} catch (_: NodeUnavailable) { null }
 
 /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
 @Suppress("DEPRECATION")
@@ -88,7 +89,7 @@ fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<R
         }
         null
     }
-} catch (_: DynamicNodes.Unavailable) { null }
+} catch (_: NodeUnavailable) { null }
 
 /** A direct caller supplies target locators and its real stop condition, not page samples. */
 interface DynamicDetailTransaction {
@@ -262,8 +263,11 @@ internal class DynamicReadingTransaction(
                 return waitForNodes(boundary, "SOURCE_UNCONFIRMED", done)
             }
             val regions = locateRegions(page)
-            if (regions == null) done(DynamicDetailTransaction.Result(
-                DynamicDetailTransaction.Result.Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE"))
+            if (regions == null) {
+                report("ENTRY_TARGET_UNAVAILABLE", "NORMAL")
+                done(DynamicDetailTransaction.Result(
+                    DynamicDetailTransaction.Result.Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE"))
+            }
             if (regions.isEmpty()) return waitForNodes(boundary, "ENTRY_REGION_UNAVAILABLE", done)
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random), departureConfirmed, done)

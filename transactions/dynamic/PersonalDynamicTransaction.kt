@@ -1,5 +1,6 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.transactions.page.NodeUnavailable
 import com.freedom.runtimelog.RuntimeLog
 
 
@@ -91,7 +92,7 @@ internal class PersonalFeed(
                     }.filter { it.width() > 2 && it.height() > 2 }.distinct()
                     PersonalFeed(regions, scroll, end)
                 }
-            } catch (_: DynamicNodes.Unavailable) { null }
+            } catch (_: NodeUnavailable) { null }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.freedom.transactions.dynamic
 
+import com.freedom.transactions.page.NodeUnavailable
 import android.graphics.Rect
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
@@ -244,7 +245,7 @@ internal object DynamicReadingPage {
                 comments = textSamples(commentBodies, readingArea, outside),
                 images = imageCount, commentCount = commentCount, likes = likes,
                 progress = projection(listNodes, readingArea))
-        } catch (_: DynamicNodes.Unavailable) {
+        } catch (_: NodeUnavailable) {
             return null
         } finally { nodes.close() }
     }

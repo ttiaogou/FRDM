@@ -20,8 +20,6 @@ private fun AccessibilityNodeInfo.control() = isClickable || isLongClickable || 
 /** Only requested native children/ancestors are read. References live for this call only. */
 @Suppress("DEPRECATION")
 internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoCloseable {
-    class Unavailable : RuntimeException()
-
     private val owned = java.util.Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private val direct = IdentityHashMap<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>()
     private val parents = IdentityHashMap<AccessibilityNodeInfo, AccessibilityNodeInfo>()
@@ -29,14 +27,14 @@ internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoClose
     private fun accept(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
         if (node !== root) owned.add(node)
         if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId)
-            throw Unavailable()
+            throw NodeUnavailable()
         return node
     }
 
     fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = direct[node] ?: run {
         val result = ArrayList<AccessibilityNodeInfo>()
         for (i in 0 until node.childCount) {
-            val child = accept(node.getChild(i) ?: throw Unavailable())
+            val child = accept(node.getChild(i) ?: throw NodeUnavailable())
             parents[child] = node
             result += child
         }
@@ -45,15 +43,12 @@ internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoClose
     }
 
     /** Read one native child at a time; stop when the consumer has enough evidence. */
-    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> = sequence {
-        try {
-            yieldAll(walkNodes(scope, { it }, descend, { direct[it]?.size ?: it.childCount }) { parent, index ->
-                direct[parent]?.get(index) ?: accept(parent.getChild(index) ?: throw Unavailable()).also {
-                    parents[it] = parent
-                }
-            })
-        } catch (_: NodeUnavailable) { throw Unavailable() }
-    }
+    fun walk(scope: AccessibilityNodeInfo, descend: (AccessibilityNodeInfo) -> Boolean = { true }): Sequence<AccessibilityNodeInfo> =
+        walkNodes(scope, { it }, descend, { direct[it]?.size ?: it.childCount }) { parent, index ->
+            direct[parent]?.get(index) ?: accept(parent.getChild(index) ?: throw NodeUnavailable()).also {
+                parents[it] = parent
+            }
+        }
 
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
         val fullId = "com.immomo.momo:id/$id"
@@ -68,9 +63,9 @@ internal class DynamicNodes(private val root: AccessibilityNodeInfo) : AutoClose
         val result = ArrayList<AccessibilityNodeInfo>()
         var current = node
         while (current != root) {
-            if (result.any { it == current }) throw Unavailable()
+            if (result.any { it == current }) throw NodeUnavailable()
             result += current
-            val parent = parents[current] ?: accept(current.parent ?: throw Unavailable()).also { parents[current] = it }
+            val parent = parents[current] ?: accept(current.parent ?: throw NodeUnavailable()).also { parents[current] = it }
             current = parent
         }
         result += root
@@ -123,7 +118,7 @@ fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
                 blocked.fold(listOf(region)) { areas, node -> areas.flatMap { it.subtract(node.bounds) } }
             }
         }
-    } catch (_: DynamicNodes.Unavailable) { emptyList() }
+    } catch (_: NodeUnavailable) { emptyList() }
 }
 
 /** Exclude actual overlapping independent controls. The known list subtree is never read. */
@@ -148,15 +143,14 @@ fun dynamicObstacles(root: AccessibilityNodeInfo, list: AccessibilityNodeInfo, v
                 } else true
             }, childCount = { it.childCount }, release = ::release,
                 proceed = { remaining.isNotEmpty() }) { parent, index ->
-                val child = parent.getChild(index) ?: throw DynamicNodes.Unavailable()
+                val child = parent.getChild(index) ?: throw NodeUnavailable()
                 if (child.packageName?.toString() != root.packageName?.toString() ||
                     child.windowId != root.windowId) {
                     release(child)
-                    throw DynamicNodes.Unavailable()
+                    throw NodeUnavailable()
                 }
                 child
             }.forEach { }
             outside
         }
-    } catch (_: DynamicNodes.Unavailable) { null }
-      catch (_: NodeUnavailable) { null }
+    } catch (_: NodeUnavailable) { null }
