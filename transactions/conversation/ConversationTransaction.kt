@@ -49,41 +49,19 @@ class ConversationEntry(
         require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
         require(matchedContactId == null || captureListAvatar && dynamicCountThreshold == null)
     }
-    /** Validate the selected node's actual native ancestry; no search of other list rows. */
-    @Suppress("DEPRECATION")
-    private fun selectedEntry(node: AccessibilityNodeInfo, tree: PageTree,
-                              accept: (Entry) -> Boolean): Boolean {
-        val parents = ArrayList<AccessibilityNodeInfo>()
-        var current = node
-        try {
-            while (current != tree.root) {
-                if (current.packageName?.toString() != MOMO || current.windowId != tree.root.windowId) return false
-                val parent = current.parent ?: return false
-                parents.add(parent)
-                current = parent
-            }
-            return tree.usable(Entry(node, parents.asReversed())) && accept(Entry(node, parents.asReversed()))
-        } finally { parents.asReversed().forEach { it.recycle() } }
-    }
-
-    internal fun entryBounds(page: AccessibilityNodeInfo, tree: PageTree): Rect? =
+    internal fun entryBounds(page: AccessibilityNodeInfo): Rect? =
         locateSelected(page)?.use { selection ->
             val region = Rect(selection.region)
-            region.takeIf { it.valid() && selectedEntry(selection.row, tree) {
-                selection.row.bounds.contains(region) && tree.window.contains(region)
-            } }
+            region.takeIf { it.valid() && selection.row.isVisibleToUser &&
+                selection.row.isEnabled && selection.row.bounds.contains(region) }
         }
 
     internal fun avatarBounds(page: AccessibilityNodeInfo): Rect? {
         if (!captureListAvatar) return null
-        return PageTree.read(page)?.use { tree ->
-            locateSelected(page)?.use selection@{ selection ->
-                val avatar = selection.avatar ?: return@selection null
-                if (!selectedEntry(selection.row, tree) { true }) return@selection null
-                avatar.bounds.takeIf { selectedEntry(avatar, tree) { e ->
-                    e.parents.any { it == selection.row } && selection.row.bounds.contains(avatar.bounds)
-                } }
-            }
+        return locateSelected(page)?.use { selection ->
+            val avatar = selection.avatar ?: return@use null
+            avatar.bounds.takeIf { it.valid() && avatar.isVisibleToUser &&
+                avatar.isEnabled && selection.row.bounds.contains(it) }
         }
     }
 }
@@ -294,8 +272,8 @@ internal class ConversationTransactionImpl(
                         finished = it.finished, returnReason = it.returnReason)
                 }
             }
-            val page = readRoot(selected.sourceMatches) ?: return null to failure("SOURCE_NOT_CONFIRMED")
-            val region = PageTree.read(page)?.use { selected.entryBounds(page, it) }
+            val page = readRoot() ?: return null to failure("SOURCE_NOT_CONFIRMED")
+            val region = selected.entryBounds(page)
                 ?: return null to failure("SELECTED_ROW_NOT_ACTIONABLE")
             RuntimeLog.normal("会话", "入口目标", "会话入口已识别")
             val boundary = currentChange()
