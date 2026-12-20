@@ -234,17 +234,14 @@ internal class ConversationTransactionImpl(
             return cancel("DYNAMIC_SCOPE_LEFT")
         if (dynamics?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(dynamics.reason ?: "PROFILE_CANCELLED")
-        val returnBoundary = currentChange()
-        val returnResult = if (dynamics?.returnedToParent != false) profile.returnFromProfile(profileDeparted) else null
+        val returnResult = if (dynamics == null || (dynamics.returnedToParent && dynamics.status == ProfileVisitTransaction.Status.COMPLETED)) profile.returnFromProfile() else null
         if (returnResult?.status == ProfileVisitTransaction.Status.CANCELLED)
             return cancel(returnResult.reason ?: "PROFILE_CANCELLED")
         val returned = returnResult?.status == ProfileVisitTransaction.Status.COMPLETED
         if (interrupted()) return cancel("INTERRUPTED")
         if (!returned) {
-            report("PROFILE_RETURN_UNCONFIRMED", "NORMAL")
-            return ConversationResult(ConversationOutcome.RETRYABLE, "PROFILE_RETURN_UNCONFIRMED", finished = true)
+            return ConversationResult(ConversationOutcome.RETRYABLE, returnResult?.reason ?: dynamics?.reason ?: "PROFILE_RETURN_UNCONFIRMED", finished = true)
         }
-        awaitPage(returnBoundary, source)?.let { return cancel(it) }
         if (bindingFailed) {
             return ConversationResult(ConversationOutcome.RETRYABLE, "IDENTITY_BINDING_UNCONFIRMED", finished = true)
         }
@@ -370,34 +367,21 @@ internal class ConversationTransactionImpl(
     }
 
     private fun returnToParent(): Boolean? {
-        var accepted: AccessibilityNodeInfo? = null
-        var atSource = false
-        val reason = awaitPage(currentChange()) { page ->
-            atSource = selected.sourceMatches(page)
-            (atSource || sameChat(page)).also { if (it) accepted = page }
-        }
-        if (reason != null) {
-            cancel(reason)
+        val page = readRoot() ?: run {
+            report("RETURN_ROOT_UNAVAILABLE", "FAULT")
             return false
         }
-        val page = checkNotNull(accepted)
-        if (atSource) return true
         val control = PageTree.read(page)?.use(::chatBackControl) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
         }
         RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
-        val boundary = currentChange()
         val status = gestureTool.tap(service, page, control)
         if (status == GestureStatus.COMPLETED) {
-            awaitPage(boundary, selected.sourceMatches)?.let { reason ->
-                cancel(reason)
-                return false
-            }
             report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
             return true
         }
-        report("RETURN_NO_PROGRESS", "NORMAL")
+        report("RETURN_NO_PROGRESS", "FAULT")
         return false
     }
 
