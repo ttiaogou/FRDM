@@ -105,9 +105,10 @@ class PrivateMessagesBusiness(
             while (step { page, tree, entry, owned ->
                 val list = entry.node
                 val rows = conversationNodes(list, owned).sortedByDescending { it.bounds.top }.toList()
-                val row = rows.firstOrNull { unreadState(it, list, owned) == Unread.UNREAD }
-                if (row != null) {
-                    val name = label(rowField(row, "chatlist_item_tv_name", owned))
+                for (row in rows) {
+                    val fields = rowNodes(row, owned).toList()
+                    if (unreadState(fields.asSequence(), list) != Unread.UNREAD) continue
+                    val name = label(fields.firstOrNull { it.id("chatlist_item_tv_name") && it.isVisibleToUser })
                     val region = row.bounds.intersection(list.bounds)?.takeIf { row.isEnabled }
                     if (name.isBlank() || region == null) {
                         report("UNREAD_TARGET_UNAVAILABLE", FactNature.FAULT)
