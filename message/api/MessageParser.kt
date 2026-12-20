@@ -138,12 +138,10 @@ object MessageParser {
         hasStatusAnimation && icon.isClickable && icon.isFocusable &&
             icon.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 
-    fun newOutgoingSendFailed(root: AccessibilityNodeInfo, before: Set<String>): Boolean =
-        MomoMessages.newOutgoingSendFailed(root, before)
-
+    enum class SendStatus { SUCCESS, FAILED, UNKNOWN }
     fun outgoingNodeIds(root: AccessibilityNodeInfo): Set<String>? = MomoMessages.outgoingNodeIds(root)
-    fun newOutgoingNodeId(root: AccessibilityNodeInfo, before: Set<String>): String? =
-        MomoMessages.newOutgoingNodeId(root, before)
+    fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Set<String>): SendStatus =
+        MomoMessages.outgoingSendStatus(root, before)
 
     fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 
