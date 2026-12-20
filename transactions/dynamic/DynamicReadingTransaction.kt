@@ -129,7 +129,7 @@ internal class DynamicReadingTransaction(
             try {
                 if (page != null) {
                     if (page.packageName?.toString()?.let { it != MOMO } == true) return scopeLeft(false)
-                    if (activeBounds(page) != null) {
+                    if (page.packageName?.toString() == MOMO) {
                         if (accept(page)) return null
                         if (sourceMatches(page)) {
                             if (entered != null) return scopeLeft(true)
@@ -209,13 +209,9 @@ internal class DynamicReadingTransaction(
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random), departureConfirmed, done)
         }
-        if (activeBounds(page) == null) return waitForNodes(boundary, "ACTIVE_BOUNDS_UNAVAILABLE", done)
-        val atSource = sourceMatches(page)
-        val observed = if (atSource) null else DynamicReadingPage.read(page)
-        if (atSource) {
-            done(scopeLeft(true))
-        }
+        val observed = DynamicReadingPage.read(page)
         if (observed == null || !owns(observed)) {
+            if (sourceMatches(page)) done(scopeLeft(true))
             if (observed != null || selectedMainTab(page) != null || departureConfirmed(page)) done(scopeLeft(false))
             return waitForNodes(boundary, "DETAIL_SURFACE_UNCONFIRMED", done)
         }
@@ -457,7 +453,7 @@ internal class DynamicReadingTransaction(
             return null
         }
         awaitPage(boundary, "DETAIL_ENTRY_UNCONFIRMED", departureConfirmed) { fresh ->
-                val kind = if (sourceMatches(fresh)) null else DynamicReadingPage.read(fresh)?.kind
+                val kind = DynamicReadingPage.read(fresh)?.kind
                 if (kind == null || kind == ReadingKind.IMAGE_COMMENTS) false
                 else { entered = kind; true }
             }?.let { done(it) }
