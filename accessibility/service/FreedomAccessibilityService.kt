@@ -69,11 +69,16 @@ class FreedomAccessibilityService : AccessibilityService() {
             worker.execute {
                 var admitted = false
                 try {
-                    RuntimeLog.normal("输入对照测试", "开始", "T08; NATIVE_BUSINESS_TRAVERSAL")
+                    RuntimeLog.normal("输入对照测试", "开始", "T08-R1; EVENT_DRIVEN_TRAVERSAL")
                     admitted = true
-                    privateMessages?.execute()
-                    receivedGreetings?.execute()
-                    RuntimeLog.normal("输入对照测试", "结束", "T08; BUSINESS_CALLS_RETURNED")
+                    var boundary = currentChange()
+                    do {
+                        privateMessages?.execute()
+                        receivedGreetings?.execute()
+                        if (!awaitChange(boundary)) break
+                        boundary = currentChange()
+                    } while (!Thread.currentThread().isInterrupted)
+                    RuntimeLog.normal("输入对照测试", "结束", "T08-R1; BUSINESS_LOOP_RETURNED")
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (failure: RuntimeException) {
