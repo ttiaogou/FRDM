@@ -31,7 +31,8 @@ internal class HomeRead(private val root: AccessibilityNodeInfo) : AutoCloseable
     fun find(scope: AccessibilityNodeInfo, id: String): List<AccessibilityNodeInfo> {
         val found = scope.findAccessibilityNodeInfosByViewId("$MOMO:id/$id")
         found.forEach { if (it !== root) owned.add(it) }
-        return found.map(::accept)
+        if (found.any { it.packageName?.toString() != MOMO || it.windowId != root.windowId }) throw Unavailable()
+        return found
     }
     fun children(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         return (0 until node.childCount).map { accept(node.getChild(it) ?: throw Unavailable()) }
