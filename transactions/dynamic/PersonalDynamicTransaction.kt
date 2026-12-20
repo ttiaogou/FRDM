@@ -141,8 +141,7 @@ internal class PersonalDynamicTransaction(
                     val value = read(page)
                     if (value != null) return page to value
                 }
-                val departed = otherApplication || (usable && PageTree.read(page)?.let(::ProfileSurface)?.use { profileTabSelection(it) != null } != true &&
-                    (selectedMainTab(page) != null || departureConfirmed(page)))
+                val departed = otherApplication || (usable && (selectedMainTab(page) != null || departureConfirmed(page)))
                 roots.remove(page)
                 page.recycle()
                 if (departed) {
