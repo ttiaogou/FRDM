@@ -102,15 +102,9 @@ class DynamicBrowsingBusiness(
             val box = tab.bounds
             if (!tab.usable() || tab.isSelected || !box.contains(title.bounds) ||
                 !tabs.bounds.contains(box) || !window.contains(box)) return null
-            val obstacles = overlappingControls(page, tab, box) ?: return null
-            obstacles.fold(listOf(box)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
-                .filter { it.width() > 2 && it.height() > 2 }
-                .maxByOrNull { it.width().toLong() * it.height() }
+            safeControlRegion(page, tab, box)
         } finally { owned.forEach { if (it !== page) it.recycle() } }
     }
-
-    fun admissionRejection(page: AccessibilityNodeInfo): String? =
-        if (homeCategory(page) == "动态") null else "DYNAMIC_HOME_UNCONFIRMED"
 
     @Suppress("DEPRECATION")
     fun execute() {
@@ -135,41 +129,37 @@ class DynamicBrowsingBusiness(
                         finish(page)
                         return
                     }
-                    val region = if (random.nextInt(100) < 70) dynamicHomeScrollRegion(page) else null
-                    if (region != null) {
-                        if (gesture.swipeUp(service, page, region, "dynamic-list-scroll") != GestureStatus.COMPLETED) {
+                    var targetPage = page
+                    var region = if (random.nextInt(100) < 70) dynamicHomeScrollRegion(page) else null
+                    if (region == null) {
+                        owned = null
+                        page.recycle()
+                        val result = createDynamicDetailTransaction(service, gesture, ocr,
+                            sourceMatches = { homeCategory(it) == "动态" },
+                            currentChange = currentChange, awaitChange = awaitChange).execute()
+                        if (result == null) {
+                            RuntimeLog.fault("动态首页", "详情结果", "详情事务未交付结果", service)
                             roundDurationMs = null
                             return
                         }
-                        continue
-                    }
-                    page.recycle()
-                    owned = null
-                    val result = createDynamicDetailTransaction(service, gesture, ocr,
-                        sourceMatches = { homeCategory(it) == "动态" },
-                        currentChange = currentChange, awaitChange = awaitChange).execute()
-                    if (result == null) {
-                        RuntimeLog.fault("动态首页", "详情结果", "详情事务未交付结果", service)
-                        roundDurationMs = null
-                        return
-                    }
-                    if (result.status != DynamicDetailTransaction.Result.Status.COMPLETED || !result.returnedToParent) {
-                        roundDurationMs = null
-                        return
-                    }
-                    if (result.reason != "ENTRY_TARGET_UNAVAILABLE") continue
+                        if (result.status != DynamicDetailTransaction.Result.Status.COMPLETED || !result.returnedToParent) {
+                            roundDurationMs = null
+                            return
+                        }
+                        if (result.reason != "ENTRY_TARGET_UNAVAILABLE") continue
 
-                    // No content target: the original list rule falls back to a swipe.
-                    val fresh = service.rootInActiveWindow ?: return
-                    owned = fresh
-                    if (homeCategory(fresh) != "动态") return
-                    if (clock() - started >= checkNotNull(roundDurationMs)) {
-                        owned = null
-                        finish(fresh)
-                        return
+                        // The original no-content fallback uses a fresh home root.
+                        targetPage = service.rootInActiveWindow ?: return
+                        owned = targetPage
+                        if (homeCategory(targetPage) != "动态") return
+                        if (clock() - started >= checkNotNull(roundDurationMs)) {
+                            owned = null
+                            finish(targetPage)
+                            return
+                        }
+                        region = dynamicHomeScrollRegion(targetPage) ?: return
                     }
-                    val fallback = dynamicHomeScrollRegion(fresh) ?: return
-                    if (gesture.swipeUp(service, fresh, fallback, "dynamic-list-scroll") != GestureStatus.COMPLETED) {
+                    if (gesture.swipeUp(service, targetPage, region, "dynamic-list-scroll") != GestureStatus.COMPLETED) {
                         roundDurationMs = null
                         return
                     }
@@ -195,15 +185,18 @@ class DynamicBrowsingBusiness(
             if (fresh != null) {
                 try {
                     if (fresh.packageName?.toString()?.let { it != MOMO } == true) return
-                    val category = homeCategory(fresh)
-                    if (category != null && category != "动态" && category != "附近") return
-                    if (category == "附近") {
-                        val target = refreshControl(fresh)
-                        if (target != null) {
-                            if (gesture.doubleTap(service, fresh, target, description = "dynamic-exit-refresh") == GestureStatus.COMPLETED)
-                                RuntimeLog.normal("动态首页", "业务退出", "刷新手势完成")
-                            return
+                    // Only the first click's expected tab change, not nearby admission.
+                    when (homeCategory(fresh)) {
+                        "附近" -> {
+                            val target = refreshControl(fresh)
+                            if (target != null) {
+                                if (gesture.doubleTap(service, fresh, target, description = "dynamic-exit-refresh") == GestureStatus.COMPLETED)
+                                    RuntimeLog.normal("动态首页", "业务退出", "刷新手势完成")
+                                return
+                            }
                         }
+                        "动态", null -> Unit
+                        else -> return
                     }
                 } finally { fresh.recycle() }
             }
@@ -216,16 +209,18 @@ class DynamicBrowsingBusiness(
         val window = activeBounds(page) ?: return null
         val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/maintab_layout_nearby")
         return try {
-            val tab = nodes.singleOrNull { it.inHomeWindow(page) && it.isSelected && it.usable() } ?: return null
+            val tab = nodes.singleOrNull { it.inHomeWindow(page) && it.usable() } ?: return null
             val box = tab.bounds
             if (!window.contains(box)) return null
-            val obstacles = overlappingControls(page, tab, box) ?: return null
-            obstacles.fold(listOf(box)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
-                .filter { it.width() > 2 && it.height() > 2 }
-                .maxByOrNull { it.width().toLong() * it.height() }
+            safeControlRegion(page, tab, box)
         } finally {
             Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>()).apply { addAll(nodes) }
                 .forEach { if (it !== page) it.recycle() }
         }
     }
+
+    private fun safeControlRegion(page: AccessibilityNodeInfo, target: AccessibilityNodeInfo, box: Rect): Rect? =
+        overlappingControls(page, target, box)?.fold(listOf(box)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
+            ?.filter { it.width() > 2 && it.height() > 2 }
+            ?.maxByOrNull { it.width().toLong() * it.height() }
 }
