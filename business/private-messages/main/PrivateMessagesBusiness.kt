@@ -72,8 +72,6 @@ class PrivateMessagesBusiness(
     private val id = "private-messages"
 
 
-    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean =
-        selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
 
 
     @Suppress("DEPRECATION")
@@ -199,8 +197,8 @@ class PrivateMessagesBusiness(
                     settings.interception == 0) return null
                 val next = if (image) ImageSendTransaction(service, gesture, progress.imageAttempt,
                     { store.reservePrivateImage(scope, it) }, { store.releasePrivateImage(scope, it) },
-                    target::matches, currentChange, awaitChange)
-                else InterceptionTransaction(service, gesture, target::matches, currentChange, awaitChange)
+                    target::matches)
+                else InterceptionTransaction(service, gesture, target::matches)
                 next
             }
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
