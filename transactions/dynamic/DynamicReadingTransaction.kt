@@ -6,6 +6,7 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.valid
@@ -42,6 +43,53 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import kotlin.random.Random
 
+/** Native home-list geometry shared by the actual swipe and detail-entry consumers. */
+private fun homeList(page: AccessibilityNodeInfo, nodes: DynamicNodes): Triple<AccessibilityNodeInfo, Rect, List<Rect>>? {
+    val window = activeBounds(page) ?: return null
+    val home = nodes.find("home_page_layout").singleOrNull { it.kind("ViewGroup") } ?: return null
+    val pager = nodes.find("pagertabcontent", home).singleOrNull { it.kind("ViewPager") } ?: return null
+    val visible = pager.bounds.intersection(window) ?: return null
+    val bar = nodes.find("appbar_id").singleOrNull { it.visibleRegion() }
+    val bottom = nodes.find("maintab_bottom_container").singleOrNull { it.visibleRegion() }
+    val listSpace = visible.intersection(Rect(visible.left, bar?.bounds?.bottom ?: visible.top,
+        visible.right, bottom?.bounds?.top ?: visible.bottom)) ?: return null
+    val list = nodes.walk(pager) { !it.protectedText() && !it.kind("EditText") && !it.kind("RecyclerView") }
+        .singleOrNull { it.kind("RecyclerView") && it.visibleRegion() && it.bounds.intersection(listSpace) != null }
+        ?: return null
+    val viewport = list.bounds.intersection(listSpace) ?: return null
+    val outside = dynamicObstacles(page, list, viewport) ?: return null
+    return Triple(list, viewport, outside)
+}
+
+fun dynamicHomeScrollRegion(page: AccessibilityNodeInfo): Rect? = try {
+    DynamicNodes(page).use { nodes ->
+        val (list, viewport, outside) = homeList(page, nodes) ?: return@use null
+        if (!list.isEnabled) return@use null
+        outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
+            .maxByOrNull { it.width().toLong() * it.height() }
+    }
+} catch (_: DynamicNodes.Unavailable) { null }
+
+/** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
+@Suppress("DEPRECATION")
+fun dynamicHomeEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? = try {
+    DynamicNodes(page).use { nodes ->
+        val (list, viewport, outside) = homeList(page, nodes) ?: return@use null
+        for (index in (0 until list.childCount).shuffled(random)) {
+            val row = list.getChild(index) ?: continue
+            try {
+                if (row.packageName?.toString() != MOMO || row.windowId != page.windowId || !row.usable()) continue
+                val bounds = row.bounds.intersection(viewport) ?: continue
+                val regions = dynamicContentRegions(row).mapNotNull { it.intersection(bounds) }
+                    .flatMap { region -> outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } } }
+                    .filter { it.width() > 2 && it.height() > 2 }.distinct()
+                if (regions.isNotEmpty()) return@use regions
+            } finally { if (row !== page && row !== list) row.recycle() }
+        }
+        null
+    }
+} catch (_: DynamicNodes.Unavailable) { null }
+
 /** A direct caller supplies target locators and its real stop condition, not page samples. */
 interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
@@ -55,7 +103,7 @@ fun createDynamicDetailTransaction(
     gestureTool: GestureApi,
     ocr: com.freedom.ocr.OcrRecognition?,
     sourceMatches: (AccessibilityNodeInfo) -> Boolean,
-    // null = target changed; empty = current target temporarily unavailable.
+    // null = no entry target for this visit; empty = temporarily unavailable, await native change.
     locateRegions: (AccessibilityNodeInfo) -> List<Rect>?,
 
 
@@ -214,7 +262,8 @@ internal class DynamicReadingTransaction(
                 return waitForNodes(boundary, "SOURCE_UNCONFIRMED", done)
             }
             val regions = locateRegions(page)
-            if (regions == null) done(scopeLeft(true))
+            if (regions == null) done(DynamicDetailTransaction.Result(
+                DynamicDetailTransaction.Result.Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE"))
             if (regions.isEmpty()) return waitForNodes(boundary, "ENTRY_REGION_UNAVAILABLE", done)
             RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
             return enter(page, regions.random(random), departureConfirmed, done)

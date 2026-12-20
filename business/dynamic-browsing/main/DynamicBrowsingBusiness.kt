@@ -16,11 +16,13 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
+import com.freedom.transactions.dynamic.dynamicHomeEntryRegions
+import com.freedom.transactions.dynamic.dynamicHomeScrollRegion
 import java.util.UUID
 import kotlin.random.Random
 
 internal sealed interface ListStep {
-    data class Selected(val card: DynamicCard) : ListStep
+    data object Reading : ListStep
     data object Scrolling : ListStep
     data object ActionUnconfirmed : ListStep
     data object Finishing : ListStep
@@ -58,47 +60,37 @@ class DynamicBrowsingBusiness(
     }
 
     internal fun advance(page: AccessibilityNodeInfo): ListStep {
-        val home = DynamicFeed.homeScope(page) ?: run {
+        if (!DynamicFeed.matches(page)) {
             if (roundDurationMs != null && departureConfirmed(page)) finishTask("ROUND_DEFERRED")
             return ListStep.Waiting
         }
-        home.use {
-            if (roundDurationMs == null) {
-                roundDurationMs = random.nextLong(120_000L, 300_001L)
-                started = clock()
-                report("ROUND_STARTED")
-            }
-            if (clock() - started >= checkNotNull(roundDurationMs)) {
-                return ListStep.Finishing
-            }
-            val preferSwipe = random.nextInt(100) < 70
-            var region = if (preferSwipe) home.scrollRegion() else null
-            if (region == null) {
-                val feed = home.read(random) ?: return ListStep.Waiting
-                val card = feed.card
-                if (card != null) {
-                    RuntimeLog.normal("动态首页", "详情目标", "卡片已选中")
-                    return ListStep.Selected(card)
-                }
-                region = feed.scrollRegion
-            }
-            val target = region ?: return ListStep.Waiting
-            val coordinates = gesture.coordinates() ?: return ListStep.Waiting
-            RuntimeLog.normal("动态首页", "列表滑动目标", "滑动区域已识别")
-            val actionId = UUID.randomUUID().toString()
-            val request = GestureIntentRequest(
-                actionId,
-                GestureIntent.VerticalSwipe(ScreenRect(target.left, target.top, target.right, target.bottom),
-                    VerticalSwipeDirection.UP, 520L),
-                GestureExecutionContext(coordinates), "dynamic-list-scroll"
-            )
-            val result = gesture.submitDirect(service, page, request)
-            if (result == GestureStatus.NOT_DISPATCHED) return ListStep.Waiting
-            if (result != GestureStatus.COMPLETED) {
-                return ListStep.ActionUnconfirmed
-            }
-            return ListStep.Scrolling
+        if (roundDurationMs == null) {
+            roundDurationMs = random.nextLong(120_000L, 300_001L)
+            started = clock()
+            report("ROUND_STARTED")
         }
+        if (clock() - started >= checkNotNull(roundDurationMs)) return ListStep.Finishing
+        if (random.nextInt(100) < 70) {
+            val region = dynamicHomeScrollRegion(page)
+            if (region != null) return scroll(page, region)
+        }
+        return ListStep.Reading
+    }
+
+    private fun scroll(page: AccessibilityNodeInfo, target: Rect): ListStep {
+        val coordinates = gesture.coordinates() ?: return ListStep.Waiting
+        RuntimeLog.normal("动态首页", "列表滑动目标", "滑动区域已识别")
+        val actionId = UUID.randomUUID().toString()
+        val request = GestureIntentRequest(
+            actionId,
+            GestureIntent.VerticalSwipe(ScreenRect(target.left, target.top, target.right, target.bottom),
+                VerticalSwipeDirection.UP, 520L),
+            GestureExecutionContext(coordinates), "dynamic-list-scroll"
+        )
+        val result = gesture.submitDirect(service, page, request)
+        if (result == GestureStatus.NOT_DISPATCHED) return ListStep.Waiting
+        if (result != GestureStatus.COMPLETED) return ListStep.ActionUnconfirmed
+        return ListStep.Scrolling
     }
 
     /** One exit action; the destination business owns its own admission. */
@@ -160,7 +152,7 @@ class DynamicBrowsingBusiness(
                     return
                 }
                 if (!nativeActive(entry)) return
-                return when (val next = advance(entry)) {
+                return when (advance(entry)) {
                     ListStep.Scrolling -> continue
                     ListStep.ActionUnconfirmed -> finishTask("ROUND_DEFERRED")
                     ListStep.Finishing -> finish()
@@ -168,10 +160,12 @@ class DynamicBrowsingBusiness(
                         if (roundDurationMs != null && clock() - started >= checkNotNull(roundDurationMs)) finish()
                         else Unit
                     }
-                    is ListStep.Selected -> {
+                    ListStep.Reading -> {
                         val child = createDetail(DynamicFeed::matches) { page ->
-                            DynamicFeed.regionsFor(page, next.card)
+                            dynamicHomeEntryRegions(page, random)
                         }
+                        entry.recycle()
+                        owned = null
                         val result = child.execute(::departureConfirmed) ?: run {
                             RuntimeLog.fault("动态首页", "首页任务中断", "详情事务未交付结果", service)
                             finishTask("ROUND_DEFERRED")
@@ -180,6 +174,18 @@ class DynamicBrowsingBusiness(
                         if (!result.returnedToParent) {
                             RuntimeLog.normal("动态首页", "首页任务中断", "childReturnResult=false; status=${result.status}; reason=${result.reason}")
                             finishTask("ROUND_DEFERRED")
+                            return
+                        }
+                        if (result.reason == "ENTRY_TARGET_UNAVAILABLE") {
+                            val fresh = service.rootInActiveWindow ?: return
+                            owned = fresh
+                            if (!DynamicFeed.matches(fresh)) return
+                            val region = dynamicHomeScrollRegion(fresh) ?: return
+                            when (scroll(fresh, region)) {
+                                ListStep.Scrolling -> continue
+                                ListStep.ActionUnconfirmed -> finishTask("ROUND_DEFERRED")
+                                else -> Unit
+                            }
                             return
                         }
                         continue
