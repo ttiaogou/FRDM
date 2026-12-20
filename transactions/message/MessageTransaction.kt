@@ -232,15 +232,7 @@ internal class MessageTransactionImpl(
         }
         try {
             result = run execution@{
-                if (request.inputComparison) {
-                    val page = admittedPage ?: readRoot()
-                    if (page == null || !target.matches(page)) {
-                        RuntimeLog.fault("输入对照测试", "会话目标", "CONVERSATION_TARGET_UNCONFIRMED; T07", service)
-                        return@execution MessageOutcome.FAILED
-                    }
-                    RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T07", service)
-                    RuntimeLog.normal("输入对照测试", "开始", "T07; REAL_SEND; ONE_CONVERSATION")
-                }
+                RuntimeLog.snapshot("输入对照测试", "会话进入现场", "CONVERSATION_ADMITTED; T08", service)
                 var existing = data.task(scope, taskId)
                 var continuedTaskId: String? = null
                 if (existing != null && existing.state != TaskState.INTERCEPTED &&

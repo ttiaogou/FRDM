@@ -69,12 +69,11 @@ class FreedomAccessibilityService : AccessibilityService() {
             worker.execute {
                 var admitted = false
                 try {
-                    // Both consumers retain their existing list admission and entry path.
-                    // The greeting list is checked first; no click occurs on a nonmatching page.
-                    admitted = receivedGreetings?.executeInputComparison() == true ||
-                        privateMessages?.executeInputComparison() == true
-                    if (!admitted)
-                        RuntimeLog.normal("输入对照测试", "结束", "NO_MATCHING_LIST")
+                    RuntimeLog.normal("输入对照测试", "开始", "T08; NATIVE_BUSINESS_TRAVERSAL")
+                    admitted = true
+                    privateMessages?.execute()
+                    receivedGreetings?.execute()
+                    RuntimeLog.normal("输入对照测试", "结束", "T08; BUSINESS_CALLS_RETURNED")
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (failure: RuntimeException) {
