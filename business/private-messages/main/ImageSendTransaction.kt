@@ -362,7 +362,7 @@ internal class ImageSendTransaction(
                     PrivateFollowUpResult.Status.FAILED else PrivateFollowUpResult.Status.UNKNOWN)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
+            return interruptedResult()
         } finally {
             releaseRoots()
         }
