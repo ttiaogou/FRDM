@@ -417,7 +417,7 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(if (entered.status == InputStatus.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED,
                             "INPUT_" + entered.status.name, confirmedCount)
                     val button = awaitNode({ return@execution MessageResult(MessageOutcome.CANCELLED, it, confirmedCount) }) { page ->
-                        if (activeBounds(page) == null || !target.matches(page)) null
+                        if (!target.matches(page)) null
                         else MomoComposer.resolveSend(page)
                     }
                     val ready = checkNotNull(currentRoot)
@@ -504,14 +504,14 @@ internal class MessageTransactionImpl(
         while (active()) {
             val observed = currentChange()
             val page = readRoot()
-            if (page != null && activeBounds(page) != null && target.matches(page)) {
+            if (page != null && page.packageName?.toString() == MOMO && target.matches(page)) {
                 if (MessageParser.newOutgoingSendFailed(page, previous)) {
                     RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
                     return MessageResult(MessageOutcome.FAILED, "SEND_EXPLICIT_FAILURE", confirmedCount)
                 }
                 if (MessageParser.newOutgoingNodeId(page, previous) != null)
                     return null
-            } else if (page != null && (page.packageName?.toString()?.let { it != MOMO } == true || (activeBounds(page) != null && (selectedMainTab(page) != null || target.departureConfirmed(page))))) {
+            } else if (page != null && (page.packageName?.toString()?.let { it != MOMO } == true || selectedMainTab(page) != null || target.departureConfirmed(page))) {
                 RuntimeLog.normal("消息", "事务结果", "PAGE_DEPARTED; SEND_UNCONFIRMED")
                 releaseRoot()
                 return MessageResult(MessageOutcome.SEND_UNKNOWN, "PAGE_DEPARTED", confirmedCount)
