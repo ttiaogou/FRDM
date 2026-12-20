@@ -301,8 +301,6 @@ internal class ConversationTransactionImpl(
             val target = object : MessageTarget {
                 override val scope = conversationScope
                 override fun matches(page: AccessibilityNodeInfo) = sameChat(page)
-                override fun departureConfirmed(page: AccessibilityNodeInfo) =
-                    chatTitle(page)?.let { it != normalizedName(selected.peerName) } == true
                 override fun latestPosition(page: AccessibilityNodeInfo) = chatAtLatest(page)
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
