@@ -15,25 +15,11 @@ internal class InputExecution(
     private val chooseChunk: (List<Int>) -> Int = { it.random() }
 ) {
 
-    /** Read the selected native editor; retain physical availability and protected-field checks. */
-    @Suppress("DEPRECATION")
-    private fun editorStatus(target: AccessibilityNodeInfo, checkAncestry: Boolean): Pair<InputStatus, String>? {
+    /** Refresh the editor and check its own attributes at entry. */
+    private fun editorStatus(target: AccessibilityNodeInfo, initial: Boolean): Pair<InputStatus, String>? {
         if (!target.refresh()) return InputStatus.READ_UNAVAILABLE to "REFRESH_FALSE"
-        if (checkAncestry) {
-            if (!target.isEnabled || !target.isEditable || target.isPassword)
-                return InputStatus.TARGET_LOST to "EDITOR_UNAVAILABLE"
-            // Preserve protected ancestor checks without re-proving page identity.
-            var parent = target.parent
-            while (parent != null) {
-                val node = parent
-                try {
-                    if (node.isPassword || node.isEditable) return InputStatus.TARGET_LOST to "PROTECTED_ANCESTOR"
-                    parent = node.parent
-                } finally {
-                    node.recycle()
-                }
-            }
-        }
+        if (initial && (!target.isEnabled || !target.isEditable || target.isPassword))
+            return InputStatus.TARGET_LOST to "EDITOR_UNAVAILABLE"
         return null
     }
 
