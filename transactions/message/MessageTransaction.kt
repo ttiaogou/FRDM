@@ -27,6 +27,9 @@ interface MessageTarget {
     /** The selected conversation as a safe message target, not just page structure. */
     fun matches(page: AccessibilityNodeInfo): Boolean
 
+    /** Used by private follow-up transactions, not message execution. */
+    fun departureConfirmed(page: AccessibilityNodeInfo): Boolean
+
     /** Actual latest-position fact. */
     fun latestPosition(page: AccessibilityNodeInfo): Boolean
 }
