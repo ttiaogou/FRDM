@@ -10,7 +10,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationScope
 import com.freedom.gesture.api.*
 import com.freedom.message.api.*
-import com.freedom.message.momo.MomoMessages
 import com.freedom.transactions.message.*
 import com.freedom.transactions.page.*
 import com.freedom.transactions.profile.*
@@ -91,27 +90,12 @@ class ConversationEntry(
 
 internal fun normalizedName(text: String) = Normalizer.normalize(text.trim(), Normalizer.Form.NFC).replace(Regex("\\s+"), " ")
 
-internal class ChatSurface(
-    private val page: AccessibilityNodeInfo,
-    val title: String?,
-    val structure: ChatPageStructure
-) {
-    val atLatest get() = structure.atLatest
-    private val messages by lazy { MessageParser.parse(page) }
-
-    fun peerAvatar(): Rect? {
-        // Use the parser's exact same-root incoming ownership. Never choose the other side
-        // by geometry, toolbar avatar alone, or a generic visible image.
-        val row = messages.rows.lastOrNull {
-            it.direction == MessageDirection.INCOMING &&
-                it.directionEvidence == DirectionEvidence.SAME_ROOT_AVATAR &&
-                it.avatarBounds != null
-        } ?: return null
-        return row.avatarBounds
-    }
-
-
-}
+private fun peerAvatar(page: AccessibilityNodeInfo): Rect? =
+    MessageParser.parse(page).rows.lastOrNull {
+        it.direction == MessageDirection.INCOMING &&
+            it.directionEvidence == DirectionEvidence.SAME_ROOT_AVATAR &&
+            it.avatarBounds != null
+    }?.avatarBounds
 
 internal fun chatBackControl(tree: PageTree): Rect? {
     val w = tree.window
@@ -129,66 +113,29 @@ internal fun chatBackControl(tree: PageTree): Rect? {
     return matches.singleOrNull()?.node?.bounds
 }
 
-internal class ChatPageStructure(val title: String?, val atLatest: Boolean)
+@Suppress("DEPRECATION")
+private fun chatTitle(page: AccessibilityNodeInfo): String? {
+    val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/chat_user_name")
+    return try {
+        val node = nodes.singleOrNull { it.isVisibleToUser } ?: return null
+        val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+            ?: node.contentDescription?.toString()?.trim().orEmpty()
+        normalizedName(label).let {
+            if (it.startsWith("与") && it.endsWith("对话"))
+                it.removePrefix("与").removeSuffix("对话").trim() else it
+        }.takeIf { it.isNotBlank() }
+    } finally { nodes.forEach { it.recycle() } }
+}
 
 @Suppress("DEPRECATION")
-private fun chatWindowBounds(root: AccessibilityNodeInfo): Rect? {
-    val window = root.window ?: return null
-    try {
-        return Rect().also { window.getBoundsInScreen(it) }.takeIf(MomoMessages::good)
-    } finally { window.recycle() }
-}
-
-/** Positive alternatives stop at the first complete route. Unknown anchors are not absence. */
-private fun chatCandidate(read: MomoMessages.ChatRead, bounds: Rect, titles: List<MomoMessages.Entry>, lists: List<MomoMessages.Entry>): Boolean? {
-    var unknown = false
-    fun has(id: String, predicate: (MomoMessages.Entry) -> Boolean = { true }): Boolean {
-        val entries = read.find(id)
-        if (entries == null) {
-            unknown = true
-            return false
-        }
-        return entries.any { MomoMessages.contains(bounds, it.node.bounds) && predicate(it) }
-    }
-    val editor by lazy { has("message_ed_msgeditor") }
-    if (titles.any { MomoMessages.contains(bounds, it.node.bounds) } && editor) return true
-    if (lists.isNotEmpty() && (has("chat_toolbar_avatar") || has("message_editor_gallery"))) return true
-    if (has("paper_single_chat_bottom_container") &&
-        has("message_layout_editor_text") { e -> e.parents.any { MomoMessages.resource(it) == "message_editor_gallery" } } &&
-        (editor || has("message_btn_openemotes"))) return true
-    return if (unknown) null else false
-}
-
-private fun chatPageStructure(root: AccessibilityNodeInfo): ChatPageStructure? {
-    val bounds = chatWindowBounds(root) ?: return null
-    return MomoMessages.ChatRead(root).use { read ->
-        val titles = read.find("chat_user_name") ?: return@use null
-        val lists = read.find("message_chat_recycler_view") ?: return@use null
-        if (chatCandidate(read, bounds, titles, lists) != true) return@use null
-        val title = titles.filter { MomoMessages.visible(it) && MomoMessages.contains(bounds, it.node.bounds) }
-            .singleOrNull { MomoMessages.cls(it.node, "TextView") }?.node
-        val list = lists.filter(MomoMessages::visible).singleOrNull()?.node
-        val atLatest = list?.let { !it.canScrollForward && (it.canScrollBackward || !it.isScrollable) } == true
-        val label = title?.let {
-            it.text?.toString()?.trim()?.takeIf { text -> text.isNotBlank() }
-                ?: it.contentDescription?.toString()?.trim().orEmpty()
-        }
-        ChatPageStructure(label, atLatest)
-    }
-}
-
-private val AccessibilityNodeInfo.canScrollForward: Boolean
-    get() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
-private val AccessibilityNodeInfo.canScrollBackward: Boolean
-    get() = actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
-
-
-internal fun chatSurface(page: AccessibilityNodeInfo): ChatSurface? {
-    val structure = chatPageStructure(page) ?: return null
-    val name = structure.title?.let(::normalizedName)?.let {
-        if (it.startsWith("与") && it.endsWith("对话")) it.removePrefix("与").removeSuffix("对话").trim() else it
-    }?.takeIf { it.isNotBlank() }
-    return ChatSurface(page, name, structure)
+private fun chatAtLatest(page: AccessibilityNodeInfo): Boolean {
+    val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/message_chat_recycler_view")
+    return try {
+        val list = nodes.singleOrNull { it.isVisibleToUser } ?: return false
+        val actions = list.actionList
+        !actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } &&
+            (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD } || !list.isScrollable)
+    } finally { nodes.forEach { it.recycle() } }
 }
 
 enum class ConversationOutcome { SENT, ALREADY_COMPLETED, NO_REPLY, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }
@@ -259,10 +206,8 @@ internal class ConversationTransactionImpl(
 
     private var contactId: String? = selected.matchedContactId
 
-    private fun sameChat(page: AccessibilityNodeInfo): ChatSurface? {
-        val surface = chatSurface(page) ?: return null
-        return surface.takeIf { it.title == normalizedName(selected.peerName) }
-    }
+    private fun sameChat(page: AccessibilityNodeInfo): Boolean =
+        chatTitle(page) == normalizedName(selected.peerName)
 
     private fun failure(reason: String, outcome: ConversationOutcome = ConversationOutcome.RETRYABLE): ConversationResult {
         report(reason, "FAULT")
@@ -295,12 +240,12 @@ internal class ConversationTransactionImpl(
         val entered = profile.enterProfile()
         val identity = if (entered) profile.captureIdentity { page ->
             selectedMainTab(page)?.let { !selected.captureListAvatar || it != "maintab_layout_chat" } == true ||
-                chatSurface(page)?.title?.let { selected.captureListAvatar || it != normalizedName(selected.peerName) } == true
+                chatTitle(page)?.let { selected.captureListAvatar || it != normalizedName(selected.peerName) } == true
         } else null
         if (identity?.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
             return cancel(if (interrupted()) "INTERRUPTED" else "PROFILE_CANCELLED")
         val profileDeparted: (AccessibilityNodeInfo) -> Boolean = { page ->
-            selectedMainTab(page) != null || source(page) || chatSurface(page)?.title != null
+            selectedMainTab(page) != null || source(page) || chatTitle(page) != null
         }
         val dynamics = if (identity?.contactId != null)
             profile.browsePersonalDynamics(selected.dynamicCountThreshold, profileDeparted) else null
@@ -358,9 +303,9 @@ internal class ConversationTransactionImpl(
                 return null to ConversationResult(ConversationOutcome.RETRYABLE, "ENTRY_NO_PROGRESS",
                     returnedToParent = readRoot(selected.sourceMatches) != null, finished = true)
             }
-            awaitPage(boundary) { sameChat(it) != null }?.let { return null to cancel(it) }
+            awaitPage(boundary) { sameChat(it) }?.let { return null to cancel(it) }
             if (!selected.captureListAvatar) {
-                captureIdentity({ sameChat(it) != null }, { sameChat(it)?.peerAvatar() })?.let {
+                captureIdentity({ sameChat(it) }, { if (sameChat(it)) peerAvatar(it) else null })?.let {
                     if (it.outcome == ConversationOutcome.CANCELLED) return null to it
                     return null to ConversationResult(it.outcome, it.reason,
                         returnedToParent = readRoot(selected.sourceMatches) != null,
@@ -372,23 +317,11 @@ internal class ConversationTransactionImpl(
             val conversationScope = ConversationScope(MOMO, contact)
             val target = object : MessageTarget {
                 override val scope = conversationScope
-                private fun title(page: AccessibilityNodeInfo): String? {
-                    val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/chat_user_name")
-                    return try {
-                        val node = nodes.singleOrNull { it.isVisibleToUser } ?: return null
-                        val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
-                            ?: node.contentDescription?.toString()?.trim().orEmpty()
-                        normalizedName(label).let {
-                            if (it.startsWith("与") && it.endsWith("对话"))
-                                it.removePrefix("与").removeSuffix("对话").trim() else it
-                        }.takeIf { it.isNotBlank() }
-                    } finally { nodes.forEach { it.recycle() } }
-                }
-                override fun matches(page: AccessibilityNodeInfo) =
-                    title(page) == normalizedName(selected.peerName)
+                override fun matches(page: AccessibilityNodeInfo) = sameChat(page)
                 override fun departureConfirmed(page: AccessibilityNodeInfo) =
-                    title(page)?.let { it != normalizedName(selected.peerName) } == true
-                override fun latestPosition(page: AccessibilityNodeInfo) = sameChat(page)?.atLatest
+                    chatTitle(page)?.let { it != normalizedName(selected.peerName) } == true
+                override fun latestPosition(page: AccessibilityNodeInfo) =
+                    if (sameChat(page)) chatAtLatest(page) else null
             }
             RuntimeLog.normal("会话", "会话目标", "当前会话已识别")
             return target to null
@@ -433,11 +366,11 @@ internal class ConversationTransactionImpl(
             val page = service.rootInActiveWindow.owned()
             if (page != null) {
                 val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
-                val usable = !otherApplication && nativeActive(page)
+                val usable = page.packageName?.toString() == MOMO
                 if (usable && accept(page)) return null
                 val departed = otherApplication || (usable && (
                     selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true ||
-                        chatSurface(page)?.title?.let { it != normalizedName(selected.peerName) } == true))
+                        chatTitle(page)?.let { it != normalizedName(selected.peerName) } == true))
                 roots.remove(page)
                 page.recycle()
                 if (departed) return "PAGE_DEPARTED"
@@ -455,7 +388,7 @@ internal class ConversationTransactionImpl(
     private fun returnToParent(): Boolean? {
         var accepted: AccessibilityNodeInfo? = null
         val reason = awaitPage(currentChange()) { page ->
-            (selected.sourceMatches(page) || sameChat(page) != null).also { if (it) accepted = page }
+            (selected.sourceMatches(page) || sameChat(page)).also { if (it) accepted = page }
         }
         if (reason != null) {
             cancel(reason)
