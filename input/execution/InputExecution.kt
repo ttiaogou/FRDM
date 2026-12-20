@@ -11,6 +11,7 @@ import com.freedom.input.api.InputWriteFailure
 import java.text.BreakIterator
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 import kotlin.random.Random
 
@@ -41,6 +42,8 @@ internal class InputExecution(
         val completion = CompletableFuture<Completion>()
         // Local ownership boundary only: interruption cannot release a running native action.
         val boundary = Any()
+        val cancelled = AtomicBoolean()
+        var terminal: Completion? = null
         var confirmed = 0
         var expected = ""
         var segments: List<String>? = null
@@ -51,7 +54,7 @@ internal class InputExecution(
 
         fun finish(status: InputStatus, detail: String? = null,
                    editor: AccessibilityNodeInfo? = null, failure: InputWriteFailure? = null) {
-            completion.complete(Completion(InputResult(status, confirmed, detail), editor, failure))
+            terminal = Completion(InputResult(status, confirmed, detail), editor, failure)
         }
 
         fun progress(point: String, elapsed: Long, detail: String) {
@@ -63,11 +66,15 @@ internal class InputExecution(
         }
 
         val step = object : Runnable {
-            override fun run() = synchronized(boundary) {
+            override fun run(): Unit = synchronized(boundary) {
                 if (completion.isDone) return@synchronized
                 var editor: AccessibilityNodeInfo? = null
                 var transferred = false
                 try {
+                    if (cancelled.get()) {
+                        finish(InputStatus.CANCELLED)
+                        return@synchronized
+                    }
                     if (dwellStart != 0L) {
                         val end = SystemClock.elapsedRealtime()
                         val uptime = SystemClock.uptimeMillis()
@@ -135,6 +142,10 @@ internal class InputExecution(
                     val arguments = Bundle().apply {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
                     }
+                    if (cancelled.get()) {
+                        finish(InputStatus.CANCELLED)
+                        return@synchronized
+                    }
                     progress("P01", SystemClock.elapsedRealtime(), "ACTION_SET_TEXT; actionThread=main")
                     val start = SystemClock.elapsedRealtime()
                     val accepted = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
@@ -160,8 +171,13 @@ internal class InputExecution(
                     finish(if (segments == null) InputStatus.READ_UNAVAILABLE else InputStatus.UNKNOWN,
                         "INPUT_EXCEPTION:${e.javaClass.simpleName}")
                 } finally {
-                    if (!transferred) editor?.recycle()
+                    try {
+                        if (!transferred) editor?.recycle()
+                    } finally {
+                        terminal?.let { completion.complete(it) }
+                    }
                 }
+                Unit
             }
         }
         if (!main.post(step)) return InputResult(InputStatus.UNKNOWN, detail = "MAIN_INPUT_POST_REJECTED")
@@ -170,9 +186,10 @@ internal class InputExecution(
             completion.get()
         } catch (_: InterruptedException) {
             interrupted = true
+            cancelled.set(true)
             synchronized(boundary) {
                 main.removeCallbacks(step)
-                if (!completion.isDone) finish(InputStatus.CANCELLED)
+                if (!completion.isDone) completion.complete(Completion(InputResult(InputStatus.CANCELLED, confirmed)))
             }
             completion.join()
         }
