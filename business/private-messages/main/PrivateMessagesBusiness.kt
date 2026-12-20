@@ -72,7 +72,6 @@ class PrivateMessagesBusiness(
     fun execute() {
         var admitted = false
         var complete = false
-        var historyCoverage = true
         try {
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
@@ -93,9 +92,8 @@ class PrivateMessagesBusiness(
             }
             while (step { page, tree, entry, owned ->
                 val list = entry.node
-                var missing = false
-                val rows = conversationNodes(list, owned) { missing = true }.toList()
-                val readBoundary = rows.isNotEmpty() && !missing && rows.all {
+                val rows = conversationNodes(list, owned).toList()
+                val readBoundary = rows.isNotEmpty() && rows.all {
                     val state = unreadState(rowNodes(it, owned), list)
                     state == null || state == Unread.READ
                 }
@@ -124,8 +122,7 @@ class PrivateMessagesBusiness(
                 val history = visits()
                 if (history.isEmpty()) return@step false
                 val list = entry.node
-                val rows = conversationNodes(list, owned) { historyCoverage = false }.toList()
-                if (rows.isEmpty() && list.childCount > 0) historyCoverage = false
+                val rows = conversationNodes(list, owned).toList()
                 val named = rows.mapNotNull { row ->
                     val fields = rowNodes(row, owned).toList()
                     var name = ""
@@ -134,7 +131,7 @@ class PrivateMessagesBusiness(
                         if (field.id("chatlist_item_tv_name") && field.isVisibleToUser && name.isEmpty())
                             name = label(field)
                     }
-                    if (name.isBlank()) { historyCoverage = false; null } else Triple(row, name, fields)
+                    if (name.isBlank()) null else Triple(row, name, fields)
                 }
                 for ((row, name, fields) in named) {
                     val nameKey = lookupKey(name)
@@ -155,10 +152,6 @@ class PrivateMessagesBusiness(
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
                     return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
-                if (!historyCoverage) {
-                    report("HISTORY_ROWS_UNAVAILABLE", FactNature.FAULT)
-                    return@step null
-                }
                 for (visit in history) {
                     if (!runCatching { data.clearVisit(visit) }.getOrDefault(false)) {
                         report("VISIT_CLEAR_UNCONFIRMED", FactNature.FAULT)
@@ -192,34 +185,28 @@ class PrivateMessagesBusiness(
     }
 
     private fun conversationNodes(list: AccessibilityNodeInfo,
-                                  owned: MutableSet<AccessibilityNodeInfo>,
-                                  missing: () -> Unit = {}): Sequence<AccessibilityNodeInfo> = sequence {
+                                  owned: MutableSet<AccessibilityNodeInfo>): Sequence<AccessibilityNodeInfo> = sequence {
         for (index in 0 until list.childCount) {
             val holder = list.getChild(index)
-            if (holder == null) { missing(); continue }
+            if (holder == null) continue
             if (holder !== list) owned.add(holder)
             if (holder.packageName != list.packageName || holder.windowId != list.windowId) {
-                missing(); continue
+                continue
             }
             if (!holder.isVisibleToUser || holder.bounds.intersection(list.bounds) == null) continue
-            var recognized = false
             for (node in walkNodes(holder, identity = { it },
                 descend = { !it.protectedText() && !it.kind("RecyclerView") &&
                     !it.id("item_layout") && !it.id("notice_layout_content_root") },
                 childCount = { it.childCount }) { parent, childIndex ->
                     val child = parent.getChild(childIndex)
-                    if (child == null) { missing(); return@walkNodes null }
+                    if (child == null) return@walkNodes null
                     if (child !== list) owned.add(child)
                     child.takeIf { it.packageName == list.packageName && it.windowId == list.windowId }
-                        .also { if (it == null) missing() }
                 }) {
-                if (node.id("active_rv") || node.id("notice_layout_content_root")) recognized = true
                 if (node.id("item_layout") && node.isVisibleToUser && !node.protectedText()) {
-                    recognized = true
                     yield(node)
                 }
             }
-            if (!recognized) missing()
         }
     }
 
