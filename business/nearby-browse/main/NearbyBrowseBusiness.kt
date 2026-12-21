@@ -33,7 +33,7 @@ class NearbyBrowseBusiness(
         nativeActive(page)
 
     private fun report(reason: String, nature: String = "NORMAL") {
-        if (nature == "FAULT") RuntimeLog.fault("附近", "业务结果", reason, service)
+        if (nature == "FAULT") RuntimeLog.fault("附近", "业务结果", reason)
         else RuntimeLog.normal("附近", "业务结果", reason)
     }
 

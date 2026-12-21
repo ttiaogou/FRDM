@@ -188,13 +188,13 @@ class DynamicBrowsingBusiness(
         } finally { page.recycle() }
         val fresh = service.rootInActiveWindow
         if (fresh == null) {
-            RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得", service)
+            RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得")
             return
         }
         try {
             val target = refreshControl(fresh)
             if (target == null) {
-                RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得", service)
+                RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得")
                 return
             }
             if (gesture.doubleTap(service, fresh, target, description = "dynamic-exit-refresh") == GestureStatus.COMPLETED)

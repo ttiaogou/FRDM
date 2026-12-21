@@ -183,7 +183,7 @@ internal class MessageTransactionImpl(
             replyRequested = true,
             replyTaskId = taskId)
         if (evidence == null) {
-            RuntimeLog.fault("消息", "采集未完成", "FRAME_ALIGNMENT_REJECTED", service)
+            RuntimeLog.fault("消息", "采集未完成", "FRAME_ALIGNMENT_REJECTED")
             releaseRoot()
             return null
         }
@@ -205,7 +205,7 @@ internal class MessageTransactionImpl(
             try {
                 data.recordNotSent(scope, taskId, index, action)
             } catch (e: Exception) {
-                RuntimeLog.fault("数据", "未发送事实保存", "STORAGE_UNCONFIRMED", service)
+                RuntimeLog.fault("数据", "未发送事实保存", "STORAGE_UNCONFIRMED")
             }
         }
         try {
@@ -229,7 +229,7 @@ internal class MessageTransactionImpl(
                     }
                     if (observed == null) {
                         if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
+                        RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE")
                         return@execution MessageOutcome.FAILED
                     }
                     frame(taskId, freshIntake, observed)
@@ -261,7 +261,7 @@ internal class MessageTransactionImpl(
                             freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
                             else -> "NO_REPLY_TARGETS"
                         }
-                        RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
+                        RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}")
                         return@execution MessageOutcome.RETRYABLE
                     }
                     val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
@@ -304,7 +304,7 @@ internal class MessageTransactionImpl(
                 if (task.segments.isNotEmpty()) {
                     segments = task.segments.filter { it.state == SegmentState.PREPARED }
                     if (segments.isEmpty() || segments.any { it.originalText == null }) {
-                        RuntimeLog.fault("消息", "草稿恢复", "NO_RECOVERABLE_DRAFT", service)
+                        RuntimeLog.fault("消息", "草稿恢复", "NO_RECOVERABLE_DRAFT")
                         return@execution MessageOutcome.RETRYABLE
                     }
                     RuntimeLog.normal("消息", "草稿恢复", "SAVED_DRAFT; READY_FOR_INPUT")
@@ -336,11 +336,11 @@ internal class MessageTransactionImpl(
                             return@execution MessageOutcome.NO_REPLY
                         }
                         if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
-                        else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
+                        else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}")
                         return@execution (if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
                     }
                     decision as AiResult.Decision
-                    if (decision.localFallback) RuntimeLog.faultAsync("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
+                    if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}")
                     else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
                     val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
                         else ReplyTask.Generation.REMOTE
@@ -355,7 +355,7 @@ internal class MessageTransactionImpl(
                         ?.let(MomoComposer::resolveEditor)
                     if (editor == null) {
                         if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE", service)
+                        RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE")
                         return@execution MessageOutcome.FAILED
                     }
                     val entered = try {
@@ -365,7 +365,7 @@ internal class MessageTransactionImpl(
                                 (result.detail?.let { "; detail=$it" } ?: "")
                             if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED)
                                 RuntimeLog.normal("文本输入", "输入结果", inputFact)
-                            else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
+                            else RuntimeLog.fault("文本输入", "输入结果", inputFact)
                         }
                     } finally { editor.recycle() }
                     if (entered.status != InputStatus.COMPLETE)
@@ -375,12 +375,12 @@ internal class MessageTransactionImpl(
                         ?.let(MomoComposer::resolveSend)
                     if (ready == null || button == null) {
                         if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "发送目标", "SEND_CONTROL_UNAVAILABLE", service)
+                        RuntimeLog.fault("消息", "发送目标", "SEND_CONTROL_UNAVAILABLE")
                         return@execution MessageOutcome.FAILED
                     }
                     val previous = MessageParser.outgoingNodeIds(ready)
                         ?: run {
-                        RuntimeLog.fault("消息", "执行目标", "OUTGOING_NODE_ID_UNAVAILABLE", service)
+                        RuntimeLog.fault("消息", "执行目标", "OUTGOING_NODE_ID_UNAVAILABLE")
                         return@execution MessageOutcome.FAILED
                     }
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
@@ -389,7 +389,7 @@ internal class MessageTransactionImpl(
                     try {
                         data.recordSendUnknown(scope, taskId, index, action)
                     } catch (e: Exception) {
-                        RuntimeLog.fault("数据", "发送前事实保存", "STORAGE_UNCONFIRMED", service)
+                        RuntimeLog.fault("数据", "发送前事实保存", "STORAGE_UNCONFIRMED")
                         return@execution MessageOutcome.FAILED
                     }
                     pendingSend = true
@@ -410,7 +410,7 @@ internal class MessageTransactionImpl(
                         data.recordSent(scope, taskId, index, action)
                         true
                     } catch (e: Exception) {
-                        RuntimeLog.faultAsync("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
+                        RuntimeLog.fault("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED")
                         false
                     }
                     if (saved)
@@ -419,9 +419,9 @@ internal class MessageTransactionImpl(
                     try {
                         if (!data.reconcileHistory(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
                                 UUID.randomUUID().toString(), System.currentTimeMillis())))
-                            RuntimeLog.faultAsync("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED", service)
+                            RuntimeLog.fault("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED")
                     } catch (e: Exception) {
-                        RuntimeLog.faultAsync("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
+                        RuntimeLog.fault("消息", "历史关联", "HISTORY_INTAKE_FAILED")
                     }
                 }
                 MessageOutcome.SENT
@@ -437,8 +437,8 @@ internal class MessageTransactionImpl(
             else MessageOutcome.CANCELLED
         } catch (e: Exception) {
             if (e is ConversationDataException)
-                RuntimeLog.fault("数据", "消息事务", e.code.name, service)
-            else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
+                RuntimeLog.fault("数据", "消息事务", e.code.name)
+            else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION")
             result = if (pendingSend) MessageOutcome.SEND_UNKNOWN
             else MessageOutcome.FAILED
         }
@@ -458,14 +458,14 @@ internal class MessageTransactionImpl(
         if (page != null && target.matches(page)) {
             when (MessageParser.outgoingSendStatus(page, previous)) {
                 MessageParser.SendStatus.FAILED -> {
-                    RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
+                    RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE")
                     return MessageOutcome.FAILED
                 }
                 MessageParser.SendStatus.SUCCESS -> return null
                 MessageParser.SendStatus.UNKNOWN -> Unit
             }
         }
-        RuntimeLog.fault("消息", "发送确认", "SEND_UNCONFIRMED", service)
+        RuntimeLog.fault("消息", "发送确认", "SEND_UNCONFIRMED")
         return MessageOutcome.SEND_UNKNOWN
     }
 

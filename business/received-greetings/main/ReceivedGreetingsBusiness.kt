@@ -162,7 +162,7 @@ class ReceivedGreetingsBusiness(
     private var round: GreetingRound? = null
 
     private fun report(reason: String, nature: String = "NORMAL") {
-        if (nature == "FAULT") RuntimeLog.fault("招呼", "业务结果", reason, service)
+        if (nature == "FAULT") RuntimeLog.fault("招呼", "业务结果", reason)
         else RuntimeLog.normal("招呼", "业务结果", reason)
     }
 
@@ -345,7 +345,7 @@ class ReceivedGreetingsBusiness(
             return false
         }
         val pending = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull()
-            ?: run { RuntimeLog.fault("招呼", "访问记录读取", "待处理访问读取失败", service); return false }
+            ?: run { RuntimeLog.fault("招呼", "访问记录读取", "待处理访问读取失败"); return false }
         val selected = work.select(list, pending)
         if (selected == null) {
             if (list.forward == false) {
@@ -361,7 +361,7 @@ class ReceivedGreetingsBusiness(
         val visit = existing ?: runCatching {
             visits.rememberVisit(VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(),
                 row.nameKey, row.rowKey))
-        }.getOrNull() ?: run { RuntimeLog.fault("招呼", "访问记录", "目标访问记录未取得", service); return false }
+        }.getOrNull() ?: run { RuntimeLog.fault("招呼", "访问记录", "目标访问记录未取得"); return false }
         var contact: String? = null
         val (outcome, returned) = run visitWork@{
             val avatar = row.avatarRegion ?: run {
@@ -407,7 +407,7 @@ class ReceivedGreetingsBusiness(
             } finally { fresh.recycle() }
             val child = createConversation(ConversationEntry(row.name, captured))
             val admittedPage = service.rootInActiveWindow ?: run {
-                RuntimeLog.fault("招呼", "会话目标", "CONVERSATION_ROOT_UNAVAILABLE", service)
+                RuntimeLog.fault("招呼", "会话目标", "CONVERSATION_ROOT_UNAVAILABLE")
                 return@visitWork MessageOutcome.RETRYABLE to false
             }
             val result = try {

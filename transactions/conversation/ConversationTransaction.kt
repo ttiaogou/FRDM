@@ -87,7 +87,7 @@ internal class ConversationTransactionImpl(
     }
 
     private fun report(reason: String, nature: String) {
-        if (nature == "FAULT") RuntimeLog.fault("会话", "事务结果", reason, service)
+        if (nature == "FAULT") RuntimeLog.fault("会话", "事务结果", reason)
         else RuntimeLog.normal("会话", "事务结果", reason)
     }
 

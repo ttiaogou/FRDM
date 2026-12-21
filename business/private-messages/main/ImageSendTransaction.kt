@@ -132,7 +132,7 @@ internal class ImageSendTransaction(
 
     private fun interruptedResult(): PrivateFollowUpResult {
         if (checkpoint != null) {
-            RuntimeLog.fault("图片", "发送证据", "IMAGE_STOPPED_SEND_UNCONFIRMED", service)
+            RuntimeLog.fault("图片", "发送证据", "IMAGE_STOPPED_SEND_UNCONFIRMED")
             return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, false, "IMAGE_STOPPED_SEND_UNCONFIRMED"))
         }
         return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
@@ -140,7 +140,7 @@ internal class ImageSendTransaction(
 
     private fun finishUnavailable(reason: String,
                                   status: PrivateFollowUpResult.Status = PrivateFollowUpResult.Status.UNKNOWN): PrivateFollowUpResult {
-        if (active()) RuntimeLog.fault("图片", "事务故障", reason, service)
+        if (active()) RuntimeLog.fault("图片", "事务故障", reason)
         return returnUnavailable(reason, status)
     }
 
@@ -151,17 +151,17 @@ internal class ImageSendTransaction(
     }
 
     private fun handBackUnknown(reason: String = "IMAGE_RESULT_UNKNOWN"): PrivateFollowUpResult {
-        if (active()) RuntimeLog.fault("图片", "发送证据", reason, service)
+        if (active()) RuntimeLog.fault("图片", "发送证据", reason)
         return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.UNKNOWN, true, reason))
     }
 
     private fun click(locate: (AccessibilityNodeInfo) -> Rect?): GestureStatus {
         val page = readRoot() ?: run {
-            if (active()) RuntimeLog.fault("图片", "点击目标", "ROOT_UNAVAILABLE", service)
+            if (active()) RuntimeLog.fault("图片", "点击目标", "ROOT_UNAVAILABLE")
             return GestureStatus.NOT_DISPATCHED
         }
         val target = locate(page) ?: run {
-            if (active()) RuntimeLog.fault("图片", "点击目标", "TARGET_UNAVAILABLE", service)
+            if (active()) RuntimeLog.fault("图片", "点击目标", "TARGET_UNAVAILABLE")
             return GestureStatus.NOT_DISPATCHED
         }
         return try { gestureTool.tap(service, page, target) }
@@ -174,11 +174,11 @@ internal class ImageSendTransaction(
     private fun dismissDirectory(page: AccessibilityNodeInfo): GestureStatus {
         val popupId = page.windowId
         val albumId = albumWindow ?: run {
-            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE", service)
+            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE")
             return GestureStatus.NOT_DISPATCHED
         }
         val coordinates = gestureTool.coordinates() ?: run {
-            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE", service)
+            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE")
             return GestureStatus.NOT_DISPATCHED
         }
         fun outsideRegion(): Rect? {
@@ -209,7 +209,7 @@ internal class ImageSendTransaction(
             } finally { windows.forEach { it.recycle() } }
         }
         val target = outsideRegion() ?: run {
-            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE", service)
+            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE")
             return GestureStatus.NOT_DISPATCHED
         }
         val region = ScreenRect(target.left, target.top, target.right, target.bottom)
@@ -248,7 +248,7 @@ internal class ImageSendTransaction(
         try {
             if (!active()) return interruptedResult()
             val chat = readRoot(::original) ?: run {
-                if (active()) RuntimeLog.fault("图片", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED", service)
+                if (active()) RuntimeLog.fault("图片", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED")
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
             }
             if (restoredCheckpoint == null) {
@@ -267,7 +267,7 @@ internal class ImageSendTransaction(
                     ?: return finishUnavailable("IMAGE_DIRECTORY_UNCONFIRMED")
                 val freedomTarget = directory(directoryPage)
                 if (freedomTarget == null) {
-                    RuntimeLog.fault("图片", "目录目标", "IMAGE_FREEDOM_MISSING", service)
+                    RuntimeLog.fault("图片", "目录目标", "IMAGE_FREEDOM_MISSING")
 
                     if (dismissDirectory(directoryPage) != GestureStatus.COMPLETED)
                         return returnUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED")
