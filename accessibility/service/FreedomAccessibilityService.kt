@@ -137,6 +137,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                         boundary = currentChange()
                         privateMessages?.execute()
                         receivedGreetings?.execute()
+                        nearbyBrowse?.execute()
+                        dynamicBrowsing?.execute()
                     }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
