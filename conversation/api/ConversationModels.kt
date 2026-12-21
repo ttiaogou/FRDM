@@ -270,6 +270,8 @@ class ReplyTask internal constructor(
     internal val reservedTargets: List<BaselineRow> get() =
         if (generation == Generation.INPUT_REJECTED)
             request.replyTargets.filter { it.messageId in rejectedTargetIds }
+        else if (state == TaskState.PENDING && !safetyTerminal &&
+            segments.all { it.state == SegmentState.PREPARED }) emptyList()
         else request.replyTargets
     val completedReplyTargets: List<BaselineRow> get() =
         if (state == TaskState.COMPLETED && segments.isNotEmpty()) request.replyTargets else emptyList()
