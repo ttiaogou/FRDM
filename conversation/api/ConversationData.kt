@@ -304,37 +304,9 @@ class ConversationData internal constructor(
             if (current.isEmpty())
                 return@synchronized LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty())
 
-            fun exact(
-                a: MessageEvidence,
-                b: MessageEvidence
-            ) = a.direction == b.direction && a.kind == b.kind && a.contentRevision == b.contentRevision
-
-            // The caller selects the fresh range from the current snapshot.
-            val rangeStart = current.indexOfFirst { it in requested }
-                .takeIf { it >= 0 } ?: current.size
-            val mapped = when {
-                history.isEmpty() && scopedTasks.isEmpty() ->
-                    requested.filter { !it.nonReplyMedia && it.qualifiedText() != null }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-                else -> {
-                    // Current observations do not prove historical occurrence identity.
-                    // Matching a reserved revision is ambiguity, not proof of the same occurrence.
-                    // Do not create a new identity while that actual task association is unproved.
-                    val conflict = current.indexOfLast { row ->
-                        history.any { it.stableMessageId in reservedIds && exact(it, row) } ||
-                            row.direction == Direction.INCOMING && reserved.any { it.revision == row.contentRevision }
-                    }
-                    val detached = current.drop(conflict + 1)
-                    if (conflict >= rangeStart || detached.isEmpty()) {
-                        // Accept current facts even when a durable task association is ambiguous.
-                        // No new IDs, pending obligations or send baseline may be invented.
-                        return@synchronized LatestObservation(
-                            current, lazy { contextOf(history, current, emptySet()) },
-                            history.isNotEmpty(), replyRows = requested
-                        )
-                    }
-                    detached.filter { it in requested && !it.nonReplyMedia && it.qualifiedText() != null }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-                }
-            }
+            val mapped = requested.filter {
+                it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
+            }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
             val selectedRows = requested.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
             val pendingIds = (saved?.pendingReplyIds.orEmpty() + selectedRows.mapNotNull { it.stableMessageId })
                 .distinct().filterNot { it in reservedIds }
