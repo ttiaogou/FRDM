@@ -284,7 +284,7 @@ internal class MessageTransactionImpl(
                         val message = context[index]
                         message.stableMessageId in ids
                     }
-                    val enqueued = data.enqueue(ReplyRequest(scope, taskId, selectedTargets), continuedTaskId)
+                    val enqueued = data.enqueue(ReplyRequest(scope, taskId, selectedTargets), initial.rows, continuedTaskId)
                     existing = enqueued
                     taskId = enqueued.request.taskId
                 }

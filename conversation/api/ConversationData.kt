@@ -46,7 +46,7 @@ interface ConversationReplies {
     /** Preserve observed appended facts without declaring a cross-session identity match. */
     fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>)
 
-    fun enqueue(request: ReplyRequest, continuedTaskId: String? = null): ReplyTask
+    fun enqueue(request: ReplyRequest, evidence: List<MessageEvidence>, continuedTaskId: String? = null): ReplyTask
 
     fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask?
 
@@ -363,12 +363,6 @@ class ConversationData internal constructor(
                     context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
             }
 
-            // Reading a window is not evidence of appended messages. Persist only reply obligations here.
-            if (mapped.isNotEmpty()) {
-                val next = History(scope, saved?.firstRecordedAtMillis ?: at,
-                    history + mapped, mapped.first().stableMessageId, pendingIds)
-                persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
-            }
             result
         }
 
@@ -417,7 +411,7 @@ class ConversationData internal constructor(
         }
 
     /** Transfer unclaimed obligations and their batch association atomically. */
-    override fun enqueue(request: ReplyRequest, continuedTaskId: String?): ReplyTask =
+    override fun enqueue(request: ReplyRequest, evidence: List<MessageEvidence>, continuedTaskId: String?): ReplyTask =
         synchronized(lock) {
             val at = now()
             val s = state(at)
@@ -425,7 +419,7 @@ class ConversationData internal constructor(
             val history = s.histories.singleOrNull { it.scope == request.scope }
             val visit = if (continuedTaskId != null) {
                 find(s, request.scope, continuedTaskId)
-                if (targetIds.isEmpty() || history == null || !history.pendingReplyIds.containsAll(targetIds))
+                if (targetIds.isEmpty())
                     fail(DataError.INVALID_EVIDENCE)
                 boundVisits(s, request.scope, continuedTaskId).singleOrNull() ?: fail(DataError.CONFLICT)
             } else null
@@ -460,14 +454,18 @@ class ConversationData internal constructor(
                     persist(s.copy(tasks = s.tasks.map { if (it === existing) updated else it }, visits = visits))
                 return@synchronized updated
             }
-            verifyTargets(s, request)
+            val rows = evidence.filter { it.stableMessageId in targetIds }
+            if (rows.size != targetIds.size || rows.any { row ->
+                    row.direction != Direction.INCOMING || row.qualifiedText() == null ||
+                        request.replyTargets.none { it.messageId == row.stableMessageId && it.revision == row.contentRevision }
+                }) fail(DataError.INVALID_EVIDENCE)
+            val nextHistory = History(request.scope, history?.firstRecordedAtMillis ?: at,
+                history?.rows.orEmpty() + rows, rows.firstOrNull()?.stableMessageId,
+                history?.pendingReplyIds.orEmpty().filterNot { it in targetIds })
             val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
             persist(s.copy(
                 tasks = s.tasks + task,
-                histories = s.histories.map {
-                    if (it === history) it.copy(pendingReplyIds = it.pendingReplyIds.filterNot { id -> id in targetIds })
-                    else it
-                },
+                histories = s.histories.filterNot { it.scope == request.scope } + nextHistory,
                 visits = s.visits.map {
                     if (it === visit) it.copy(replyTaskId = request.taskId, ownsContinuedReply = true) else it
                 }
