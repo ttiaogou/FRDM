@@ -19,9 +19,6 @@ internal object MessageVisualOcr {
 
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
-    internal fun recognitionCandidates(native: MessageObservation): List<MessageRow> =
-        native.rows.filter { it.ocrRegion != null }
-
     fun complete(
         native: MessageObservation,
         candidates: List<MessageRow>,
@@ -94,7 +91,7 @@ internal object MessageVisualOcr {
             return MessageObservation(
                 native.id,
                 if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
-                native.listBounds, frozen(completed), batch
+                native.listBounds, frozen(completed), batch, native.nativeRowCount
             )
         }
     }
@@ -109,7 +106,7 @@ internal object MessageVisualOcr {
         ObservationStatus.PARTIAL,
         native.listBounds,
         frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
-        batch
+        batch, native.nativeRowCount
     )
 
     private fun update(
@@ -123,7 +120,7 @@ internal object MessageVisualOcr {
                 row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
                 row.directionEvidence, row.kind, row.status, row.quality, row.rawText, row.tokens,
                 row.textProjection, row.visualIdentity, row.contentRevision, row.ocrRegion,
-                row.projectionStatus, p.evidence, row.structureConfirmed
+                row.projectionStatus, p.evidence, row.structureConfirmed, row.nativeRowIndex
             )
         }
         val resolved = p.text != null || p.quality == ContentQuality.NOT_TEXT
@@ -132,7 +129,7 @@ internal object MessageVisualOcr {
             row.directionEvidence, p.kind, if (!resolved) RowStatus.UNRESOLVED else if (row.direction == MessageDirection.UNKNOWN) RowStatus.UNKNOWN_DIRECTION else RowStatus.CONFIRMED,
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.visualIdentity,
-            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
+            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed, row.nativeRowIndex
         )
     }
 

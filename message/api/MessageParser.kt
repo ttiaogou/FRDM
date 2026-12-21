@@ -117,7 +117,9 @@ class MessageRow internal constructor(
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
     val ocrEvidence: MessageOcrEvidence? = null,
     /** Proven row structure/ownership, independent of whether its body text can be read. */
-    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED)
+    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED),
+    /** Native collection position, when exposed; rowIndex remains the observation-local ordinal. */
+    val nativeRowIndex: Int? = null
 ) {
     /** Native node evidence has no OCR score; do not invent a value of 1.0. */
     val projectionConfidence: Float? get() = if (textProjection == null) null else ocrEvidence?.projectionConfidence
@@ -128,7 +130,9 @@ class MessageObservation internal constructor(
     val status: ObservationStatus,
     val listBounds: Rect?,
     val rows: List<MessageRow>,
-    val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED
+    val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
+    /** Collection slots include notices; this is not the number of parsed messages. */
+    val nativeRowCount: Int? = null
 )
 
 /** The task supplies the actual native root or authorized image.
@@ -144,9 +148,6 @@ object MessageParser {
         MomoMessages.outgoingSendStatus(root, before)
 
     fun parse(root: AccessibilityNodeInfo, requireLatest: Boolean = false): MessageObservation = MomoMessages.parse(root, requireLatest)
-
-    fun ocrCandidates(native: MessageObservation): List<MessageRow> =
-        MessageVisualOcr.recognitionCandidates(native)
 
     /** Source bounds describe the supplied bitmap in screen coordinates. */
     fun complete(

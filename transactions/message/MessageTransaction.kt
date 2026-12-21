@@ -70,11 +70,11 @@ internal fun bindObservation(
 /** Select known incoming messages after the last known outgoing message.
  * Unknown direction affects only that row. Null means no incoming row was
  * identified in a tail containing unknown direction. */
-internal fun currentReplyRange(rows: List<MessageEvidence>): List<MessageEvidence>? {
-    val boundary = rows.indexOfLast { it.direction == Direction.OUTGOING }
+internal fun currentReplyRange(rows: List<MessageRow>): List<MessageRow>? {
+    val boundary = rows.indexOfLast { it.direction == MessageDirection.OUTGOING }
     val tail = rows.drop(boundary + 1)
-    val incoming = tail.filter { it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM }
-    return incoming.takeUnless { it.isEmpty() && tail.any { row -> row.direction == Direction.UNKNOWN } }
+    val incoming = tail.filter { it.direction == MessageDirection.INCOMING && it.kind != MessageKind.SYSTEM }
+    return incoming.takeUnless { it.isEmpty() && tail.any { row -> row.direction == MessageDirection.UNKNOWN } }
 }
 
 /** Same-page visit. The direct caller supplies a task and its actual stop condition. */
@@ -145,9 +145,13 @@ internal class MessageTransactionImpl(
         page: AccessibilityNodeInfo
     ): MessageObservation {
         val native = MessageParser.parse(page, requireLatest = true)
-        val candidates = MessageParser.ocrCandidates(native)
-        if (candidates.isEmpty())
+        // Direction and current reply range are native facts; OCR cannot establish either.
+        val requested = currentReplyRange(native.rows)
+        if (requested.orEmpty().none { it.ocrRegion != null || !it.textProjection.isNullOrBlank() })
             return native
+        // Existing history alignment still consumes visible text anchors; narrow that scope with its owner.
+        val candidates = native.rows.filter { it.ocrRegion != null }
+        if (candidates.isEmpty()) return native
         fun complete(image: Bitmap?, source: Rect) =
             MessageParser.complete(native, candidates, image, source, ocr)
         val window = page.window ?: return complete(null, Rect())
@@ -175,7 +179,7 @@ internal class MessageTransactionImpl(
         observed: MessageObservation
     ): Frame? {
         val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
-        val currentRange = currentReplyRange(raw)
+        val currentRange = currentReplyRange(observed.rows)?.map { raw[it.rowIndex] }
         val evidence = data.reconcileLatest(scope, raw,
             replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
             replyRequested = true)

@@ -198,8 +198,8 @@ object MomoMessages {
     internal fun parse(root: AccessibilityNodeInfo, requireLatest: Boolean = false): MessageObservation {
         val observation = MessageObservationId(root.windowId, SystemClock.elapsedRealtime())
         fun result(status: ObservationStatus, listBounds: Rect? = null,
-                   rows: List<MessageRow> = emptyList()) =
-            MessageObservation(observation, status, listBounds, frozen(rows))
+                   rows: List<MessageRow> = emptyList(), nativeRowCount: Int? = null) =
+            MessageObservation(observation, status, listBounds, frozen(rows), nativeRowCount = nativeRowCount)
         return ChatRead(root).use { read ->
             val listEvidence = read.find(LIST) ?: return@use result(ObservationStatus.TRUNCATED)
             val lists = listEvidence.map { it.node }.distinct()
@@ -214,11 +214,22 @@ object MomoMessages {
             val slots = lists.flatMap(read::rows).distinct()
             val listBounds = Rect(lists.first().bounds)
             lists.drop(1).forEach { listBounds.union(it.bounds) }
-            val ordered = slots.withIndex().sortedWith(compareBy<IndexedValue<AccessibilityNodeInfo>> { it.value.bounds.top }
-                .thenBy { it.value.bounds.bottom }.thenBy { it.index })
+            val nativeCount = try {
+                lists.singleOrNull()?.collectionInfo?.rowCount?.takeIf { it >= 0 }
+            } catch (_: RuntimeException) { null }
+            val positions = if (lists.size == 1) slots.associateWith { slot ->
+                try { slot.collectionItemInfo?.rowIndex?.takeIf { it >= 0 } }
+                catch (_: RuntimeException) { null }
+            } else emptyMap()
+            // Prefer the exposed collection order; absent or ambiguous positions do not reject readable rows.
+            val ordered = if (positions.size == slots.size &&
+                positions.values.all { it != null } && positions.values.distinct().size == slots.size)
+                slots.sortedBy { positions[it] }
+            else slots.withIndex().sortedWith(compareBy<IndexedValue<AccessibilityNodeInfo>> { it.value.bounds.top }
+                .thenBy { it.value.bounds.bottom }.thenBy { it.index }).map { it.value }
             val rows = ArrayList<MessageRow>()
             var previous: Rect? = null
-            for ((_, node) in ordered) {
+            for (node in ordered) {
                 val local = read.row(node)
                 val roots = local.filter { it.id == ROOT }.distinctBy { it.node }
                     .sortedWith(compareBy<Entry> { it.node.bounds.top }.thenBy { it.node.bounds.bottom })
@@ -228,7 +239,8 @@ object MomoMessages {
                         entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root ||
                             roots.size == 1 && entry.id == "message_tv_timestamp"
                     }
-                    val parsed = parseRow(rows.size, root, scoped, previous) ?: continue
+                    val parsed = parseRow(rows.size, root, scoped, previous,
+                        positions[node]?.takeIf { roots.size == 1 }) ?: continue
                     rows += parsed
                     previous = root.bounds
                 }
@@ -238,7 +250,7 @@ object MomoMessages {
                 rows.any { it.status == RowStatus.OCR_REQUIRED } -> ObservationStatus.OCR_REQUIRED
                 else -> ObservationStatus.COMPLETE
             }
-            result(status, listBounds, rows)
+            result(status, listBounds, rows, nativeCount)
         }
     }
 
@@ -246,7 +258,8 @@ object MomoMessages {
         index: Int,
         row: AccessibilityNodeInfo,
         entries: List<Entry>,
-        previous: Rect?
+        previous: Rect?,
+        nativeRowIndex: Int?
     ): MessageRow? {
         fun rootPath(e: Entry): List<AccessibilityNodeInfo>? {
             val nearest = e.parents.indexOfLast { resource(it) == ROOT }
@@ -305,7 +318,7 @@ object MomoMessages {
             return MessageRow(
                 index, row.bounds, bubble, avatar, direction, evidence, kind, status, quality,
                 raw, frozen(tokens), projection, identity, digest(raw.orEmpty()), crop, projectionStatus,
-                structureConfirmed = structureConfirmed
+                structureConfirmed = structureConfirmed, nativeRowIndex = nativeRowIndex
             )
         }
 
