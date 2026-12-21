@@ -39,13 +39,14 @@ internal fun chatBackControl(root: AccessibilityNodeInfo): Rect? {
 private fun chatTitle(page: AccessibilityNodeInfo): String? {
     val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/chat_user_name")
     return try {
-        val node = nodes.singleOrNull { it.isVisibleToUser } ?: return null
-        val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
-            ?: node.contentDescription?.toString()?.trim().orEmpty()
-        normalizedName(label).let {
-            if (it.startsWith("与") && it.endsWith("对话"))
-                it.removePrefix("与").removeSuffix("对话").trim() else it
-        }.takeIf { it.isNotBlank() }
+        nodes.filter { it.isVisibleToUser }.mapNotNull { node ->
+            val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                ?: node.contentDescription?.toString()?.trim().orEmpty()
+            normalizedName(label).let {
+                if (it.startsWith("与") && it.endsWith("对话"))
+                    it.removePrefix("与").removeSuffix("对话").trim() else it
+            }.takeIf { it.isNotBlank() }
+        }.distinct().singleOrNull()
     } finally { nodes.forEach { it.recycle() } }
 }
 

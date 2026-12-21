@@ -31,8 +31,7 @@ internal data class ReadingSurface(
     val comments: List<ReadingTextSample> = emptyList(),
     val images: Int? = null,
     val commentCount: Int? = null,
-    val likes: Int? = null,
-    val progress: List<Pair<Rect, Int>> = emptyList()
+    val likes: Int? = null
 )
 
 internal fun AccessibilityNodeInfo.safe(w: Rect) = bounds.let { b ->
@@ -152,8 +151,7 @@ internal object DynamicReadingPage {
                 terminal != null,
                 body = textSamples(bodyNodes, readingArea, outside),
                 comments = textSamples(commentBodies, readingArea, outside),
-                images = imageCount, commentCount = commentCount, likes = likes,
-                progress = projection(listNodes, readingArea))
+                images = imageCount, commentCount = commentCount, likes = likes)
         } catch (_: NodeUnavailable) {
             return null
         } finally { release() }
@@ -208,11 +206,6 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
             if (excluded.any { it.intersection(b) != null }) return@mapNotNull null
             ReadingTextSample(b, safeText(n)?.takeIf { it.isNotBlank() })
         }.distinctBy { it.bounds }
-
-    /** Transient movement evidence only, not a cross-screen content history. */
-    fun projection(nodes: List<AccessibilityNodeInfo>, viewport: Rect?): List<Pair<Rect, Int>> =
-    nodes.filter { it.visibleRegion() && viewport?.intersection(it.bounds) != null }
-        .map { it.bounds to listOf(it.className?.toString(), it.viewIdResourceName, safeText(it), it.childCount).hashCode() }
 
     fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
         find(id, scope).singleOrNull { kind == null || it.kind(kind) }
