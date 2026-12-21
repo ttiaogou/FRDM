@@ -211,7 +211,7 @@ internal class DynamicReadingTransaction(
                             val counts = text.captureCounts(service, page, surface.body, surface.comments, native, deadline, clock) {
                                 val actual = DynamicReadingPage.read(it, surface.kind)
                                 actual != null && actual.kind == surface.kind && actual.position == surface.position &&
-                                    actual.body == surface.body && actual.comments == surface.comments && actual.progress == surface.progress
+                                    actual.body == surface.body && actual.comments == surface.comments
                             }
                             val richer = ReadingPolicy.assess(content.copy(bodyCharacters = counts.first, commentCharacters = counts.second))
                             val elapsed = clock() - started

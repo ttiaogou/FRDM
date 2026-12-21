@@ -118,6 +118,14 @@ internal object MessageVisualOcr {
     ): MessageRow {
         // A usable text projection or positively classified nontext content is
         // independent of whether every original graphic contributed to the body.
+        if (p.evidence.executionFailure != null && p.raw == null && p.text == null) {
+            return MessageRow(
+                row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
+                row.directionEvidence, row.kind, row.status, row.quality, row.rawText, row.tokens,
+                row.textProjection, row.visualIdentity, row.contentRevision, row.ocrRegion,
+                row.projectionStatus, p.evidence, row.structureConfirmed
+            )
+        }
         val resolved = p.text != null || p.quality == ContentQuality.NOT_TEXT
         return MessageRow(
             row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
