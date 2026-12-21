@@ -199,10 +199,8 @@ object MomoMessages {
     internal fun parse(root: AccessibilityNodeInfo): MessageObservation {
         val observation = MessageObservationId(root.windowId, SystemClock.elapsedRealtime())
         fun result(status: ObservationStatus, listBounds: Rect? = null,
-                   rows: List<MessageRow> = emptyList(), nativeRowCount: Int? = null,
-                   atLatest: Boolean? = null) =
-            MessageObservation(observation, status, listBounds, frozen(rows),
-                nativeRowCount = nativeRowCount, atLatest = atLatest)
+                   rows: List<MessageRow> = emptyList(), atLatest: Boolean? = null) =
+            MessageObservation(observation, status, listBounds, frozen(rows), atLatest = atLatest)
         return ChatRead(root).use { read ->
             val listEvidence = read.find(LIST) ?: return@use result(ObservationStatus.TRUNCATED)
             val lists = listEvidence.map { it.node }.distinct()
@@ -213,46 +211,35 @@ object MomoMessages {
             val nativeCount = try {
                 lists.singleOrNull()?.collectionInfo?.rowCount?.takeIf { it >= 0 }
             } catch (_: RuntimeException) { null }
-            val positions = if (lists.size == 1) slots.associateWith { slot ->
-                try { slot.collectionItemInfo?.rowIndex?.takeIf { it >= 0 } }
+            val positions = slots.map { slot ->
+                slot to try { slot.collectionItemInfo?.rowIndex?.takeIf { it >= 0 } }
                 catch (_: RuntimeException) { null }
-            } else emptyMap()
-            // Collection slots include notices. Use the actual last slot, not the last parsed message.
-            val atLatest = lists.singleOrNull()?.let { list ->
-                val last = positions.values.filterNotNull().maxOrNull()
-                when {
-                    nativeCount == 0 && slots.isEmpty() -> true
-                    nativeCount != null && nativeCount > 0 && last == nativeCount - 1 -> true
-                    nativeCount != null && last != null && last < nativeCount - 1 &&
-                        positions.values.all { it != null } -> false
-                    // If native positions are unavailable, retain the existing scroll evidence as a fact.
-                    else -> try {
-                        val actions = list.actionList
-                        actions.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } &&
-                            (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD } || !list.isScrollable)
-                    } catch (_: RuntimeException) { null }
-                }
             }
-            // Prefer the exposed collection order; absent or ambiguous positions do not reject readable rows.
-            val ordered = if (positions.size == slots.size &&
-                positions.values.all { it != null } && positions.values.distinct().size == slots.size)
-                slots.sortedBy { positions[it] }
-            else slots.withIndex().sortedWith(compareBy<IndexedValue<AccessibilityNodeInfo>> { it.value.bounds.top }
-                .thenBy { it.value.bounds.bottom }.thenBy { it.index }).map { it.value }
+            // Use native collection order directly. Unpositioned children remain readable in native traversal order.
+            // No geometry-derived order or scroll-action substitute can prove the latest reply range.
+            val positioned = lists.size == 1 && positions.all { it.second != null } &&
+                positions.map { it.second }.distinct().size == positions.size
+            val ordered = if (positioned) positions.sortedBy { it.second } else positions
+            val last = ordered.lastOrNull()?.second
+            val atLatest = when {
+                !positioned || nativeCount == null -> null
+                nativeCount == 0 && slots.isEmpty() -> true
+                last == null || last >= nativeCount -> null
+                else -> last == nativeCount - 1
+            }
             val rows = ArrayList<MessageRow>()
             var previous: Rect? = null
-            for (node in ordered) {
+            for ((node, position) in ordered) {
                 val local = read.row(node)
                 val roots = local.filter { it.id == ROOT }.distinctBy { it.node }
-                    .sortedWith(compareBy<Entry> { it.node.bounds.top }.thenBy { it.node.bounds.bottom })
                 for (rootEntry in roots) {
                     val root = rootEntry.node
                     // The common one-root slot is already scoped by ChatRead.row.
                     val scoped = if (roots.size == 1) local else local.filter { entry ->
                         entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root
                     }
-                    val parsed = parseRow(rows.size, root, scoped, previous,
-                        positions[node]?.takeIf { roots.size == 1 })
+                    val parsed = parseRow(root, scoped, previous,
+                        position?.takeIf { roots.size == 1 })
                     rows += parsed
                     previous = root.bounds
                 }
@@ -262,12 +249,11 @@ object MomoMessages {
                 rows.any { it.status == RowStatus.OCR_REQUIRED } -> ObservationStatus.OCR_REQUIRED
                 else -> ObservationStatus.COMPLETE
             }
-            result(status, listBounds, rows, nativeCount, atLatest)
+            result(status, listBounds, rows, atLatest)
         }
     }
 
     private fun parseRow(
-        index: Int,
         row: AccessibilityNodeInfo,
         entries: List<Entry>,
         previous: Rect?,
@@ -321,14 +307,14 @@ object MomoMessages {
             // Text and following rows are excluded from the visual identity. Geometry is provisional.
             val identity = digest(
                 listOf(
-                    index, row.bounds, bubble, avatar, direction, timestamp,
+                    nativeRowIndex, row.bounds, bubble, avatar, direction, timestamp,
                     previous, structure
                 ).joinToString("\u001f")
             )
             return MessageRow(
-                index, row.bounds, bubble, avatar, direction, evidence, kind, status, quality,
+                row.bounds, bubble, avatar, direction, evidence, kind, status, quality,
                 raw, frozen(tokens), projection, identity, digest(raw.orEmpty()), crop, projectionStatus,
-                structureConfirmed = structureConfirmed, nativeRowIndex = nativeRowIndex
+                structureConfirmed = structureConfirmed
             )
         }
 

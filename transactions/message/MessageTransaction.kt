@@ -51,9 +51,10 @@ internal fun bindObservation(
     batch: String,
     at: Long
 ): List<MessageEvidence> {
-    return observed.rows.map { row ->
+    // Storage needs a unique ordinal within its own batch, not a native message identity.
+    return observed.rows.mapIndexed { index, row ->
         MessageEvidence(
-            batch, row.rowIndex, row.visualIdentity, row.contentRevision, null,
+            batch, index, row.visualIdentity, row.contentRevision, null,
             Direction.valueOf(row.direction.name), row.directionEvidence.name, Kind.valueOf(row.kind.name),
             when (row.quality) {
                 ContentQuality.VERIFIED -> Quality.VERIFIED
@@ -70,12 +71,11 @@ internal fun bindObservation(
 /** Select known incoming messages after the last known outgoing message.
  * Unknown direction affects only that row. Null means no incoming row was
  * identified in a tail containing unknown direction. */
-internal fun currentReplyRange(rows: List<MessageRow>): List<MessageRow>? {
+internal fun currentReplyRange(rows: List<MessageRow>): List<Int>? {
     val boundary = rows.indexOfLast { it.direction == MessageDirection.OUTGOING }
-    val tail = rows.drop(boundary + 1)
-    // System notices are not emitted as MessageRow by the native parser.
-    val incoming = tail.filter { it.direction == MessageDirection.INCOMING }
-    return incoming.takeUnless { it.isEmpty() && tail.any { row -> row.direction == MessageDirection.UNKNOWN } }
+    val tail = boundary + 1 until rows.size
+    val incoming = tail.filter { rows[it].direction == MessageDirection.INCOMING }
+    return incoming.takeUnless { it.isEmpty() && tail.any { i -> rows[i].direction == MessageDirection.UNKNOWN } }
 }
 
 /** Same-page visit. The direct caller supplies a task and its actual stop condition. */
@@ -145,9 +145,11 @@ internal class MessageTransactionImpl(
     private fun recognizeMessages(
         page: AccessibilityNodeInfo,
         native: MessageObservation,
-        requested: List<MessageRow>?
+        requested: List<Int>?
     ): MessageObservation {
-        if (requested.orEmpty().none { it.ocrRegion != null || !it.textProjection.isNullOrBlank() })
+        if (requested.orEmpty().none { i ->
+                native.rows[i].let { it.ocrRegion != null || !it.textProjection.isNullOrBlank() }
+            })
             return native
         // Existing history alignment still consumes visible text anchors; narrow that scope with its owner.
         val candidates = native.rows.filter { it.ocrRegion != null }
@@ -177,13 +179,13 @@ internal class MessageTransactionImpl(
 
     private fun frame(
         observed: MessageObservation,
-        requested: List<MessageRow>?
+        requested: List<Int>?
     ): Frame? {
         val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
         // OCR supplies content for the already selected native rows, not a new reply range.
-        val currentRange = requested?.map { raw[it.rowIndex] }
+        val currentRange = requested?.map(raw::get)
         val evidence = data.reconcileLatest(scope, raw,
-            replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
+            replyRowIndices = requested?.toSet(),
             replyRequested = true)
         if (evidence == null) {
             RuntimeLog.fault("消息", "采集未完成", "FRAME_ALIGNMENT_REJECTED", service)

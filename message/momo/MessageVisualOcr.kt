@@ -91,7 +91,7 @@ internal object MessageVisualOcr {
             return MessageObservation(
                 native.id,
                 if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
-                native.listBounds, frozen(completed), batch, native.nativeRowCount, native.atLatest
+                native.listBounds, frozen(completed), batch, native.atLatest
             )
         }
     }
@@ -106,7 +106,7 @@ internal object MessageVisualOcr {
         ObservationStatus.PARTIAL,
         native.listBounds,
         frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
-        batch, native.nativeRowCount, native.atLatest
+        batch, native.atLatest
     )
 
     private fun update(
@@ -117,19 +117,19 @@ internal object MessageVisualOcr {
         // independent of whether every original graphic contributed to the body.
         if (p.evidence.executionFailure != null && p.raw == null && p.text == null) {
             return MessageRow(
-                row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
+                row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
                 row.directionEvidence, row.kind, row.status, row.quality, row.rawText, row.tokens,
                 row.textProjection, row.visualIdentity, row.contentRevision, row.ocrRegion,
-                row.projectionStatus, p.evidence, row.structureConfirmed, row.nativeRowIndex
+                row.projectionStatus, p.evidence, row.structureConfirmed
             )
         }
         val resolved = p.text != null || p.quality == ContentQuality.NOT_TEXT
         return MessageRow(
-            row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
+            row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
             row.directionEvidence, p.kind, if (!resolved) RowStatus.UNRESOLVED else if (row.direction == MessageDirection.UNKNOWN) RowStatus.UNKNOWN_DIRECTION else RowStatus.CONFIRMED,
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.visualIdentity,
-            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed, row.nativeRowIndex
+            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
         )
     }
 

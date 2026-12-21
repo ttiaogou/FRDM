@@ -96,7 +96,6 @@ class MessageOcrEvidence(
 }
 
 class MessageRow internal constructor(
-    val rowIndex: Int,
     val rowBounds: Rect,
     val bubbleBounds: Rect?,
     val avatarBounds: Rect?,
@@ -117,9 +116,7 @@ class MessageRow internal constructor(
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
     val ocrEvidence: MessageOcrEvidence? = null,
     /** Proven row structure/ownership, independent of whether its body text can be read. */
-    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED),
-    /** Native collection position, when exposed; rowIndex remains the observation-local ordinal. */
-    val nativeRowIndex: Int? = null
+    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED)
 ) {
     /** Native node evidence has no OCR score; do not invent a value of 1.0. */
     val projectionConfidence: Float? get() = if (textProjection == null) null else ocrEvidence?.projectionConfidence
@@ -131,9 +128,7 @@ class MessageObservation internal constructor(
     val listBounds: Rect?,
     val rows: List<MessageRow>,
     val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
-    /** Collection slots include notices; this is not the number of parsed messages. */
-    val nativeRowCount: Int? = null,
-    /** Latest-end evidence of the observed list, independent of readable message facts. */
+    /** Native collection tail fact; null means that the latest end could not be observed. */
     val atLatest: Boolean? = null
 )
 
