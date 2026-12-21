@@ -167,7 +167,7 @@ class ConversationData internal constructor(
                 existing.visits.none { visit ->
                     visit.platform == t.request.scope.platform && visit.contactId == t.request.scope.contactId &&
                         t.request.scope.accountId == ConversationScope.LOCAL_PARTITION &&
-                        (visit.replyTaskId ?: visit.taskId) == t.request.taskId
+                        (visit.taskId) == t.request.taskId
                 }
         }
         if (histories.size != existing.histories.size || tasks.size != existing.tasks.size) {
@@ -196,7 +196,7 @@ class ConversationData internal constructor(
                 if (old != visit) fail(DataError.CONFLICT)
                 return@synchronized old
             }
-            if (visit.contactId != null || visit.replyTaskId != null) fail(DataError.INVALID_EVIDENCE)
+            if (visit.contactId != null) fail(DataError.INVALID_EVIDENCE)
             persist(s.copy(visits = s.visits + visit))
             visit
         }
@@ -210,8 +210,7 @@ class ConversationData internal constructor(
             requireId(contactId)
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: fail(DataError.NOT_FOUND)
-            if (old.copy(contactId = visit.contactId, replyTaskId = visit.replyTaskId,
-                ownsContinuedReply = visit.ownsContinuedReply) != visit ||
+            if (old.copy(contactId = visit.contactId) != visit ||
                 old.contactId != null &&
                 old.contactId != contactId
             ) fail(DataError.CONFLICT)
@@ -267,7 +266,7 @@ class ConversationData internal constructor(
             val contact = visit?.contactId ?: return@synchronized false
             val task = s.tasks.singleOrNull {
                 it.request.scope == ConversationScope(scope.platform, contact) &&
-                    it.request.taskId == (visit.replyTaskId ?: visit.taskId)
+                    it.request.taskId == (visit.taskId)
             } ?: return@synchronized false
             task.state == TaskState.COMPLETED
         } else true
@@ -336,7 +335,7 @@ class ConversationData internal constructor(
     private fun boundVisits(s: State, scope: ConversationScope, taskId: String): List<VisitCheckpoint> =
         s.visits.filter {
             scope.accountId == ConversationScope.LOCAL_PARTITION && it.platform == scope.platform &&
-                it.contactId == scope.contactId && (it.replyTaskId ?: it.taskId) == taskId
+                it.contactId == scope.contactId && (it.taskId) == taskId
         }
 
     /** Save the actual task and its selected message facts in one write. */
@@ -486,8 +485,8 @@ class ConversationData internal constructor(
         }
         val privateVisits = visits.filter { it.owner == "private-messages" }
         val otherVisits = visits.filter { it.owner != "private-messages" }
-        val privateTaskIds = privateVisits.mapTo(HashSet()) { it.replyTaskId ?: it.taskId }
-        val otherTaskIds = otherVisits.mapTo(HashSet()) { it.replyTaskId ?: it.taskId }
+        val privateTaskIds = privateVisits.mapTo(HashSet()) { it.taskId }
+        val otherTaskIds = otherVisits.mapTo(HashSet()) { it.taskId }
         val unknownIds = s.tasks.filter {
             it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN
         }.mapTo(HashSet()) { it.request.taskId }
@@ -508,7 +507,7 @@ class ConversationData internal constructor(
             // A possible dispatch keeps its exact visit association for read-only
             // resolution and for the original authoritative count if confirmed.
             visits = s.visits.filterNot {
-                it in privateVisits && (it.replyTaskId ?: it.taskId) !in unknownIds
+                it in privateVisits && (it.taskId) !in unknownIds
             }
         )
     }
@@ -635,7 +634,7 @@ class ConversationData internal constructor(
                 s.visits.any { visit ->
                     visit.owner == "private-messages" && visit.platform == scope.platform &&
                         visit.contactId == scope.contactId &&
-                        (visit.replyTaskId ?: visit.taskId) == taskId
+                        (visit.taskId) == taskId
                 }
             val previous = s.privateReplies.singleOrNull { it.scope == scope }
             // Count only the completed task, atomically with its receipt.

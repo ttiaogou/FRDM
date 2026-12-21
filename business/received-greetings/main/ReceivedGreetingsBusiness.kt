@@ -95,8 +95,8 @@ internal class GreetingRound private constructor(
         return null
     }
 
-    fun completedCheckpoint(taskId: String, contact: String, countable: Boolean): VisitRoundCheckpoint {
-        val next = if (countable) completed + (taskId to contact) else completed
+    fun completedCheckpoint(taskId: String, contact: String): VisitRoundCheckpoint {
+        val next = completed + (taskId to contact)
         return checkpoint.copy(payload = encode(settings, next, closing))
     }
 
@@ -413,7 +413,7 @@ class ReceivedGreetingsBusiness(
             val result = try {
                 val (target, failure) = child.enter(admittedPage)
                 if (target == null) return@visitWork (failure ?: MessageOutcome.FAILED) to false
-                createMessage(target).execute(MessageRequest(visit.replyTaskId ?: visit.taskId, false), admittedPage)
+                createMessage(target).execute(MessageRequest(visit.taskId, false), admittedPage)
             } finally { admittedPage.recycle() }
             val returned = result !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&
                 !Thread.currentThread().isInterrupted && child.returnToList() == true
@@ -443,12 +443,11 @@ class ReceivedGreetingsBusiness(
                     RuntimeLog.normal("招呼", "访问结果恢复", "outcome=$outcome")
                 } else {
                     if (actual.contactId != contact) return@run false
-                    val countable = outcome == MessageOutcome.SENT || actual.ownsReplyTask
-                    val next = work.completedCheckpoint(visit.taskId, contact, countable)
+                    val next = work.completedCheckpoint(visit.taskId, contact)
                     if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
                         return@run false
                     work.adopt(next)
-                    RuntimeLog.normal("招呼", "访问结果提交", "outcome=$outcome; countable=$countable")
+                    RuntimeLog.normal("招呼", "访问结果提交", "outcome=$outcome")
                 }
             } else {
                 work.defer()

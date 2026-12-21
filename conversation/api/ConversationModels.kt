@@ -76,23 +76,15 @@ data class VisitCheckpoint(
     val taskId: String,
     val nameKey: String,
     val rowKey: String,
-    val contactId: String? = null,
-    val replyTaskId: String? = null,
-    /** True only when the data owner created a new continuation for this visit. */
-    val ownsContinuedReply: Boolean = false
+    val contactId: String? = null
 ) {
     init {
         listOf(owner, platform, taskId).forEach(::requireId)
         requireHash(nameKey);
         requireHash(rowKey)
         contactId?.let(::requireId)
-        replyTaskId?.let(::requireId)
-        require(replyTaskId == null || contactId != null)
-        require(!ownsContinuedReply || replyTaskId != null && replyTaskId != taskId)
     }
 
-    /** The original visit task or a positively recorded new continuation, not an alias. */
-    val ownsReplyTask: Boolean get() = ownsContinuedReply || replyTaskId == null || replyTaskId == taskId
 
     internal fun sameKey(other: VisitCheckpoint) =
         owner == other.owner &&

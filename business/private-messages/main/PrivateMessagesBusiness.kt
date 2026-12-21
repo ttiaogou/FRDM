@@ -422,7 +422,7 @@ class PrivateMessagesBusiness(
                 return false
             }
             val request = MessageRequest(
-                visit.replyTaskId ?: visit.taskId,
+                visit.taskId,
                 true
             )
             val (outcome, returned) = run visitWork@{

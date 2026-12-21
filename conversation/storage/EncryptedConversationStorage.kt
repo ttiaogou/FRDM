@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(22);
+            d.writeInt(23);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -187,9 +187,7 @@ internal object ConversationCodec {
                 d.writeUTF(v.taskId)
                 d.writeUTF(v.nameKey);
                 d.writeUTF(v.rowKey);
-                d.nullable(v.contactId);
-                d.nullable(v.replyTaskId)
-                d.writeBoolean(v.ownsContinuedReply)
+                d.nullable(v.contactId)
             }
             d.writeInt(state.rounds.size)
             state.rounds.forEach { round ->
@@ -215,7 +213,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
-            check(d.readInt() == 22)
+            check(d.readInt() == 23)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -275,8 +273,7 @@ internal object ConversationCodec {
                 val rowKey = d.readUTF()
                 VisitCheckpoint(
                     owner, platform, taskId, nameKey, rowKey,
-                    d.nullable(), d.nullable(),
-                    d.readBoolean()
+                    d.nullable()
                 )
             }
             fun rounds() = List(d.count(MAX_ROUNDS)) {
