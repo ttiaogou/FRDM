@@ -38,6 +38,23 @@ object RuntimeLog {
     fun fault(source: String, action: String, result: String) =
         isolate { record(source, action, result, true) }
 
+    fun snapshot(service: android.accessibilityservice.AccessibilityService, targetPackage: String, event: android.view.accessibility.AccessibilityEvent, received: Long) = isolate {
+        val target = storage ?: return@isolate
+        val eventTime = event.eventTime
+        val eventType = event.eventType
+        val eventWindowId = event.windowId
+        enqueue {
+            val root = service.rootInActiveWindow ?: return@enqueue
+            try {
+                if (root.packageName?.toString() != targetPackage) return@enqueue
+                target.appendSnapshot(NodeSnapshot.capture(root, eventTime, eventType, eventWindowId, received))
+            } finally {
+                @Suppress("DEPRECATION")
+                root.recycle()
+            }
+        }
+    }
+
     private fun record(source: String, action: String, result: String, fault: Boolean) {
         val target = storage
         if (target == null) {

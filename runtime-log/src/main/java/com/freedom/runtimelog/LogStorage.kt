@@ -16,6 +16,38 @@ internal class LogStorage(internal val directory: File) {
         trim()
     }
 
+    fun appendSnapshot(snapshot: NodeSnapshot) {
+        val folder = File(directory, "snapshots")
+        if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) {
+            throw IOException("Cannot create snapshot directory")
+        }
+        val started = android.os.SystemClock.elapsedRealtime()
+        val file = File.createTempFile("snapshot-", ".json", folder)
+        try {
+            val data = snapshot.json()
+            data.put("queueMs", started - snapshot.finished)
+            val encoded = data.toString()
+            val serialized = android.os.SystemClock.elapsedRealtime()
+            file.writeText(encoded, Charsets.UTF_8)
+            val written = android.os.SystemClock.elapsedRealtime()
+            val metrics = JSONObject().put("timestamp", snapshot.timestamp)
+                .put("file", file.name).put("bytes", file.length())
+                .put("serializeMs", serialized - started).put("writeMs", written - serialized)
+            append(LogRecord(snapshot.timestamp, "node-snapshot", "saved", metrics.toString(), false))
+            val files = folder.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() }.orEmpty()
+            var used = files.sumOf { it.length() }
+            for (old in files) {
+                if (used <= capacity) break
+                val bytes = old.length()
+                if (!old.delete()) throw IOException("Cannot rotate snapshot")
+                used -= bytes
+            }
+        } catch (failure: Exception) {
+            file.delete()
+            throw failure
+        }
+    }
+
     fun trim() {
         var used = log.length()
         if (used <= capacity) return
