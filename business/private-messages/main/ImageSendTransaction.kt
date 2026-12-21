@@ -237,8 +237,7 @@ internal class ImageSendTransaction(
         val root = window.root ?: return false
         return try {
             root.windowId == window.id && root.packageName?.toString() == service.packageName &&
-                root.contentDescription?.toString() == "FRDM physical gesture visualization" &&
-                !root.isClickable && !root.isLongClickable && !root.isFocusable && !root.isEditable
+                root.contentDescription?.toString() == "FRDM physical gesture visualization"
         } finally { root.recycle() }
     }
 

@@ -25,8 +25,7 @@ private fun permitsWindow(service: AccessibilityService, windowId: Int, area: Re
             val overlay = other.root ?: return false
             try {
                 if (overlay.windowId != other.id || overlay.packageName?.toString() != service.packageName ||
-                    overlay.contentDescription?.toString() != "FRDM physical gesture visualization" ||
-                    overlay.isClickable || overlay.isLongClickable || overlay.isFocusable || overlay.isEditable) return false
+                    overlay.contentDescription?.toString() != "FRDM physical gesture visualization") return false
             } finally { overlay.recycle() }
         }
         return true
