@@ -428,12 +428,12 @@ class ConversationData internal constructor(
                     if (conflict >= rangeStart || detached.isEmpty()) {
                         // Accept current facts even when a durable task association is ambiguous.
                         // No new IDs, pending obligations or send baseline may be invented.
-                        return@synchronized project { LatestObservation(current, lazyOf(emptyList()), history.isNotEmpty()) }
+                        return@synchronized project { LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty()) }
                     }
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
                 else -> return@synchronized if (replyRequested)
-                    project { LatestObservation(current, lazyOf(emptyList()), history.isNotEmpty()) } else null
+                    project { LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty()) } else null
             }
             val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
             else emptyList()
@@ -465,19 +465,7 @@ class ConversationData internal constructor(
                 // Only a caller consuming context needs this projection, never a
                 // pre-input, pre-send or receipt frame merely aligning identities.
                 val currentFacts = current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
-                val context = lazy {
-                    var precedingText: String? = null
-                    val allContext = (past + currentFacts).mapIndexedNotNull { i, row ->
-                        row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
-                            val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
-                            ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
-                                i >= past.size, precedingText).also { precedingText = text }
-                        }
-                    }
-                    val background = allContext.filterNot { it.stableMessageId in targetIds }
-                        .takeLast(30 - targetIds.size).toSet()
-                    immutable(allContext.filter { it.stableMessageId in targetIds || it in background })
-                }
+                val context = lazy { contextOf(past, currentFacts, targetIds) }
                 LatestObservation(currentFacts,
                     context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
             }
@@ -501,6 +489,24 @@ class ConversationData internal constructor(
             }
             result
         }
+
+    private fun contextOf(
+        past: List<MessageEvidence>,
+        current: List<MessageEvidence>,
+        targetIds: Set<String>
+    ): List<ContextMessage> {
+        var precedingText: String? = null
+        val allContext = (past + current).mapIndexedNotNull { i, row ->
+            row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
+                val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+                ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
+                    i >= past.size, precedingText).also { precedingText = text }
+            }
+        }
+        val background = allContext.indices.filterNot { allContext[it].stableMessageId in targetIds }
+            .takeLast(30 - targetIds.size).toSet()
+        return immutable(allContext.filterIndexed { i, row -> row.stableMessageId in targetIds || i in background })
+    }
 
     private fun pendingFor(s: State, visit: VisitCheckpoint): Boolean =
         visit.contactId?.let { contact ->
