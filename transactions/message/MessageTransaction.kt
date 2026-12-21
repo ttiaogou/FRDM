@@ -432,13 +432,19 @@ internal class MessageTransactionImpl(
                 }
                 MessageOutcome.SENT
             }
-            if (result != MessageOutcome.SENT) break
+            if (result != MessageOutcome.SENT) {
+                // A normal no-reply conclusion does not erase an earlier actual send.
+                if (continuation != null && result == MessageOutcome.NO_REPLY)
+                    result = MessageOutcome.SENT
+                break
+            }
             if (appended.none { it.direction == Direction.INCOMING && !it.nonReplyMedia }) break
             if (data.replyFacts(scope, taskId)?.state != TaskState.COMPLETED) break
+            if (!active()) throw InterruptedException()
             continuation = appended
             taskId = UUID.randomUUID().toString()
             confirmedCount = 0
-            } while (active())
+            } while (true)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
