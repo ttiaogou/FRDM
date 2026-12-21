@@ -194,12 +194,7 @@ internal object ConversationCodec {
                 d.nullable(v.replyTaskId)
                 d.writeBoolean(v.ownsContinuedReply)
             }
-            d.writeInt(state.identities.size)
-            state.identities.forEach { identity ->
-                d.writeUTF(identity.platform)
-                d.writeUTF(identity.contactId)
-                d.writeUTF(identity.nickname)
-            }
+            d.writeInt(0) // Legacy nickname mapping slot; no longer written.
             d.writeInt(state.rounds.size)
             state.rounds.forEach { round ->
                 d.writeUTF(round.owner)

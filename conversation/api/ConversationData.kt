@@ -41,15 +41,12 @@ interface ConversationReplies {
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
         replyRowIndices: Set<Int>? = null,
-        replyRequested: Boolean = false,
-        replyTaskId: String? = null
+        replyRequested: Boolean = false
     ): LatestObservation?
 
     fun reconcileHistory(scope: ConversationScope, evidence: List<MessageEvidence>): Boolean
 
     fun enqueue(request: ReplyRequest, continuedTaskId: String? = null): ReplyTask
-
-    fun hasPendingReply(scope: ConversationScope, taskId: String): Boolean
 
     fun task(
         scope: ConversationScope,
@@ -135,7 +132,7 @@ class ConversationData internal constructor(
             next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
             next.visits.size > MAX_VISITS || next.rounds.size > MAX_ROUNDS ||
-            next.identities.size > MAX_IDENTITIES || next.privateReplies.size > MAX_IDENTITIES
+            next.privateReplies.size > MAX_IDENTITIES
         ) {
             fail(DataError.CAPACITY)
         }
@@ -292,19 +289,17 @@ class ConversationData internal constructor(
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
         replyRowIndices: Set<Int>?,
-        replyRequested: Boolean,
-        replyTaskId: String?
-    ): LatestObservation? = reconcile(scope, evidence, replyRowIndices, replyRequested, replyTaskId) { it() }
+        replyRequested: Boolean
+    ): LatestObservation? = reconcile(scope, evidence, replyRowIndices, replyRequested) { it() }
 
     override fun reconcileHistory(scope: ConversationScope, evidence: List<MessageEvidence>): Boolean =
-        reconcile(scope, evidence, null, false, null) { true } ?: false
+        reconcile(scope, evidence, null, false) { true } ?: false
 
     private fun <T> reconcile(
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
         replyRowIndices: Set<Int>?,
         replyRequested: Boolean,
-        replyTaskId: String?,
         project: (() -> LatestObservation) -> T
     ): T? =
         synchronized(lock) {
@@ -508,21 +503,10 @@ class ConversationData internal constructor(
         return immutable(allContext.filterIndexed { i, row -> row.stableMessageId in targetIds || i in background })
     }
 
-    private fun pendingFor(s: State, visit: VisitCheckpoint): Boolean =
-        visit.contactId?.let { contact ->
-            s.histories.any { it.scope == ConversationScope(visit.platform, contact) && it.pendingReplyIds.isNotEmpty() }
-        } == true
-
     private fun boundVisits(s: State, scope: ConversationScope, taskId: String): List<VisitCheckpoint> =
         s.visits.filter {
             scope.accountId == ConversationScope.LOCAL_PARTITION && it.platform == scope.platform &&
                 it.contactId == scope.contactId && (it.replyTaskId ?: it.taskId) == taskId
-        }
-
-    override fun hasPendingReply(scope: ConversationScope, taskId: String): Boolean =
-        synchronized(lock) {
-            val s = state(now())
-            boundVisits(s, scope, taskId).any { pendingFor(s, it) }
         }
 
     /** Transfer unclaimed obligations and their batch association atomically. */

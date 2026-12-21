@@ -172,15 +172,13 @@ internal class MessageTransactionImpl(
 
 
     private fun frame(
-        taskId: String,
         observed: MessageObservation
     ): Frame? {
         val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
         val currentRange = currentReplyRange(raw)
         val evidence = data.reconcileLatest(scope, raw,
             replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
-            replyRequested = true,
-            replyTaskId = taskId)
+            replyRequested = true)
         if (evidence == null) {
             RuntimeLog.fault("消息", "采集未完成", "FRAME_ALIGNMENT_REJECTED", service)
             releaseRoot()
@@ -220,7 +218,7 @@ internal class MessageTransactionImpl(
                     RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
                     return@execution MessageOutcome.FAILED
                 }
-                val initial = frame(taskId, observed)
+                val initial = frame(observed)
                     ?: return@execution MessageOutcome.FAILED
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 if (existing != null && existing.state != TaskState.INTERCEPTED &&
