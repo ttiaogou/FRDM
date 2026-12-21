@@ -245,10 +245,6 @@ class PrivateMessagesBusiness(
             child.takeIf { it.packageName == row.packageName && it.windowId == row.windowId }
         }.filter { !it.protectedText() }
 
-    private fun rowField(row: AccessibilityNodeInfo, id: String,
-                         owned: MutableSet<AccessibilityNodeInfo>) =
-        rowNodes(row, owned).firstOrNull { it.id(id) && it.isVisibleToUser }
-
     private fun submitScroll(page: AccessibilityNodeInfo, tree: PageTree, entry: Entry,
                              direction: VerticalSwipeDirection): Boolean {
         val list = entry.node

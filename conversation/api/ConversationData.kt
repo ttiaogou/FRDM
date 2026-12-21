@@ -461,23 +461,24 @@ class ConversationData internal constructor(
                     selectedRows.any { it.stableMessageId in settledIds } &&
                         selectedRows.all { it.nonReplyMedia || it.stableMessageId in settledIds }
                 }
-                // The immutable linked snapshot is also the context source.
+                // Current observed rows remain context even without a durable identity.
                 // Only a caller consuming context needs this projection, never a
                 // pre-input, pre-send or receipt frame merely aligning identities.
+                val currentFacts = current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
                 val context = lazy {
                     var precedingText: String? = null
-                    val allContext = linked.mapIndexedNotNull { i, row ->
+                    val allContext = (past + currentFacts).mapIndexedNotNull { i, row ->
                         row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
                             val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
                             ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
                                 i >= past.size, precedingText).also { precedingText = text }
                         }
                     }
-                    val backgroundIds = allContext.filterNot { it.stableMessageId in targetIds }
-                        .takeLast(30 - targetIds.size).mapNotNullTo(HashSet()) { it.stableMessageId }
-                    immutable(allContext.filter { it.stableMessageId in targetIds || it.stableMessageId in backgroundIds })
+                    val background = allContext.filterNot { it.stableMessageId in targetIds }
+                        .takeLast(30 - targetIds.size).toSet()
+                    immutable(allContext.filter { it.stableMessageId in targetIds || it in background })
                 }
-                LatestObservation(current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row },
+                LatestObservation(currentFacts,
                     context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
             }
 
