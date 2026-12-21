@@ -73,7 +73,8 @@ internal fun bindObservation(
 internal fun currentReplyRange(rows: List<MessageRow>): List<MessageRow>? {
     val boundary = rows.indexOfLast { it.direction == MessageDirection.OUTGOING }
     val tail = rows.drop(boundary + 1)
-    val incoming = tail.filter { it.direction == MessageDirection.INCOMING && it.kind != MessageKind.SYSTEM }
+    // System notices are not emitted as MessageRow by the native parser.
+    val incoming = tail.filter { it.direction == MessageDirection.INCOMING }
     return incoming.takeUnless { it.isEmpty() && tail.any { row -> row.direction == MessageDirection.UNKNOWN } }
 }
 
@@ -144,7 +145,9 @@ internal class MessageTransactionImpl(
     private fun observeMessages(
         page: AccessibilityNodeInfo
     ): MessageObservation {
-        val native = MessageParser.parse(page, requireLatest = true)
+        val native = MessageParser.parse(page)
+        // Older visible rows are still collected; they are not the latest reply range.
+        if (native.atLatest != true) return native
         // Direction and current reply range are native facts; OCR cannot establish either.
         val requested = currentReplyRange(native.rows)
         if (requested.orEmpty().none { it.ocrRegion != null || !it.textProjection.isNullOrBlank() })
@@ -221,6 +224,10 @@ internal class MessageTransactionImpl(
                     if (!active()) throw InterruptedException()
                     RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
                     return@execution MessageOutcome.FAILED
+                }
+                if (observed.atLatest != true) {
+                    RuntimeLog.fault("消息", "回复范围", "LATEST_RANGE_UNCONFIRMED; rows=${observed.rows.size}; latest=${observed.atLatest}", service)
+                    return@execution MessageOutcome.RETRYABLE
                 }
                 val initial = frame(observed)
                     ?: return@execution MessageOutcome.FAILED

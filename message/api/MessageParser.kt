@@ -40,7 +40,7 @@ enum class OcrFailure {
 /** Only positively admitted message structures have a row status. */
 enum class RowStatus { CONFIRMED, UNKNOWN_DIRECTION, UNRESOLVED, OCR_REQUIRED }
 
-enum class ObservationStatus { COMPLETE, PARTIAL, OCR_REQUIRED, NOT_CHAT, NO_UNIQUE_LIST, TRUNCATED, STALE }
+enum class ObservationStatus { COMPLETE, PARTIAL, OCR_REQUIRED, NOT_CHAT, TRUNCATED }
 
 /** Scope identifies one detached observation, not a permanent conversation identity. */
 data class MessageObservationId(val windowId: Int, val capturedAtMillis: Long)
@@ -132,7 +132,9 @@ class MessageObservation internal constructor(
     val rows: List<MessageRow>,
     val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
     /** Collection slots include notices; this is not the number of parsed messages. */
-    val nativeRowCount: Int? = null
+    val nativeRowCount: Int? = null,
+    /** Latest-end evidence of the observed list, independent of readable message facts. */
+    val atLatest: Boolean? = null
 )
 
 /** The task supplies the actual native root or authorized image.
@@ -147,7 +149,7 @@ object MessageParser {
     fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Int?): SendStatus =
         MomoMessages.outgoingSendStatus(root, before)
 
-    fun parse(root: AccessibilityNodeInfo, requireLatest: Boolean = false): MessageObservation = MomoMessages.parse(root, requireLatest)
+    fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 
     /** Source bounds describe the supplied bitmap in screen coordinates. */
     fun complete(

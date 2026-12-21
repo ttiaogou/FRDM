@@ -195,22 +195,17 @@ object MomoMessages {
             MessageParser.SendStatus.SUCCESS
         }
 
-    internal fun parse(root: AccessibilityNodeInfo, requireLatest: Boolean = false): MessageObservation {
+    internal fun parse(root: AccessibilityNodeInfo): MessageObservation {
         val observation = MessageObservationId(root.windowId, SystemClock.elapsedRealtime())
         fun result(status: ObservationStatus, listBounds: Rect? = null,
-                   rows: List<MessageRow> = emptyList(), nativeRowCount: Int? = null) =
-            MessageObservation(observation, status, listBounds, frozen(rows), nativeRowCount = nativeRowCount)
+                   rows: List<MessageRow> = emptyList(), nativeRowCount: Int? = null,
+                   atLatest: Boolean? = null) =
+            MessageObservation(observation, status, listBounds, frozen(rows),
+                nativeRowCount = nativeRowCount, atLatest = atLatest)
         return ChatRead(root).use { read ->
             val listEvidence = read.find(LIST) ?: return@use result(ObservationStatus.TRUNCATED)
             val lists = listEvidence.map { it.node }.distinct()
             if (lists.isEmpty()) return@use result(ObservationStatus.NOT_CHAT)
-            if (requireLatest) {
-                val list = lists.singleOrNull { it.isVisibleToUser } ?: return@use result(ObservationStatus.NO_UNIQUE_LIST)
-                val actions = list.actionList
-                if (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } ||
-                    (actions.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD } && list.isScrollable))
-                    return@use result(ObservationStatus.STALE)
-            }
             val slots = lists.flatMap(read::rows).distinct()
             val listBounds = Rect(lists.first().bounds)
             lists.drop(1).forEach { listBounds.union(it.bounds) }
@@ -221,6 +216,22 @@ object MomoMessages {
                 try { slot.collectionItemInfo?.rowIndex?.takeIf { it >= 0 } }
                 catch (_: RuntimeException) { null }
             } else emptyMap()
+            // Collection slots include notices. Use the actual last slot, not the last parsed message.
+            val atLatest = lists.singleOrNull()?.let { list ->
+                val last = positions.values.filterNotNull().maxOrNull()
+                when {
+                    nativeCount == 0 && slots.isEmpty() -> true
+                    nativeCount != null && nativeCount > 0 && last == nativeCount - 1 -> true
+                    nativeCount != null && last != null && last < nativeCount - 1 &&
+                        positions.values.all { it != null } -> false
+                    // If native positions are unavailable, retain the existing scroll evidence as a fact.
+                    else -> try {
+                        val actions = list.actionList
+                        actions.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } &&
+                            (actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD } || !list.isScrollable)
+                    } catch (_: RuntimeException) { null }
+                }
+            }
             // Prefer the exposed collection order; absent or ambiguous positions do not reject readable rows.
             val ordered = if (positions.size == slots.size &&
                 positions.values.all { it != null } && positions.values.distinct().size == slots.size)
@@ -250,7 +261,7 @@ object MomoMessages {
                 rows.any { it.status == RowStatus.OCR_REQUIRED } -> ObservationStatus.OCR_REQUIRED
                 else -> ObservationStatus.COMPLETE
             }
-            result(status, listBounds, rows, nativeCount)
+            result(status, listBounds, rows, nativeCount, atLatest)
         }
     }
 

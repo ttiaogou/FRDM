@@ -91,7 +91,7 @@ internal object MessageVisualOcr {
             return MessageObservation(
                 native.id,
                 if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
-                native.listBounds, frozen(completed), batch, native.nativeRowCount
+                native.listBounds, frozen(completed), batch, native.nativeRowCount, native.atLatest
             )
         }
     }
@@ -106,7 +106,7 @@ internal object MessageVisualOcr {
         ObservationStatus.PARTIAL,
         native.listBounds,
         frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
-        batch, native.nativeRowCount
+        batch, native.nativeRowCount, native.atLatest
     )
 
     private fun update(
