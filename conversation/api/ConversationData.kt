@@ -365,12 +365,17 @@ class ConversationData internal constructor(
             val request = ReplyRequest(scope, taskId,
                 rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
             val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
-            val nextHistory = History(scope, history?.firstRecordedAtMillis ?: at, history?.rows.orEmpty() + rows)
+            // Reuse the exact acquired observation, not a row position from another send.
+            val selected = rows.associateBy { it.observationId to it.rowIndex }
+            val background = history?.rows.orEmpty().filterNot {
+                (it.observationId to it.rowIndex) in selected
+            }
+            val nextHistory = History(scope, history?.firstRecordedAtMillis ?: at, background + rows)
             persist(s.copy(tasks = s.tasks + task,
                 histories = s.histories.filterNot { it.scope == scope } + nextHistory))
             val ids = request.replyTargets.mapTo(HashSet()) { it.messageId }
-            val observed = current.map { row -> rows.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
-            task to contextOf(history?.rows.orEmpty(), observed, ids)
+            val observed = current.map { row -> selected[row.observationId to row.rowIndex] ?: row }
+            task to contextOf(background, observed, ids)
         }
 
     override fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage> =
