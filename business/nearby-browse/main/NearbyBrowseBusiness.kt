@@ -82,17 +82,15 @@ class NearbyBrowseBusiness(
     }
 
     private fun drive(page: AccessibilityNodeInfo): Boolean {
+        if (clock() >= deadline) {
+            preferProfile = false
+            finish(page, NearbyPage.dynamicControl(page) ?: return false)
+            return false
+        }
         val scope = NearbyPage.listScope(page) ?: return false
         scope.use {
             val ad = scope.advertisement()
             if (ad == null) closeAttempted = false
-
-            // Only an unresolved physical action or an active child delays the original deadline.
-            if (clock() >= deadline) {
-                preferProfile = false
-                finish(page, scope.dynamicControl(page, ad) ?: return false)
-                return false
-            }
 
             val close = ad?.close
             if (close != null && !closeAttempted) {

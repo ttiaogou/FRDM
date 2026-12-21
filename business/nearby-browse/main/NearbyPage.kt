@@ -96,8 +96,14 @@ internal object NearbyPage {
         fun scrollRegion(ad: Advertisement?): Rect? =
             NearbyPage.scrollRegion(window, list, ad)
 
-        fun dynamicControl(page: AccessibilityNodeInfo, ad: Advertisement?): Rect? {
-            return try {
+        override fun close() = reader.close()
+    }
+
+    fun dynamicControl(page: AccessibilityNodeInfo): Rect? {
+        val window = activeBounds(page) ?: return null
+        return try {
+            NearbyRead(page).use { reader ->
+                val ad = advertisement(page, window, null, reader)
                 val tabs = reader.find(page, "tablayout_id").singleOrNull() ?: return null
                 val tab = reader.walk(tabs).singleOrNull {
                     it.kind("ActionBar\$Tab") && it.usable() &&
@@ -105,15 +111,13 @@ internal object NearbyPage {
                             !title.protected() && title.text?.toString() == "动态" && title.isVisibleToUser
                         }
                 } ?: return null
-                tab.bounds.takeIf { tabs.bounds.contains(it) && window.contains(it) && NearbyPage.unobstructed(it, ad) }
-            } catch (_: NearbyRead.Unavailable) { null }
-        }
-
-        override fun close() = reader.close()
+                tab.bounds.takeIf { tabs.bounds.contains(it) && window.contains(it) && unobstructed(it, ad) }
+            }
+        } catch (_: NearbyRead.Unavailable) { null }
     }
 
-    /** Advertisement detection only scans branches outside the known people list. */
-    private fun advertisement(root: AccessibilityNodeInfo, window: Rect, list: AccessibilityNodeInfo,
+    /** Advertisement detection only scans branches outside people lists. */
+    private fun advertisement(root: AccessibilityNodeInfo, window: Rect, list: AccessibilityNodeInfo?,
                               read: NearbyRead): Advertisement? {
         val adLabels = setOf("帮我找", "还没有找合适的？", "小陌按你的偏好找人")
         var label: AccessibilityNodeInfo? = null
@@ -122,7 +126,7 @@ internal object NearbyPage {
         val candidates = ArrayList<Pair<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>>()
         // Keep only the relevant label and plausible three-child containers.
         // A second primary label is already sufficient to reject a close action.
-        for (node in read.walk(root) { it != list }) {
+        for (node in read.walk(root) { it != list && (list != null || !it.kind("RecyclerView")) }) {
             if (node == list || !node.isVisibleToUser) continue
             if (node.kind("TextView") && !node.protected()) {
                 val text = node.text?.toString()
