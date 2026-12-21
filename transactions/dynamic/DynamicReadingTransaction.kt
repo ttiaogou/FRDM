@@ -196,9 +196,15 @@ internal class DynamicReadingTransaction(
                 fun release() { if (!released) { page.recycle(); released = true } }
                 try {
                     if (page.packageName?.toString() != MOMO) return detailScopeLeft(false)
-                    val surface = DynamicReadingPage.read(page, entered, facts = facts == null,
-                        returnOnly = facts != null && (completed >= planned || clock() >= deadline))
-                        ?: return failed("DETAIL_SURFACE_UNCONFIRMED")
+                    val returnOnly = facts != null && (completed >= planned || clock() >= deadline)
+                    val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
+                    if (surface == null) {
+                        if (!returnOnly || entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
+                        if (com.freedom.transactions.page.selectedMainTab(page) != null) return detailScopeLeft(false)
+                        release()
+                        if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
+                        continue
+                    }
                     if (entered == null) {
                         entered = surface.kind
                         if (entered == ReadingKind.IMAGE) {
@@ -267,7 +273,11 @@ internal class DynamicReadingTransaction(
                             try {
                                 if (current.packageName?.toString() != MOMO) return detailScopeLeft(false)
                                 val returning = DynamicReadingPage.read(current, entered, facts = false, returnOnly = true)
-                                    ?: return failed("DETAIL_SURFACE_UNCONFIRMED")
+                                if (returning == null) {
+                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
+                                    if (com.freedom.transactions.page.selectedMainTab(current) != null) return detailScopeLeft(false)
+                                    continue
+                                }
                                 val target = returning.close ?: continue
                                 return tapReturn(current, target)
                             } finally { current.recycle() }

@@ -93,8 +93,13 @@ internal object DynamicReadingPage {
                     children.drop(1).any { it?.kind("ViewGroup") == true }
             }
             if (returnOnly && entered == ReadingKind.ORDINARY) {
-                val toolbar = root.walk { !it.kind("RecyclerView") }.filter(::header).singleOrNull()
-                    ?: return null
+                val toolbar = root.walk { !it.kind("RecyclerView") }
+                    .filter { it.kind("FrameLayout") }
+                    .flatMap { container ->
+                        container.childSlots().filterNotNull().asSequence()
+                            .filter { !it.kind("RecyclerView") }
+                            .flatMap { holder -> holder.walk { !it.kind("RecyclerView") }.filter(::header) }
+                    }.distinct().singleOrNull() ?: return null
                 val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
                 return ReadingSurface(ReadingKind.ORDINARY, close, null)
             }
