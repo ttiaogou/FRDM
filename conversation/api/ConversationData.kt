@@ -155,7 +155,6 @@ class ConversationData internal constructor(
             loaded = restored
             restored
         }
-        val histories = existing.histories.filterNot { elapsed(at, it.firstRecordedAtMillis) }
         // Unresolved sends and unfinished partially sent tasks must outlive history expiry.
         val tasks = existing.tasks.filterNot { t ->
             (
@@ -170,7 +169,20 @@ class ConversationData internal constructor(
                         (visit.taskId) == t.request.taskId
                 }
         }
-        if (histories.size != existing.histories.size || tasks.size != existing.tasks.size) {
+        // Keep only the actual pending generation targets when background history expires.
+        val histories = existing.histories.mapNotNull { history ->
+            if (!elapsed(at, history.firstRecordedAtMillis)) history
+            else {
+                val targets = tasks.filter { task ->
+                    task.request.scope == history.scope && task.state == TaskState.PENDING &&
+                        !task.safetyTerminal && task.segments.isEmpty()
+                }.flatMap { it.request.replyTargets }.mapTo(HashSet()) { it.messageId }
+                val rows = history.rows.filter { it.stableMessageId in targets }
+                if (rows.isEmpty()) null else if (rows.size == history.rows.size) history
+                else history.copy(rows = rows)
+            }
+        }
+        if (histories != existing.histories || tasks.size != existing.tasks.size) {
             persist(existing.copy(histories = histories, tasks = tasks));
         }
         return checkNotNull(loaded)
