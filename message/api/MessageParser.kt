@@ -23,7 +23,6 @@ enum class TokenSource { NODE, OCR_LINE, OCR_REGION }
  * text with other semantic content isolated. */
 enum class ProjectionStatus { COMPLETE, PARTIAL, NONE }
 
-enum class OcrBatchStatus { NOT_REQUESTED, COMPLETE, PARTIAL, FAILED, STALE }
 
 enum class OcrFailure {
     CAPTURE_UNAVAILABLE,
@@ -85,14 +84,6 @@ class MessageOcrEvidence(
 ) {
     val projectionConfidence: Float? get() = lines.mapNotNull { it.projectionConfidence }.minOrNull()
 
-    /** Empty, ambiguous and low-confidence content are not OCR execution failures. */
-    val executionFailure: OcrFailure? get() = (listOfNotNull(failure) + lines.mapNotNull { it.failure })
-        .firstOrNull {
-            it in setOf(
-                OcrFailure.CAPTURE_UNAVAILABLE, OcrFailure.STALE, OcrFailure.BUDGET,
-                OcrFailure.RECOGNITION_FAILED, OcrFailure.INVALID_RESULT
-            )
-        }
 }
 
 class MessageRow internal constructor(
@@ -127,7 +118,6 @@ class MessageObservation internal constructor(
     val status: ObservationStatus,
     val listBounds: Rect?,
     val rows: List<MessageRow>,
-    val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
     /** Native collection tail fact; null means that the latest end could not be observed. */
     val atLatest: Boolean? = null
 )

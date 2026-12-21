@@ -27,8 +27,12 @@ internal object MessageVisualOcr {
         ocr: OcrRecognition,
         precedingTextBefore: Int?
     ): MessageObservation {
-        if (image == null)
-            return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
+        if (image == null) return MessageObservation(
+            native.id, native.status, native.listBounds,
+            frozen(native.rows.map { row ->
+                if (row in candidates) update(row, ContentSeparation.failed(OcrFailure.CAPTURE_UNAVAILABLE)) else row
+            }), native.atLatest
+        )
         run {
             val completed = ArrayList<MessageRow>()
             // In a first contact, older text is needed only until the nearest readable predecessor.
@@ -86,33 +90,13 @@ internal object MessageVisualOcr {
                     !resolved.textProjection.isNullOrBlank()) precedingFound = true
             }
             completed.reverse()
-            val evidence = completed.mapNotNull { it.ocrEvidence }
-            val failures = evidence.map { it.executionFailure }
-            val batch = when {
-                failures.all { it == null } -> OcrBatchStatus.COMPLETE
-                failures.any { it == null } || evidence.any { it.lines.isNotEmpty() } -> OcrBatchStatus.PARTIAL
-                else -> OcrBatchStatus.FAILED
-            }
             return MessageObservation(
                 native.id,
                 native.status,
-                native.listBounds, frozen(completed), batch, native.atLatest
+                native.listBounds, frozen(completed), native.atLatest
             )
         }
     }
-
-    private fun failedBatch(
-        native: MessageObservation,
-        candidates: List<MessageRow>,
-        reason: OcrFailure,
-        batch: OcrBatchStatus
-    ) = MessageObservation(
-        native.id,
-        native.status,
-        native.listBounds,
-        frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
-        batch, native.atLatest
-    )
 
     private fun update(
         row: MessageRow,
