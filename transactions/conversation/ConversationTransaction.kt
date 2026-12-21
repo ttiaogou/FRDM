@@ -159,18 +159,18 @@ internal class ConversationTransactionImpl(
             return false
         }
         try {
-        val control = chatBackControl(page) ?: run {
-            report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
+            val control = chatBackControl(page) ?: run {
+                report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
+                return false
+            }
+            RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
+            val status = gestureTool.tap(service, page, control)
+            if (status == GestureStatus.COMPLETED) {
+                report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
+                return true
+            }
+            report("RETURN_NO_PROGRESS", "FAULT")
             return false
-        }
-        RuntimeLog.normal("会话", "返回目标", "返回控件已识别")
-        val status = gestureTool.tap(service, page, control)
-        if (status == GestureStatus.COMPLETED) {
-            report("CONVERSATION_RETURN_ACTION_COMPLETED", "NORMAL")
-            return true
-        }
-        report("RETURN_NO_PROGRESS", "FAULT")
-        return false
         } finally { page.recycle() }
     }
 

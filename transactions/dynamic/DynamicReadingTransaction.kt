@@ -239,7 +239,7 @@ internal class DynamicReadingTransaction(
                         val close = surface.close
                         if (close == null) return failed("RETURN_CONTROL_UNAVAILABLE")
                         if (surface.kind != ReadingKind.VIDEO)
-                            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${surface.bottom}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
+                            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${if (completed >= planned) "NOT_READ" else surface.bottom.toString()}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         val status = gestureTool.tap(service, page, close)
                         if (status != GestureStatus.COMPLETED)
