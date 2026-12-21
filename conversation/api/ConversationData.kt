@@ -401,8 +401,7 @@ class ConversationData internal constructor(
             }
             // Preserve observed facts without assigning an unproved message identity.
             fun saveUnbound(rows: List<MessageEvidence>) {
-                val keys = rows.mapTo(HashSet()) { it.observationId to it.rowIndex }
-                val retained = history.filterNot { it.stableMessageId == null && (it.observationId to it.rowIndex) in keys }
+                val retained = history.filter { it.stableMessageId != null }
                 val chainStart = saved?.latestChainStart
                 val split = chainStart?.let { id -> retained.indexOfFirst { it.stableMessageId == id } } ?: retained.size
                 val next = History(scope, saved?.firstRecordedAtMillis ?: at,
@@ -490,12 +489,11 @@ class ConversationData internal constructor(
                 }
             val mappedIndices = mapped.mapTo(HashSet()) { it.rowIndex }
             val unbound = current.filterNot { it.rowIndex in mappedIndices }
-            if (!unchanged || unbound.isNotEmpty() || pendingIds != saved?.pendingReplyIds.orEmpty()) {
+            if (!unchanged || unbound.isNotEmpty() || history.any { it.stableMessageId == null } ||
+                pendingIds != saved?.pendingReplyIds.orEmpty()) {
                 // Preserve disconnected historical records, but never include them in the model context.
                 val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
-                val observedKeys = current.mapTo(HashSet()) { it.observationId to it.rowIndex }
-                val rows = history.filterNot { it.stableMessageId in linkedIds ||
-                    it.stableMessageId == null && (it.observationId to it.rowIndex) in observedKeys } + unbound + linked
+                val rows = history.filter { it.stableMessageId != null && it.stableMessageId !in linkedIds } + unbound + linked
                 val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId, pendingIds)
                 persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
             }
