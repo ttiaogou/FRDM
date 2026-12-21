@@ -314,7 +314,7 @@ class ConversationData internal constructor(
                 .takeIf { it >= 0 } ?: current.size
             val mapped = when {
                 history.isEmpty() && scopedTasks.isEmpty() ->
-                    requested.filterNot { it.nonReplyMedia }.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+                    requested.filter { !it.nonReplyMedia && it.qualifiedText() != null }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 else -> {
                     // Current observations do not prove historical occurrence identity.
                     // Matching a reserved revision is ambiguity, not proof of the same occurrence.
@@ -327,13 +327,12 @@ class ConversationData internal constructor(
                     if (conflict >= rangeStart || detached.isEmpty()) {
                         // Accept current facts even when a durable task association is ambiguous.
                         // No new IDs, pending obligations or send baseline may be invented.
-                        saveUnbound(s, scope, current, at)
                         return@synchronized LatestObservation(
                             current, lazy { contextOf(history, current, emptySet()) },
                             history.isNotEmpty(), replyRows = requested
                         )
                     }
-                    detached.filter { it in requested && !it.nonReplyMedia }.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+                    detached.filter { it in requested && !it.nonReplyMedia && it.qualifiedText() != null }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
             }
             val selectedRows = requested.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
@@ -364,11 +363,12 @@ class ConversationData internal constructor(
                     context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
             }
 
-            val mappedIndices = mapped.mapTo(HashSet()) { it.rowIndex }
-            val unbound = current.filterNot { it.rowIndex in mappedIndices }
-            val next = History(scope, saved?.firstRecordedAtMillis ?: at,
-                history + unbound + mapped, mapped.firstOrNull()?.stableMessageId, pendingIds)
-            persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
+            // Reading a window is not evidence of appended messages. Persist only reply obligations here.
+            if (mapped.isNotEmpty()) {
+                val next = History(scope, saved?.firstRecordedAtMillis ?: at,
+                    history + mapped, mapped.first().stableMessageId, pendingIds)
+                persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
+            }
             result
         }
 
