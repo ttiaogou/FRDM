@@ -157,12 +157,12 @@ internal object DynamicReadingPage {
                 val bodyNodes = content?.childSlots()?.filterNotNull()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
                 if (outside == null) emptyList() else textSamples(bodyNodes, readingArea, outside)
             } catch (_: NodeUnavailable) { emptyList() }
-            val imageCount = try { content?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::child) }?.count { n ->
-                n.kind("FrameLayout") && n.isClickable && n.children().any { it.kind("ImageView") }
+            val imageCount = try { content?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::childOrNull) }?.count { n ->
+                n.kind("FrameLayout") && n.isClickable && n.childSlots().any { it?.kind("ImageView") == true }
             } } catch (_: NodeUnavailable) { null }
             // First interaction branch is the like counter in the observed post row.
-            val likes = try { post?.let { child(it, 2) }?.let { child(it, 0) }?.let { child(it, 0) }
-                ?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::child) }
+            val likes = try { post?.let { childOrNull(it, 2) }?.let { childOrNull(it, 0) }?.let { childOrNull(it, 0) }
+                ?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::childOrNull) }
                 ?.filter { it.kind("TextView") }?.map { it.labelStrict() }?.filter { digits.matches(it) }
                 ?.joinToString("")?.toIntOrNull() } catch (_: NodeUnavailable) { null }
             val commentBodies = relevant.flatMap { row ->
@@ -206,8 +206,8 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
         if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId) throw NodeUnavailable()
         return node
     }
-    fun childOrNull(parent: AccessibilityNodeInfo, index: Int) = parent.getChild(index)?.let(::own)
-    fun child(parent: AccessibilityNodeInfo, index: Int) = childOrNull(parent, index) ?: throw NodeUnavailable()
+    fun childOrNull(parent: AccessibilityNodeInfo, index: Int) =
+        if (index in 0 until parent.childCount) parent.getChild(index)?.let(::own) else null
     // Preserve native indices even when an individual child is unavailable.
     fun AccessibilityNodeInfo.childSlots() = (0 until childCount).map { childOrNull(this, it) }
     fun AccessibilityNodeInfo.children() = childSlots().map { it ?: throw NodeUnavailable() }
