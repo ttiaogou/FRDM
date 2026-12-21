@@ -17,7 +17,7 @@ data class ExportResult(
 )
 
 internal object LogExport {
-    // Runs on the same serial file writer as append and evidence writes.
+    // Runs on the same serial file writer as append.
     fun save(storage: LogStorage, resolver: ContentResolver, destination: Uri): ExportResult {
         val directory = storage.directory
         val log = File(directory, "runtime.jsonl")

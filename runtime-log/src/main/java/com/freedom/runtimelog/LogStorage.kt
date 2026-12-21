@@ -16,20 +16,6 @@ internal class LogStorage(internal val directory: File) {
         trim()
     }
 
-    // Only the serial file writer calls storage. A missing folder means its
-    // record was removed (or could not be saved); late evidence cannot recreate it.
-    fun evidenceFile(relative: String, name: String): File? {
-        val folder = File(directory, relative)
-        return if (folder.isDirectory) File(folder, name) else null
-    }
-
-    fun prepareEvidence(relative: String) {
-        val folder = File(directory, relative)
-        if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) {
-            throw IOException("Cannot create fault evidence directory")
-        }
-    }
-
     private fun sizeOf(file: File): Long =
         file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
