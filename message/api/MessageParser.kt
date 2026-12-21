@@ -140,7 +140,7 @@ object MessageParser {
 
     enum class SendStatus { SUCCESS, FAILED, UNKNOWN }
     fun outgoingNodeIds(root: AccessibilityNodeInfo): Set<String>? = MomoMessages.outgoingNodeIds(root)
-    fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Set<String>): SendStatus =
+    fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Set<String>?): SendStatus =
         MomoMessages.outgoingSendStatus(root, before)
 
     fun parse(root: AccessibilityNodeInfo, requireLatest: Boolean = false): MessageObservation = MomoMessages.parse(root, requireLatest)

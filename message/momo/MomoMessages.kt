@@ -173,25 +173,24 @@ object MomoMessages {
             ids
         }
 
-    internal fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Set<String>): MessageParser.SendStatus =
+    internal fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Set<String>?): MessageParser.SendStatus =
         ChatRead(root).use { read ->
+            if (before == null) return@use MessageParser.SendStatus.UNKNOWN
             val markers = read.find(OUTGOING_AVATAR) ?: return@use MessageParser.SendStatus.UNKNOWN
             val added = markers.filter { marker -> outgoingIdentity(marker)?.let { it !in before } == true }
             if (added.isEmpty()) return@use MessageParser.SendStatus.UNKNOWN
-            val icons = read.find("iv_message_status").orEmpty()
-            val animations = read.find("iv_message_status_svga").orEmpty()
+            val icons = read.find("iv_message_status") ?: return@use MessageParser.SendStatus.UNKNOWN
+            val animations = read.find("iv_message_status_svga") ?: return@use MessageParser.SendStatus.UNKNOWN
             for (marker in added) {
                 val row = marker.parents.lastOrNull { resource(it) == ROOT } ?: continue
                 for (icon in icons) {
                     if (icon.parents.lastOrNull { resource(it) == ROOT } != row) continue
-                    val box = icon.parents.lastOrNull() ?: continue
-                    if (resource(box) != "message_status_view" || box.childCount != 2 ||
-                        !visible(icon) || !cls(icon.node, "ImageView")) continue
-                    val animation = animations.any {
-                        it.parents.lastOrNull() == box && visible(it) &&
-                            cls(it.node, "ImageView") && !it.node.isClickable
-                    }
+                    val box = icon.parents.lastOrNull { resource(it) == "message_status_view" }
+                        ?: return@use MessageParser.SendStatus.UNKNOWN
+                    if (!visible(icon)) return@use MessageParser.SendStatus.UNKNOWN
+                    val animation = animations.any { box in it.parents && visible(it) }
                     if (MessageParser.nativeSendFailed(icon.node, animation)) return@use MessageParser.SendStatus.FAILED
+                    if (icon.node.isClickable) return@use MessageParser.SendStatus.UNKNOWN
                 }
             }
             MessageParser.SendStatus.SUCCESS

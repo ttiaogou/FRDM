@@ -379,10 +379,6 @@ internal class MessageTransactionImpl(
                         return@execution MessageOutcome.FAILED
                     }
                     val previous = MessageParser.outgoingNodeIds(ready)
-                        ?: run {
-                        RuntimeLog.fault("消息", "执行目标", "OUTGOING_NODE_ID_UNAVAILABLE", service)
-                        return@execution MessageOutcome.FAILED
-                    }
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
                     // Persist uncertainty before the irreversible physical action.
@@ -451,7 +447,7 @@ internal class MessageTransactionImpl(
 
     /** Null means a new native outgoing node confirmed send. */
     private fun verifyActualSend(
-        previous: Set<String>
+        previous: Set<String>?
     ): MessageOutcome? {
         if (!active()) throw InterruptedException()
         val page = readRoot()
