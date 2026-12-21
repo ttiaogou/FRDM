@@ -252,7 +252,7 @@ object MomoMessages {
                         entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root
                     }
                     val parsed = parseRow(rows.size, root, scoped, previous,
-                        positions[node]?.takeIf { roots.size == 1 }) ?: continue
+                        positions[node]?.takeIf { roots.size == 1 })
                     rows += parsed
                     previous = root.bounds
                 }
@@ -272,7 +272,7 @@ object MomoMessages {
         entries: List<Entry>,
         previous: Rect?,
         nativeRowIndex: Int?
-    ): MessageRow? {
+    ): MessageRow {
         fun rootPath(e: Entry): List<AccessibilityNodeInfo>? {
             val nearest = e.parents.indexOfLast { resource(it) == ROOT }
             return if (nearest < 0) null else e.parents.drop(nearest + 1)
@@ -333,10 +333,9 @@ object MomoMessages {
         }
 
         val body = formal.firstOrNull() ?: mediaBodies.firstOrNull()?.first ?: supplemental
-        val root = row
         fun scoped(e: Entry): List<AccessibilityNodeInfo>? {
             val nearest = e.parents.indexOfLast { resource(it) == ROOT }
-            if (nearest < 0 || e.parents[nearest] != root) return null
+            if (nearest < 0 || e.parents[nearest] != row) return null
             return e.parents.drop(nearest + 1)
         }
         val ancestors = body?.let(::scoped).orEmpty()
@@ -344,7 +343,7 @@ object MomoMessages {
         val bubble = body?.let { body -> ancestors
             .map { it.bounds }
             .filter {
-                contains(root.bounds, it) && contains(it, body.node.bounds)
+                contains(row.bounds, it) && contains(it, body.node.bounds)
             }.minByOrNull { it.right.toLong() - it.left } ?: body.node.bounds }
         val marks = entries.filter { e ->
             e.id in setOf(INCOMING_AVATAR, OUTGOING_AVATAR) &&
