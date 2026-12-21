@@ -118,23 +118,29 @@ internal object DynamicReadingPage {
             val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
                 ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
             val post = listNodes.asSequence().drop(1).firstOrNull { n ->
+                try {
                 if (!n.kind("ViewGroup") || n.childCount < 3) false
                 else n.children().let { parts ->
                     parts[0].kind("ViewGroup") && parts[1].kind("View") &&
                         parts[2].kind("ViewGroup") &&
                         parts[0].children().any { it.kind("View") || it.kind("ViewGroup") }
                 }
+                } catch (_: NodeUnavailable) { false }
             }
-            val content = post?.children()?.firstOrNull()
-            val bodyNodes = content?.children()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
-            val imageCount = content?.walk()?.count { n ->
+            val content = try { post?.let { child(it, 0) } } catch (_: NodeUnavailable) { null }
+            val body = try {
+                val bodyNodes = content?.children()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
+                textSamples(bodyNodes, readingArea, outside)
+            } catch (_: NodeUnavailable) { emptyList() }
+            val imageCount = try { content?.walk()?.count { n ->
                 n.kind("FrameLayout") && n.isClickable && n.children().any { it.kind("ImageView") }
-            }
+            } } catch (_: NodeUnavailable) { null }
             // First interaction branch is the like counter in the observed post row.
-            val likes = post?.children()?.getOrNull(2)?.children()?.firstOrNull()?.children()?.firstOrNull()
+            val likes = try { post?.children()?.getOrNull(2)?.children()?.firstOrNull()?.children()?.firstOrNull()
                 ?.walk()?.filter { it.kind("TextView") }?.map { it.label() }?.filter { digits.matches(it) }
-                ?.joinToString("")?.toIntOrNull()
+                ?.joinToString("")?.toIntOrNull() } catch (_: NodeUnavailable) { null }
             val commentBodies = relevant.flatMap { row ->
+                try {
                 if (!row.kind("FrameLayout") || row.childCount < 3) emptyList()
                 else row.children().let { parts ->
                     if (!parts[0].kind("FrameLayout") || !parts[1].kind("ViewGroup") ||
@@ -146,11 +152,15 @@ internal object DynamicReadingPage {
                         else emptyList()
                     }
                 }
+                } catch (_: NodeUnavailable) { emptyList() }
             }
             return ReadingSurface(ReadingKind.ORDINARY, header.children().first().safe(w), viewport,
                 terminal != null,
-                body = textSamples(bodyNodes, readingArea, outside),
-                comments = textSamples(commentBodies, readingArea, outside),
+                body = body,
+                comments = commentBodies.flatMap { node ->
+                    try { textSamples(listOf(node), readingArea, outside) }
+                    catch (_: NodeUnavailable) { emptyList() }
+                }.distinctBy { it.bounds },
                 images = imageCount, commentCount = commentCount, likes = likes)
         } catch (_: NodeUnavailable) {
             return null
