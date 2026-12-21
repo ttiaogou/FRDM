@@ -26,7 +26,7 @@ internal class DynamicText(
         service: AccessibilityService, page: AccessibilityNodeInfo,
         body: List<ReadingTextSample>, comments: List<ReadingTextSample>,
         native: Pair<Int?, Int?>, deadline: Long, clock: () -> Long,
-        contentMatches: (AccessibilityNodeInfo) -> Boolean
+        contentMatches: ((AccessibilityNodeInfo) -> Boolean)? = null
     ): Pair<Int?, Int?> {
         fun current() = !Thread.currentThread().isInterrupted && clock() < deadline
         if (!current()) return native
@@ -40,7 +40,7 @@ internal class DynamicText(
             if (!current()) false else {
                 val root = service.rootInActiveWindow
                 if (root == null) false else try {
-                    root.windowId == windowId && activeBounds(root) == bounds && contentMatches(root)
+                    root.windowId == windowId && activeBounds(root) == bounds && (contentMatches?.invoke(root) ?: true)
                 } finally { root.recycle() }
             }
         }, { minOf(2_000L, (deadline - clock()).coerceAtLeast(0L)) },

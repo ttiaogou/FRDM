@@ -18,7 +18,7 @@ import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 
-internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO }
+internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO, LOCATION }
 
 internal data class ReadingSurface(
     val kind: ReadingKind,
@@ -47,7 +47,20 @@ internal object DynamicReadingPage {
         return with(nodes) {
         try {
             // A selected feed is not a detail. Find only the required page anchors.
-            if (entered == null && find("home_page_layout").any { it.kind("ViewGroup") }) return null
+            if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
+
+            if (entered == null || entered == ReadingKind.LOCATION) {
+                val toolbar = root.walk { !it.kind("RecyclerView") }.firstOrNull { node ->
+                    node.kind("ViewGroup") && childOrNull(node, 1)?.let {
+                        it.kind("TextView") && it.text?.toString() == "地点打卡" && it.isVisibleToUser
+                    } == true
+                }
+                if (toolbar != null) {
+                    val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
+                    return ReadingSurface(ReadingKind.LOCATION, close, null)
+                }
+                if (entered == ReadingKind.LOCATION) return null
+            }
 
             val media = if (entered == null) named("lua_global_media_view", "RelativeLayout") else null
             if (entered == ReadingKind.VIDEO || (media != null && media.children().any { it.kind("View") } &&
@@ -67,25 +80,36 @@ internal object DynamicReadingPage {
                     else ReadingSurface(ReadingKind.VIDEO, close, null)
             }
 
-            if (entered == null && isImageDetail(root)) return ReadingSurface(ReadingKind.IMAGE, null, null)
+            if (entered == null && (try { isImageDetail(root) } catch (_: NodeUnavailable) { false })) return ReadingSurface(ReadingKind.IMAGE, null, null)
 
             // Ordinary detail has no stable resource ID: locate a FrameLayout with a
             // header holder and sibling list. List contents cannot identify the outer page.
             // Stop on the second match (ambiguity); inspect list rows only after identity.
             fun header(n: AccessibilityNodeInfo): Boolean {
                 if (!n.kind("ViewGroup")) return false
-                val children = n.children()
-                return children.firstOrNull()?.kind("ImageView") == true &&
-                    children.drop(1).any { it.kind("FrameLayout") } &&
-                    children.drop(1).any { it.kind("ViewGroup") }
+                val children = n.childSlots()
+                return ((entered == ReadingKind.ORDINARY && children.firstOrNull() == null) || children.firstOrNull()?.kind("ImageView") == true) &&
+                    children.drop(1).any { it?.kind("FrameLayout") == true } &&
+                    children.drop(1).any { it?.kind("ViewGroup") == true }
+            }
+            if (returnOnly && entered == ReadingKind.ORDINARY) {
+                val toolbar = walkNodes(root to false, { it.first },
+                    { !it.first.kind("RecyclerView") }, { it.first.childCount },
+                    child = { parent, index ->
+                        childOrNull(parent.first, index)?.let { it to (parent.second || parent.first.kind("FrameLayout")) }
+                    }).filter { it.second && header(it.first) }.map { it.first }.singleOrNull() ?: return null
+                val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
+                return ReadingSurface(ReadingKind.ORDINARY, close, null)
             }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
-            var matchedScreen: AccessibilityNodeInfo? = null
+            var matchedScreenChildren: List<AccessibilityNodeInfo?>? = null
+            var matchedListHolder: AccessibilityNodeInfo? = null
             for (container in root.walk { !it.kind("RecyclerView") }) {
                 if (!container.kind("FrameLayout")) continue
-                val children = container.children()
+                val slots = container.childSlots()
+                val children = slots.filterNotNull()
                 val listHolders = children.filter { it.kind("ViewGroup") }.map { holder ->
-                    holder to holder.children().filter { it.kind("RecyclerView") }
+                    holder to holder.childSlots().filterNotNull().filter { it.kind("RecyclerView") }
                 }.filter { it.second.isNotEmpty() }
                 if (listHolders.isEmpty()) continue
                 for (holder in children) {
@@ -93,76 +117,14 @@ internal object DynamicReadingPage {
                     for (candidate in holder.walk { !it.kind("RecyclerView") }.filter(::header)) {
                         if (match != null) return null
                         match = Triple(candidate, holder, list)
-                        matchedScreen = container
+                        matchedScreenChildren = slots
+                        matchedListHolder = listHolders.first { list in it.second }.first
                     }
                 }
             }
             val (header, holder, list) = match ?: return null
-            if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, child(header, 0).safe(w), null)
-            val screen = matchedScreen ?: return null
-            val outside = screen.children().filter { it != holder && it.children().none { child -> child == list } }
-                .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
-            // End markers, post counts and text consume this list.
-            // The surrounding header's unrelated text is not part of that proof.
-            val listNodes = if (facts) list.walk().toList() else emptyList()
-            val relevant = listNodes.filter { it.visibleRegion() }
-            val terminal = (if (facts) relevant.asSequence() else list.walk().filter { it.visibleRegion() }).firstOrNull { it.label() in setOf("没有更多评论了", "暂无评论", "相似动态") }
-            val limit = terminal?.bounds?.top ?: list.bounds.bottom
-            val readingArea = list.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.let {
-                Rect(it.left, maxOf(it.top, holder.takeIf { h -> h.visibleRegion() }?.bounds?.bottom ?: it.top),
-                    it.right, minOf(it.bottom, limit))
-                    .takeIf(Rect::valid)
-            }
-            val viewport = safeViewport(readingArea.takeIf { list.isEnabled }, outside)
-            if (!facts) return ReadingSurface(ReadingKind.ORDINARY, child(header, 0).safe(w), viewport,
-                terminal != null)
-            val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
-                ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
-            val post = listNodes.asSequence().drop(1).firstOrNull { n ->
-                try {
-                if (!n.kind("ViewGroup") || n.childCount < 3) false
-                else n.children().let { parts ->
-                    parts[0].kind("ViewGroup") && parts[1].kind("View") &&
-                        parts[2].kind("ViewGroup") &&
-                        parts[0].children().any { it.kind("View") || it.kind("ViewGroup") }
-                }
-                } catch (_: NodeUnavailable) { false }
-            }
-            val content = try { post?.let { child(it, 0) } } catch (_: NodeUnavailable) { null }
-            val body = try {
-                val bodyNodes = content?.children()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
-                textSamples(bodyNodes, readingArea, outside)
-            } catch (_: NodeUnavailable) { emptyList() }
-            val imageCount = try { content?.walk()?.count { n ->
-                n.kind("FrameLayout") && n.isClickable && n.children().any { it.kind("ImageView") }
-            } } catch (_: NodeUnavailable) { null }
-            // First interaction branch is the like counter in the observed post row.
-            val likes = try { post?.let { child(it, 2) }?.let { child(it, 0) }?.let { child(it, 0) }
-                ?.walk()?.filter { it.kind("TextView") }?.map { it.label() }?.filter { digits.matches(it) }
-                ?.joinToString("")?.toIntOrNull() } catch (_: NodeUnavailable) { null }
-            val commentBodies = relevant.flatMap { row ->
-                try {
-                if (!row.kind("FrameLayout") || row.childCount < 3) emptyList()
-                else row.children().let { parts ->
-                    if (!parts[0].kind("FrameLayout") || !parts[1].kind("ViewGroup") ||
-                        !parts[2].kind("ViewGroup")) emptyList()
-                    else parts[1].children().let { children ->
-                        if (children.size >= 3 && children.first().kind("ViewGroup") &&
-                            children.last().kind("ViewGroup"))
-                            listOf(children[1]).filter { it.kind("View") || it.kind("TextView") }
-                        else emptyList()
-                    }
-                }
-                } catch (_: NodeUnavailable) { emptyList() }
-            }
-            return ReadingSurface(ReadingKind.ORDINARY, child(header, 0).safe(w), viewport,
-                terminal != null,
-                body = body,
-                comments = commentBodies.flatMap { node ->
-                    try { textSamples(listOf(node), readingArea, outside) }
-                    catch (_: NodeUnavailable) { emptyList() }
-                }.distinctBy { it.bounds },
-                images = imageCount, commentCount = commentCount, likes = likes)
+            val close = try { childOrNull(header, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
+            return readOrdinaryFacts(matchedScreenChildren ?: return null, holder, matchedListHolder ?: return null, list, close, facts)
         } catch (_: NodeUnavailable) {
             return null
         } finally { release() }
@@ -170,7 +132,121 @@ internal object DynamicReadingPage {
     }
 
 
-
+    // Identity is established before optional reading facts are consumed.
+    private fun ReadingNodes.readOrdinaryFacts(
+        screenChildren: List<AccessibilityNodeInfo?>,
+        holder: AccessibilityNodeInfo,
+        listHolder: AccessibilityNodeInfo,
+        list: AccessibilityNodeInfo,
+        close: Rect?,
+        facts: Boolean
+    ): ReadingSurface {
+        return try {
+            // Unavailable reading geometry cannot invalidate the recognized detail.
+            val outside = try {
+                if (screenChildren.any { it == null }) null else screenChildren.filterNotNull().filter { it != holder && it != listHolder }
+                    .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
+            } catch (_: NodeUnavailable) { null }
+            // Paths are local to the active traversal, not a second node tree.
+            class Branch(val node: AccessibilityNodeInfo, val indices: List<Int>, val allowed: Boolean,
+                val postContent: Boolean = false, val commentContainer: Boolean = false) {
+                val slots by lazy { node.childSlots() }
+            }
+            val bodyNodes = mutableListOf<AccessibilityNodeInfo>()
+            val commentBodies = mutableListOf<AccessibilityNodeInfo>()
+            var terminal: AccessibilityNodeInfo? = null
+            var observedCommentCount: Int? = null
+            var noComments = false
+            var contentPath: List<Int>? = null
+            var likePath: List<Int>? = null
+            var images = 0
+            var imageComplete = true
+            var likeComplete = true
+            val likeDigits = StringBuilder()
+            val listTextAllowed = try { path(list).none { it.protectedText() } } catch (_: NodeUnavailable) { false }
+            fun List<Int>.under(prefix: List<Int>?) = prefix != null && size >= prefix.size && take(prefix.size) == prefix
+            fun label(branch: Branch): String =
+                if (branch.allowed) branch.node.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                    ?: branch.node.contentDescription?.toString()?.trim().orEmpty() else ""
+            try {
+                for (branch in walkNodes(Branch(list, emptyList(), listTextAllowed), { it.node }, { true },
+                    { it.node.childCount }, child = { parent, index ->
+                        val child = if (facts) parent.slots.getOrNull(index) else childOrNull(parent.node, index)
+                        val indices = parent.indices + index
+                        if (child == null) {
+                            if (indices.under(contentPath)) imageComplete = false
+                            if (indices.under(likePath) || likePath?.under(indices) == true) likeComplete = false
+                            null
+                        } else Branch(child, indices, parent.allowed && !child.protectedText(),
+                            postContent = facts && contentPath == null && index == 0 && parent.indices.isNotEmpty() &&
+                                parent.node.kind("ViewGroup") && parent.slots.size >= 3 &&
+                                child.kind("ViewGroup") && parent.slots[1]?.kind("View") == true &&
+                                parent.slots[2]?.kind("ViewGroup") == true,
+                            commentContainer = facts && index == 1 && parent.node.visibleRegion() &&
+                                parent.node.kind("FrameLayout") && parent.slots.size >= 3 &&
+                                parent.slots[0]?.kind("FrameLayout") == true && child.kind("ViewGroup") &&
+                                parent.slots[2]?.kind("ViewGroup") == true)
+                    })) {
+                    val node = branch.node
+                    if (node.visibleRegion() && (facts || terminal == null)) {
+                        val value = label(branch)
+                        if (facts) {
+                            if (observedCommentCount == null) observedCommentCount = commentCount(value)
+                            if (value == "暂无评论") noComments = true
+                        }
+                        if (terminal == null && value in setOf("没有更多评论了", "暂无评论", "相似动态")) {
+                            terminal = node
+                            if (!facts) break
+                        }
+                    }
+                    if (!facts) continue
+                    if (branch.postContent && branch.slots.any { it?.kind("View") == true || it?.kind("ViewGroup") == true }) {
+                        contentPath = branch.indices
+                        likePath = branch.indices.dropLast(1) + listOf(2, 0, 0)
+                        if (branch.allowed) branch.slots.filterNotNull().filter {
+                            (it.kind("View") || it.kind("TextView")) && it.visibleRegion() && !it.protectedText()
+                        }.forEach { bodyNodes.add(it) }
+                    }
+                    if (branch.indices.under(contentPath)) {
+                        if (branch.slots.any { it == null }) imageComplete = false
+                        if (node.kind("FrameLayout") && node.isClickable &&
+                            branch.slots.any { it?.kind("ImageView") == true }) images++
+                    }
+                    if (branch.indices.under(likePath) && node.kind("TextView"))
+                        label(branch).takeIf { digits.matches(it) }?.let { likeDigits.append(it) }
+                    if (branch.commentContainer && branch.allowed && branch.slots.size >= 3 &&
+                        branch.slots.first()?.kind("ViewGroup") == true && branch.slots.last()?.kind("ViewGroup") == true) {
+                        branch.slots[1]?.takeIf { (it.kind("View") || it.kind("TextView")) && !it.protectedText() }
+                            ?.let { commentBodies.add(it) }
+                    }
+                }
+            } catch (_: NodeUnavailable) {
+                imageComplete = false
+                likeComplete = false
+            }
+            val limit = terminal?.bounds?.top ?: list.bounds.bottom
+            val readingArea = list.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.let {
+                Rect(it.left, maxOf(it.top, holder.takeIf { h -> h.visibleRegion() }?.bounds?.bottom ?: it.top),
+                    it.right, minOf(it.bottom, limit)).takeIf(Rect::valid)
+            }
+            val viewport = outside?.let { safeViewport(readingArea.takeIf { list.isEnabled }, it) }
+            if (!facts) return ReadingSurface(ReadingKind.ORDINARY, close, viewport, terminal != null)
+            val commentCount = observedCommentCount ?: 0.takeIf { noComments }
+            val body = if (outside == null) emptyList() else textSamples(bodyNodes, readingArea, outside)
+            val imageCount = images.takeIf { contentPath != null && imageComplete }
+            val likes = likeDigits.toString().toIntOrNull().takeIf { likeComplete }
+            ReadingSurface(ReadingKind.ORDINARY, close, viewport,
+                terminal != null,
+                body = body,
+                comments = commentBodies.flatMap { node ->
+                    try { if (outside == null) emptyList() else textSamples(listOf(node), readingArea, outside) }
+                    catch (_: NodeUnavailable) { emptyList() }
+                }.distinctBy { it.bounds },
+                images = imageCount, commentCount = commentCount, likes = likes)
+        } catch (_: NodeUnavailable) {
+            ReadingSurface(ReadingKind.ORDINARY, close, null)
+        }
+    }
 }
 
 @Suppress("DEPRECATION")
@@ -181,10 +257,13 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
         if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId) throw NodeUnavailable()
         return node
     }
-    fun child(parent: AccessibilityNodeInfo, index: Int) = own(parent.getChild(index) ?: throw NodeUnavailable())
-    fun AccessibilityNodeInfo.children() = (0 until childCount).map { child(this, it) }
+    fun childOrNull(parent: AccessibilityNodeInfo, index: Int) =
+        if (index in 0 until parent.childCount) parent.getChild(index)?.let(::own) else null
+    // Preserve native indices even when an individual child is unavailable.
+    fun AccessibilityNodeInfo.childSlots() = (0 until childCount).map { childOrNull(this, it) }
+    fun AccessibilityNodeInfo.children() = childSlots().map { it ?: throw NodeUnavailable() }
     fun AccessibilityNodeInfo.walk(descend: (AccessibilityNodeInfo) -> Boolean = { true }) =
-        walkNodes(this, { it }, descend, { it.childCount }, child = ::child)
+        walkNodes(this, { it }, descend, { it.childCount }, child = ::childOrNull)
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
         val fullId = "$MOMO:id/$id"
         val found = scope.findAccessibilityNodeInfosByViewId(fullId)
@@ -203,19 +282,15 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
         result.add(root)
         return result.asReversed()
     }
-    fun textAllowed(node: AccessibilityNodeInfo) = path(node).none { it.protectedText() }
-    fun safeText(node: AccessibilityNodeInfo): String? =
-        if (textAllowed(node)) node.text?.toString() else null
-    fun AccessibilityNodeInfo.label(): String =
-        safeText(this)?.trim()?.takeIf(String::isNotEmpty) ?:
-            (if (textAllowed(this)) contentDescription?.toString()?.trim() else null).orEmpty()
     fun textSamples(nodes: List<AccessibilityNodeInfo>, viewport: Rect?, excluded: List<Rect> = emptyList()) =
     nodes.filter { it.visibleRegion() && !it.isEditable && !it.isPassword }
         .mapNotNull { n ->
             val b = viewport?.intersection(n.bounds) ?: return@mapNotNull null
             // Never OCR a crop containing floating controls or author/action metadata.
             if (excluded.any { it.intersection(b) != null }) return@mapNotNull null
-            ReadingTextSample(b, safeText(n)?.takeIf { it.isNotBlank() })
+            try {
+                ReadingTextSample(b, n.text?.toString()?.takeIf { it.isNotBlank() })
+            } catch (_: NodeUnavailable) { null }
         }.distinctBy { it.bounds }
 
     fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
