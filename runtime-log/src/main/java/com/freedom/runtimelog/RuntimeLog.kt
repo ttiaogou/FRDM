@@ -9,6 +9,9 @@ import java.util.concurrent.Executors
 object RuntimeLog {
     private const val TAG = "RuntimeLog"
     private val writer = Executors.newSingleThreadExecutor()
+    private val snapshotLock = Any()
+    private var pendingSnapshot: (() -> Unit)? = null
+    private var snapshotScheduled = false
 
     @Volatile
     private var storage: LogStorage? = null
@@ -43,15 +46,42 @@ object RuntimeLog {
         val eventTime = event.eventTime
         val eventType = event.eventType
         val eventWindowId = event.windowId
-        enqueue {
-            val root = service.rootInActiveWindow ?: return@enqueue
-            try {
-                if (root.packageName?.toString() != targetPackage) return@enqueue
-                target.appendSnapshot(NodeSnapshot.capture(root, eventTime, eventType, eventWindowId, received))
-            } finally {
-                @Suppress("DEPRECATION")
-                root.recycle()
+        synchronized(snapshotLock) {
+            // Keep only the latest event while a capture is queued or running.
+            pendingSnapshot = capture@{
+                val root = service.rootInActiveWindow ?: return@capture
+                try {
+                    if (root.packageName?.toString() != targetPackage) return@capture
+                    target.appendSnapshot(NodeSnapshot.capture(root, eventTime, eventType, eventWindowId, received))
+                } finally {
+                    @Suppress("DEPRECATION")
+                    root.recycle()
+                }
             }
+            if (!snapshotScheduled) scheduleSnapshot()
+        }
+    }
+
+    // Called with snapshotLock held; each capture yields to queued log work.
+    private fun scheduleSnapshot() {
+        snapshotScheduled = true
+        try {
+            enqueue {
+                val capture = synchronized(snapshotLock) {
+                    pendingSnapshot.also { pendingSnapshot = null }
+                }
+                try {
+                    capture?.invoke()
+                } finally {
+                    synchronized(snapshotLock) {
+                        snapshotScheduled = false
+                        if (pendingSnapshot != null) scheduleSnapshot()
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            snapshotScheduled = false
+            throw failure
         }
     }
 
