@@ -1,6 +1,7 @@
 package com.freedom.transactions.dynamic
 
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.MOMO
@@ -82,49 +83,30 @@ internal object DynamicReadingPage {
 
             if (entered == null && (try { isImageDetail(root) } catch (_: NodeUnavailable) { false })) return ReadingSurface(ReadingKind.IMAGE, null, null)
 
-            // Ordinary detail has no stable resource ID: locate a FrameLayout with a
-            // header holder and sibling list. List contents cannot identify the outer page.
-            // Stop on the second match (ambiguity); inspect list rows only after identity.
+            // No stable return ID: retain only the local toolbar evidence.
             fun header(n: AccessibilityNodeInfo): Boolean {
-                if (!n.kind("ViewGroup")) return false
-                val children = n.childSlots()
-                return ((entered == ReadingKind.ORDINARY && children.firstOrNull() == null) || children.firstOrNull()?.kind("ImageView") == true) &&
-                    children.drop(1).any { it?.kind("FrameLayout") == true } &&
-                    children.drop(1).any { it?.kind("ViewGroup") == true }
+                if (!n.kind("ViewGroup") || !n.visibleRegion() ||
+                    childOrNull(n, 0)?.kind("ImageView") != true) return false
+                val siblings = (1 until n.childCount).map { childOrNull(n, it) }
+                return siblings.any { it?.kind("FrameLayout") == true } &&
+                    siblings.any { it?.kind("ViewGroup") == true }
             }
-            if (returnOnly && entered == ReadingKind.ORDINARY) {
-                val toolbar = walkNodes(root to false, { it.first },
-                    { !it.first.kind("RecyclerView") }, { it.first.childCount },
-                    child = { parent, index ->
-                        childOrNull(parent.first, index)?.let { it to (parent.second || parent.first.kind("FrameLayout")) }
-                    }).filter { it.second && header(it.first) }.map { it.first }.singleOrNull() ?: return null
-                val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
-                return ReadingSurface(ReadingKind.ORDINARY, close, null)
-            }
-            var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
-            var matchedScreenChildren: List<AccessibilityNodeInfo?>? = null
-            var matchedListHolder: AccessibilityNodeInfo? = null
-            for (container in root.walk { !it.kind("RecyclerView") }) {
-                if (!container.kind("FrameLayout")) continue
-                val slots = container.childSlots()
-                val children = slots.filterNotNull()
-                val listHolders = children.filter { it.kind("ViewGroup") }.map { holder ->
-                    holder to holder.childSlots().filterNotNull().filter { it.kind("RecyclerView") }
-                }.filter { it.second.isNotEmpty() }
-                if (listHolders.isEmpty()) continue
-                for (holder in children) {
-                    val list = listHolders.filter { it.first != holder }.flatMap { it.second }.singleOrNull() ?: continue
-                    for (candidate in holder.walk { !it.kind("RecyclerView") }.filter(::header)) {
-                        if (match != null) return null
-                        match = Triple(candidate, holder, list)
-                        matchedScreenChildren = slots
-                        matchedListHolder = listHolders.first { list in it.second }.first
-                    }
-                }
-            }
-            val (header, holder, list) = match ?: return null
-            val close = try { childOrNull(header, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
-            return readOrdinaryFacts(matchedScreenChildren ?: return null, holder, matchedListHolder ?: return null, list, close, facts)
+            val lists = mutableListOf<AccessibilityNodeInfo>()
+            val toolbar = root.walk { !it.kind("RecyclerView") }.filter { node ->
+                if (!returnOnly && node.kind("RecyclerView")) lists.add(node)
+                header(node)
+            }.singleOrNull() ?: return null
+            val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
+            if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, close, null)
+
+            // Select the visible list that actually extends below this toolbar.
+            val headerBounds = toolbar.bounds
+            val list = lists.singleOrNull {
+                val bounds = it.bounds
+                it.visibleRegion() && bounds.top <= headerBounds.bottom && bounds.bottom > headerBounds.bottom &&
+                    bounds.left < headerBounds.right && bounds.right > headerBounds.left
+            } ?: return if (entered == ReadingKind.ORDINARY) ReadingSurface(ReadingKind.ORDINARY, close, null) else null
+            return readOrdinaryFacts(list, headerBounds.bottom, close, facts)
         } catch (_: NodeUnavailable) {
             return null
         } finally { release() }
@@ -134,19 +116,12 @@ internal object DynamicReadingPage {
 
     // Identity is established before optional reading facts are consumed.
     private fun ReadingNodes.readOrdinaryFacts(
-        screenChildren: List<AccessibilityNodeInfo?>,
-        holder: AccessibilityNodeInfo,
-        listHolder: AccessibilityNodeInfo,
         list: AccessibilityNodeInfo,
+        headerBottom: Int,
         close: Rect?,
         facts: Boolean
     ): ReadingSurface {
         return try {
-            // Unavailable reading geometry cannot invalidate the recognized detail.
-            val outside = try {
-                if (screenChildren.any { it == null }) null else screenChildren.filterNotNull().filter { it != holder && it != listHolder }
-                    .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
-            } catch (_: NodeUnavailable) { null }
             // Paths are local to the active traversal, not a second node tree.
             class Branch(val node: AccessibilityNodeInfo, val indices: List<Int>, val allowed: Boolean,
                 val postContent: Boolean = false, val commentContainer: Boolean = false) {
@@ -226,9 +201,10 @@ internal object DynamicReadingPage {
             }
             val limit = terminal?.bounds?.top ?: list.bounds.bottom
             val readingArea = list.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.let {
-                Rect(it.left, maxOf(it.top, holder.takeIf { h -> h.visibleRegion() }?.bounds?.bottom ?: it.top),
+                Rect(it.left, maxOf(it.top, headerBottom),
                     it.right, minOf(it.bottom, limit)).takeIf(Rect::valid)
             }
+            val outside = readingArea?.let { overlappingControls(root, list, it) }
             val viewport = outside?.let { safeViewport(readingArea.takeIf { list.isEnabled }, it) }
             if (!facts) return ReadingSurface(ReadingKind.ORDINARY, close, viewport, terminal != null)
             val commentCount = observedCommentCount ?: 0.takeIf { noComments }
