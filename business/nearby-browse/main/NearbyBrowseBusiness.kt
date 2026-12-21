@@ -84,7 +84,14 @@ class NearbyBrowseBusiness(
     private fun drive(page: AccessibilityNodeInfo): Boolean {
         if (clock() >= deadline) {
             preferProfile = false
-            finish(page, NearbyPage.dynamicControl(page) ?: return false)
+            val ad = NearbyPage.exitAdvertisement(page)
+            if (ad == null) closeAttempted = false
+            val target = NearbyPage.dynamicControl(page, ad)
+            if (target == null) {
+                if (ad?.close != null && !closeAttempted) return closeAdvertisement(page, ad.close)
+                return false
+            }
+            finish(page, target)
             return false
         }
         val scope = NearbyPage.listScope(page) ?: return false
@@ -92,18 +99,7 @@ class NearbyBrowseBusiness(
             val ad = scope.advertisement()
             if (ad == null) closeAttempted = false
 
-            val close = ad?.close
-            if (close != null && !closeAttempted) {
-                val coordinates = gesture.coordinates() ?: return false
-                val actionId = UUID.randomUUID().toString()
-                val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
-                RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
-                closeAttempted = true
-                val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
-                    GestureExecutionContext(coordinates), "nearby-ad-close")
-                val status = gesture.submitDirect(service, page, request)
-                return status == GestureStatus.COMPLETED
-            }
+            if (ad?.close != null && !closeAttempted) return closeAdvertisement(page, ad.close)
 
             val region = scope.scrollRegion(ad)
             val target = if (preferProfile || region == null)
@@ -140,6 +136,18 @@ class NearbyBrowseBusiness(
             preferProfile = true
             return submitted == GestureStatus.COMPLETED
         }
+    }
+
+    private fun closeAdvertisement(page: AccessibilityNodeInfo, close: Rect): Boolean {
+        val coordinates = gesture.coordinates() ?: return false
+        val actionId = UUID.randomUUID().toString()
+        val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
+        RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
+        closeAttempted = true
+        val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
+            GestureExecutionContext(coordinates), "nearby-ad-close")
+        val status = gesture.submitDirect(service, page, request)
+        return status == GestureStatus.COMPLETED
     }
 
     private fun finish(page: AccessibilityNodeInfo, target: Rect) {

@@ -99,11 +99,17 @@ internal object NearbyPage {
         override fun close() = reader.close()
     }
 
-    fun dynamicControl(page: AccessibilityNodeInfo): Rect? {
+    fun exitAdvertisement(page: AccessibilityNodeInfo): Advertisement? {
+        val window = activeBounds(page) ?: return Advertisement(null)
+        return try {
+            NearbyRead(page).use { advertisement(page, window, null, it) }
+        } catch (_: NearbyRead.Unavailable) { Advertisement(null) }
+    }
+
+    fun dynamicControl(page: AccessibilityNodeInfo, ad: Advertisement?): Rect? {
         val window = activeBounds(page) ?: return null
         return try {
             NearbyRead(page).use { reader ->
-                val ad = advertisement(page, window, null, reader)
                 val tabs = reader.find(page, "tablayout_id").singleOrNull() ?: return null
                 val tab = reader.walk(tabs).singleOrNull {
                     it.kind("ActionBar\$Tab") && it.usable() &&
