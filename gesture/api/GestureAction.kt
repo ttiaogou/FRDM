@@ -39,7 +39,7 @@ private fun GestureApi.perform(
 ): GestureStatus {
     val expectedPackage = page.packageName?.toString()
     if (expectedPackage.isNullOrBlank()) {
-        RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: STALE_PAGE", service)
+        RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: STALE_PAGE")
         return GestureStatus.NOT_DISPATCHED
     }
     val windowId = page.windowId
@@ -54,7 +54,7 @@ private fun GestureApi.perform(
     } catch (interrupted: InterruptedException) {
         throw interrupted
     } catch (failure: RuntimeException) {
-        RuntimeLog.fault("手势", request.description, "调用异常: ${failure.javaClass.simpleName}; UNKNOWN", service)
+        RuntimeLog.fault("手势", request.description, "调用异常: ${failure.javaClass.simpleName}; UNKNOWN")
         GestureStatus.UNKNOWN
     }
 }
@@ -64,12 +64,12 @@ fun GestureApi.tap(service: AccessibilityService, page: AccessibilityNodeInfo,
                    requestId: String = java.util.UUID.randomUUID().toString(), durationMs: Long = 90L,
                    description: String = "transaction-tap"): GestureStatus {
     if (target.isEmpty) {
-        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty target", service)
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty target")
         return GestureStatus.NOT_DISPATCHED
     }
     val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
     val coordinates = coordinates() ?: run {
-        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable", service)
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable")
         return GestureStatus.NOT_DISPATCHED
     }
     return perform(service, page,
@@ -80,12 +80,12 @@ fun GestureApi.tap(service: AccessibilityService, page: AccessibilityNodeInfo,
 fun GestureApi.swipeUp(service: AccessibilityService, page: AccessibilityNodeInfo,
                         viewport: Rect, description: String = "profile-id-scroll"): GestureStatus {
     if (viewport.isEmpty) {
-        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty viewport", service)
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty viewport")
         return GestureStatus.NOT_DISPATCHED
     }
     val rect = ScreenRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
     val coordinates = coordinates() ?: run {
-        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable", service)
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable")
         return GestureStatus.NOT_DISPATCHED
     }
     return perform(service, page,
@@ -98,11 +98,11 @@ fun GestureApi.swipeUp(service: AccessibilityService, page: AccessibilityNodeInf
 fun GestureApi.doubleTap(service: AccessibilityService, page: AccessibilityNodeInfo,
                          target: Rect, description: String): GestureStatus {
     if (target.isEmpty) {
-        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty target", service)
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: empty target")
         return GestureStatus.NOT_DISPATCHED
     }
     val coordinates = coordinates() ?: run {
-        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable", service)
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable")
         return GestureStatus.NOT_DISPATCHED
     }
     val rect = ScreenRect(target.left, target.top, target.right, target.bottom)

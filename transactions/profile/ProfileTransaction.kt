@@ -251,7 +251,7 @@ internal class ProfileTransaction(
     }
 
     private fun report(reason: String, nature: String, attributes: Map<String, String> = emptyMap()) {
-        if (nature == "FAULT") RuntimeLog.fault("资料", "事务结果", reason, service)
+        if (nature == "FAULT") RuntimeLog.fault("资料", "事务结果", reason)
         else RuntimeLog.normal("资料", "事务结果", if (attributes.isEmpty()) reason else "$reason; $attributes")
     }
 
@@ -326,7 +326,7 @@ internal class ProfileTransaction(
         val page = readRoot()
         val backTarget = page?.let(::profileBackControl)
         if (page == null || backTarget == null) {
-            RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE", service)
+            RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE")
             return@withRoots ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")

@@ -17,7 +17,7 @@ data class ExportResult(
 )
 
 internal object LogExport {
-    // Runs on the same serial file writer as append and evidence writes.
+    // Runs on the same serial file writer as append.
     fun save(storage: LogStorage, resolver: ContentResolver, destination: Uri): ExportResult {
         val directory = storage.directory
         val log = File(directory, "runtime.jsonl")
@@ -68,11 +68,6 @@ internal object LogExport {
             for (file in files) {
                 if (file.exists() && !file.delete()) {
                     throw IOException("Cannot clear exported file: " + file.name)
-                }
-            }
-            File(directory, "faults").listFiles()?.forEach { folder ->
-                if (folder.isDirectory && folder.list()?.isEmpty() == true && !folder.delete()) {
-                    throw IOException("Cannot clear fault evidence directory: " + folder.name)
                 }
             }
             if (log.isFile) storage.replaceLines(emptyList())

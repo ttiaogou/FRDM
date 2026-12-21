@@ -137,7 +137,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (failure: RuntimeException) {
-                    RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName, this)
+                    RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName)
                 }
             }
         }
