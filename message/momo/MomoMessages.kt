@@ -95,10 +95,10 @@ object MomoMessages {
             return if (resource(scope) == id && matches.none { it == scope }) listOf(scope) + matches else matches
         }
 
-        fun find(id: String): List<Entry>? {
+        fun find(id: String, scope: AccessibilityNodeInfo = root): List<Entry>? {
             try {
                 val found = ArrayList<Entry>()
-                for (node in matches(root, id)) {
+                for (node in matches(scope, id)) {
                     if (!node.isVisibleToUser) continue
                     val parents = ancestry(node, root) ?: continue
                     found += Entry(node, parents)
@@ -155,7 +155,9 @@ object MomoMessages {
     /** Collection count includes notices and is only a before/after fact, not a send prerequisite. */
     internal fun messageRowCount(root: AccessibilityNodeInfo): Int? =
         ChatRead(root).use { read ->
-            read.find(LIST)?.singleOrNull()?.node?.collectionInfo?.rowCount?.takeIf { it >= 0 }
+            try {
+                read.find(LIST)?.singleOrNull()?.node?.collectionInfo?.rowCount?.takeIf { it >= 0 }
+            } catch (_: RuntimeException) { null }
         }
 
     internal fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Int?): MessageParser.SendStatus =
@@ -164,7 +166,7 @@ object MomoMessages {
             val list = read.find(LIST)?.singleOrNull()?.node ?: return@use MessageParser.SendStatus.UNKNOWN
             val count = list.collectionInfo?.rowCount ?: return@use MessageParser.SendStatus.UNKNOWN
             if (count <= before) return@use MessageParser.SendStatus.UNKNOWN
-            val markers = read.find(OUTGOING_AVATAR) ?: return@use MessageParser.SendStatus.UNKNOWN
+            val markers = read.find(OUTGOING_AVATAR, list) ?: return@use MessageParser.SendStatus.UNKNOWN
             // In the continuous append case, new collection positions start at the prior count.
             // The row is the native list child, not its viewport index or a permanent message ID.
             val added = markers.mapNotNull { marker ->
@@ -176,16 +178,18 @@ object MomoMessages {
                 marker.parents.lastOrNull { resource(it) == ROOT }
             }.distinct()
             val row = added.singleOrNull() ?: return@use MessageParser.SendStatus.UNKNOWN
-            val icons = read.find("iv_message_status") ?: return@use MessageParser.SendStatus.UNKNOWN
-            val animations = read.find("iv_message_status_svga") ?: return@use MessageParser.SendStatus.UNKNOWN
+            // Only this outgoing row's explicit failure indicator can adjudicate its local result.
+            val icons = read.find("iv_message_status", row) ?: return@use MessageParser.SendStatus.UNKNOWN
             for (icon in icons) {
                 if (icon.parents.lastOrNull { resource(it) == ROOT } != row) continue
                 val box = icon.parents.lastOrNull { resource(it) == "message_status_view" }
                     ?: return@use MessageParser.SendStatus.UNKNOWN
                 if (!visible(icon)) return@use MessageParser.SendStatus.UNKNOWN
+                if (!icon.node.isClickable) continue
+                val animations = read.find("iv_message_status_svga", row) ?: return@use MessageParser.SendStatus.UNKNOWN
                 val animation = animations.any { box in it.parents && visible(it) }
                 if (MessageParser.nativeSendFailed(icon.node, animation)) return@use MessageParser.SendStatus.FAILED
-                if (icon.node.isClickable) return@use MessageParser.SendStatus.UNKNOWN
+                return@use MessageParser.SendStatus.UNKNOWN
             }
             // Local outgoing row observed; this does not establish server delivery.
             MessageParser.SendStatus.SUCCESS
