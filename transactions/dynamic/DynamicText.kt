@@ -31,7 +31,7 @@ internal class DynamicText(
         fun current() = !Thread.currentThread().isInterrupted && clock() < deadline
         if (!current()) return native
         if (!available || Build.VERSION.SDK_INT < 30) {
-            RuntimeLog.fault("动态详情", "事务结果", if (!available) "DYNAMIC_OCR_UNAVAILABLE" else "DYNAMIC_CAPTURE_UNAVAILABLE", service)
+            RuntimeLog.fault("动态详情", "事务结果", if (!available) "DYNAMIC_OCR_UNAVAILABLE" else "DYNAMIC_CAPTURE_UNAVAILABLE")
             return native
         }
         val windowId = page.windowId
@@ -45,7 +45,7 @@ internal class DynamicText(
             }
         }, { minOf(2_000L, (deadline - clock()).coerceAtLeast(0L)) },
             { _, _ -> native }, { native }, {
-                if (current()) RuntimeLog.fault("动态详情", "事务结果", "DYNAMIC_CAPTURE_PLATFORM_ERROR", service)
+                if (current()) RuntimeLog.fault("动态详情", "事务结果", "DYNAMIC_CAPTURE_PLATFORM_ERROR")
                 native
             }) { bitmap, source, _ ->
                 count(bitmap, source, body, comments,

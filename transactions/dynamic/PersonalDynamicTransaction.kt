@@ -131,7 +131,7 @@ internal class PersonalDynamicTransaction(
     }
 
     private fun report(reason: String, nature: String) {
-        if (nature == "FAULT") RuntimeLog.fault("个人动态", "事务结果", reason, service)
+        if (nature == "FAULT") RuntimeLog.fault("个人动态", "事务结果", reason)
         else RuntimeLog.normal("个人动态", "事务结果", reason)
     }
 
