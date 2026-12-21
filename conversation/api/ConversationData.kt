@@ -338,11 +338,7 @@ class ConversationData internal constructor(
             val liveTask = scopedTasks.any {
                 !it.safetyTerminal && it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN)
             }
-            // A read-only current fact does not require durable occurrence identities.
-            // Null range remains unknown; it is never proof of no reply.
-            val currentOnly = replyRequested && pending.isEmpty() && !liveTask &&
-                (replyRowIndices == null || requested.all { it.nonReplyMedia })
-            if (current.isEmpty()) return@synchronized if (currentOnly || history.isEmpty() && !replyRequested)
+            if (current.isEmpty()) return@synchronized if (replyRequested || history.isEmpty())
                 project { LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty()) } else null
 
             val chain = saved
@@ -446,7 +442,8 @@ class ConversationData internal constructor(
                     }
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
-                else -> return@synchronized null
+                else -> return@synchronized if (replyRequested)
+                    project { LatestObservation(current, lazyOf(emptyList()), history.isNotEmpty()) } else null
             }
             val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
             else emptyList()
@@ -513,7 +510,8 @@ class ConversationData internal constructor(
                         .takeLast(30 - targetIds.size).mapNotNullTo(HashSet()) { it.stableMessageId }
                     immutable(allContext.filter { it.stableMessageId in targetIds || it.stableMessageId in backgroundIds })
                 }
-                LatestObservation(mapped, context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
+                LatestObservation(current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row },
+                    context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
             }
 
             val unchanged = chain.isNotEmpty() &&

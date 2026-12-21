@@ -175,9 +175,9 @@ class MessageEvidence(
 
 }
 
-/** One actual latest-window reconciliation. A current-only read with no task obligation may
+/** One actual latest-window reconciliation. A current-only read may
  * return unbound rows and empty reply/context evidence when a durable merge is unproved.
- * Such rows are not a send baseline or newly saved identities. */
+ * Unbound rows are not a send baseline or newly saved identities. */
 class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
     contextProjection: Lazy<List<ContextMessage>>,
