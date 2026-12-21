@@ -145,14 +145,27 @@ internal class MessageTransactionImpl(
     private fun recognizeMessages(
         page: AccessibilityNodeInfo,
         native: MessageObservation,
-        requested: List<Int>?
+        requested: List<Int>?,
+        hasPriorEvidence: Boolean
     ): MessageObservation {
-        if (requested.orEmpty().none { i ->
+        val range = requested.orEmpty()
+        val first = range.firstOrNull() ?: return native
+        if (range.none { i ->
                 native.rows[i].let { it.ocrRegion != null || !it.textProjection.isNullOrBlank() }
-            })
-            return native
-        // Existing history alignment still consumes visible text anchors; narrow that scope with its owner.
-        val candidates = native.rows.filter { it.ocrRegion != null }
+            }) return native
+        // For a contact without stored evidence, only reply text and its preceding
+        // readable text are consumed. Earlier rows before a known predecessor add no such text.
+        // Existing identity alignment still requires its observed text anchors.
+        val start = if (hasPriorEvidence) 0 else
+            (first - 1 downTo 0).firstOrNull { i ->
+                native.rows[i].let {
+                    it.direction != MessageDirection.UNKNOWN && !it.textProjection.isNullOrBlank()
+                }
+            }?.plus(1) ?: 0
+        val candidates = native.rows.filterIndexed { i, row ->
+            i >= start && row.ocrRegion != null &&
+                (hasPriorEvidence || row.direction != MessageDirection.UNKNOWN)
+        }
         if (candidates.isEmpty()) return native
         fun complete(image: Bitmap?, source: Rect) =
             MessageParser.complete(native, candidates, image, source, ocr)
@@ -214,7 +227,8 @@ internal class MessageTransactionImpl(
         }
         try {
             result = run execution@{
-                var existing = data.task(scope, taskId)
+                val (priorTask, hasPriorEvidence) = data.replyFacts(scope, taskId)
+                var existing = priorTask
                 var continuedTaskId: String? = null
                 val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
                 val native = page?.let(MessageParser::parse)
@@ -230,7 +244,7 @@ internal class MessageTransactionImpl(
                     return@execution MessageOutcome.RETRYABLE
                 }
                 val requested = currentReplyRange(native.rows)
-                val observed = recognizeMessages(page, native, requested)
+                val observed = recognizeMessages(page, native, requested, hasPriorEvidence)
                 val initial = frame(observed, requested)
                     ?: return@execution MessageOutcome.FAILED
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
