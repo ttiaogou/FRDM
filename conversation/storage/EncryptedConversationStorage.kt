@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(23);
+            d.writeInt(24);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -155,6 +155,7 @@ internal object ConversationCodec {
                 val r = t.request
                 d.scope(r.scope);
                 d.writeUTF(r.taskId);
+                d.writeUTF(r.visitId);
                 d.writeInt(r.replyTargets.size)
                 r.replyTargets.forEach { target ->
                     d.writeUTF(target.messageId)
@@ -213,7 +214,7 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
-            check(d.readInt() == 23)
+            check(d.readInt() == 24)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -244,8 +245,9 @@ internal object ConversationCodec {
             val tasks = List(d.count(MAX_TASKS)) {
                 val scope = d.scope()
                 val taskId = d.readUTF()
+                val visitId = d.readUTF()
                 val targets = List(d.count(30)) { BaselineRow(d.readUTF(), d.readUTF()) }
-                val request = ReplyRequest(scope, taskId, targets)
+                val request = ReplyRequest(scope, taskId, targets, visitId)
                 val state = TaskState.valueOf(d.readUTF())
                 val created = d.readLong()
                 val updated = d.readLong()

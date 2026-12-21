@@ -40,7 +40,7 @@ interface ConversationReplies {
     /** Preserve observed appended facts without declaring a cross-session identity match. */
     fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>)
 
-    fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>, current: List<MessageEvidence>): Pair<ReplyTask, List<ContextMessage>>
+    fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>, current: List<MessageEvidence>, visitId: String = taskId): Pair<ReplyTask, List<ContextMessage>>
 
     fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage>
 
@@ -187,7 +187,7 @@ class ConversationData internal constructor(
                 existing.visits.none { visit ->
                     visit.platform == t.request.scope.platform && visit.contactId == t.request.scope.contactId &&
                         t.request.scope.accountId == ConversationScope.LOCAL_PARTITION &&
-                        (visit.taskId) == t.request.taskId
+                        visit.taskId == t.request.visitId
                 }
         }
         // Keep only the actual pending generation targets when background history expires.
@@ -297,11 +297,13 @@ class ConversationData internal constructor(
         val taskCompleted = if (completedVisit != null) {
             if (visit != completedVisit) return@synchronized false
             val contact = visit?.contactId ?: return@synchronized false
-            val task = s.tasks.singleOrNull {
+            val tasks = s.tasks.filter {
                 it.request.scope == ConversationScope(scope.platform, contact) &&
-                    it.request.taskId == (visit.taskId)
-            } ?: return@synchronized false
-            task.state == TaskState.COMPLETED
+                    it.request.visitId == visit.taskId
+            }
+            tasks.any { it.state == TaskState.COMPLETED } && tasks.all {
+                it.state == TaskState.COMPLETED || it.safetyTerminal || it.state == TaskState.INTERCEPTED
+            }
         } else true
         val keepVisit = visit != null && !taskCompleted
         if (old == next && keepVisit) return@synchronized true
@@ -351,7 +353,7 @@ class ConversationData internal constructor(
         }
 
     /** Save the actual task and its selected message facts in one write. */
-    override fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>, current: List<MessageEvidence>): Pair<ReplyTask, List<ContextMessage>> =
+    override fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>, current: List<MessageEvidence>, visitId: String): Pair<ReplyTask, List<ContextMessage>> =
         synchronized(lock) {
             val at = now()
             val s = state(at)
@@ -363,7 +365,7 @@ class ConversationData internal constructor(
             if (rows.isEmpty()) fail(DataError.INVALID_EVIDENCE)
             val history = s.histories.singleOrNull { it.scope == scope }
             val request = ReplyRequest(scope, taskId,
-                rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
+                rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }, visitId)
             val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
             // Reuse the exact acquired observation, not a row position from another send.
             val selected = rows.associateBy { it.observationId to it.rowIndex }
@@ -403,7 +405,7 @@ class ConversationData internal constructor(
         if (saved.interception != PrivateReplyFollowUps.Status.COMPLETED) return@synchronized saved
         val unresolved = s.tasks.filter { t ->
             t.request.scope == scope && t.state == TaskState.SEND_UNKNOWN &&
-                boundVisits(s, scope, t.request.taskId).any { it.owner == "private-messages" }
+                boundVisits(s, scope, t.request.visitId).any { it.owner == "private-messages" }
         }.mapTo(HashSet()) { it.request.taskId }
         saved.copy(unresolvedTextTaskIds = unresolved)
     }
@@ -501,10 +503,10 @@ class ConversationData internal constructor(
         val otherTaskIds = otherVisits.mapTo(HashSet()) { it.taskId }
         val unknownIds = s.tasks.filter {
             it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN
-        }.mapTo(HashSet()) { it.request.taskId }
+        }.mapTo(HashSet()) { it.request.visitId }
         val tasks = s.tasks.map { task ->
-            if (task.request.scope == scope && task.request.taskId in privateTaskIds &&
-                task.request.taskId !in otherTaskIds && !task.safetyTerminal &&
+            if (task.request.scope == scope && task.request.visitId in privateTaskIds &&
+                task.request.visitId !in otherTaskIds && !task.safetyTerminal &&
                 task.state == TaskState.PENDING) {
                 change(task, TaskState.INTERCEPTED, at,
                     segments = task.segments.map { segment ->
@@ -646,7 +648,7 @@ class ConversationData internal constructor(
                 s.visits.any { visit ->
                     visit.owner == "private-messages" && visit.platform == scope.platform &&
                         visit.contactId == scope.contactId &&
-                        (visit.taskId) == taskId
+                        visit.taskId == t.request.visitId
                 }
             val previous = s.privateReplies.singleOrNull { it.scope == scope }
             // Count only the completed task, atomically with its receipt.

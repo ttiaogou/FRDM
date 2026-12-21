@@ -190,12 +190,14 @@ class ConversationDataException(
 class ReplyRequest(
     val scope: ConversationScope,
     val taskId: String,
-    replyTargets: List<BaselineRow>
+    replyTargets: List<BaselineRow>,
+    val visitId: String = taskId
 ) {
     val replyTargets = immutable(replyTargets)
 
     init {
         requireId(taskId)
+        requireId(visitId)
         require(this.replyTargets.size <= 30 &&
             this.replyTargets.map { it.messageId }.distinct().size == this.replyTargets.size)
     }
