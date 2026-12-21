@@ -314,7 +314,7 @@ class ConversationData internal constructor(
                 .takeIf { it >= 0 } ?: current.size
             val mapped = when {
                 history.isEmpty() && scopedTasks.isEmpty() ->
-                    current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+                    requested.filterNot { it.nonReplyMedia }.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 else -> {
                     // Current observations do not prove historical occurrence identity.
                     // Matching a reserved revision is ambiguity, not proof of the same occurrence.
@@ -329,19 +329,16 @@ class ConversationData internal constructor(
                         // No new IDs, pending obligations or send baseline may be invented.
                         saveUnbound(s, scope, current, at)
                         return@synchronized LatestObservation(
-                            current, lazy { contextOf(emptyList(), current, emptySet()) },
+                            current, lazy { contextOf(history, current, emptySet()) },
                             history.isNotEmpty(), replyRows = requested
                         )
                     }
-                    detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+                    detached.filter { it in requested && !it.nonReplyMedia }.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
             }
-            val linked = mapped
-            val selectedIndices = replyRowIndices.orEmpty()
-            val selectedRows = mapped.filter { it.rowIndex in selectedIndices }
-            val mediaIds = linked.filter { it.nonReplyMedia }.mapNotNullTo(HashSet()) { it.stableMessageId }
+            val selectedRows = requested.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
             val pendingIds = (saved?.pendingReplyIds.orEmpty() + selectedRows.mapNotNull { it.stableMessageId })
-                .distinct().filterNot { it in reservedIds || it in mediaIds }
+                .distinct().filterNot { it in reservedIds }
             val result = run {
                 val pendingSet = pendingIds.toHashSet()
                 val candidates = selectedRows.filter { row ->
@@ -362,7 +359,7 @@ class ConversationData internal constructor(
                 // Only a caller consuming context needs this projection, never a
                 // pre-input, pre-send or receipt frame merely aligning identities.
                 val currentFacts = current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
-                val context = lazy { contextOf(emptyList(), currentFacts, targetIds) }
+                val context = lazy { contextOf(history, currentFacts, targetIds) }
                 LatestObservation(currentFacts,
                     context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
             }
@@ -370,7 +367,7 @@ class ConversationData internal constructor(
             val mappedIndices = mapped.mapTo(HashSet()) { it.rowIndex }
             val unbound = current.filterNot { it.rowIndex in mappedIndices }
             val next = History(scope, saved?.firstRecordedAtMillis ?: at,
-                history + unbound + linked, linked.first().stableMessageId, pendingIds)
+                history + unbound + mapped, mapped.firstOrNull()?.stableMessageId, pendingIds)
             persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
             result
         }
@@ -400,6 +397,8 @@ class ConversationData internal constructor(
     ): List<ContextMessage> {
         var precedingText: String? = null
         val allContext = (past + current).mapIndexedNotNull { i, row ->
+            // Stored background does not establish adjacency to the current window.
+            if (i == past.size) precedingText = null
             row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
                 val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
                 ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
