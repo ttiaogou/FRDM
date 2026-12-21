@@ -93,13 +93,11 @@ internal object DynamicReadingPage {
                     children.drop(1).any { it?.kind("ViewGroup") == true }
             }
             if (returnOnly && entered == ReadingKind.ORDINARY) {
-                val toolbar = root.walk { !it.kind("RecyclerView") }
-                    .filter { it.kind("FrameLayout") }
-                    .flatMap { container ->
-                        container.childSlots().filterNotNull().asSequence()
-                            .filter { !it.kind("RecyclerView") }
-                            .flatMap { holder -> holder.walk { !it.kind("RecyclerView") }.filter(::header) }
-                    }.distinct().singleOrNull() ?: return null
+                val toolbar = walkNodes(root to false, { it.first },
+                    { !it.first.kind("RecyclerView") }, { it.first.childCount },
+                    child = { parent, index ->
+                        childOrNull(parent.first, index)?.let { it to (parent.second || parent.first.kind("FrameLayout")) }
+                    }).filter { it.second && header(it.first) }.map { it.first }.singleOrNull() ?: return null
                 val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
                 return ReadingSurface(ReadingKind.ORDINARY, close, null)
             }

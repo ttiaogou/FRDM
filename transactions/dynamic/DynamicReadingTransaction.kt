@@ -157,6 +157,14 @@ internal class DynamicReadingTransaction(
         return Result(Status.FAILED, false, reason)
     }
 
+    private fun departed(page: AccessibilityNodeInfo): Boolean {
+        if (com.freedom.transactions.page.selectedMainTab(page) != null) return true
+        val tree = PageTree.read(page) ?: return false
+        return com.freedom.transactions.profile.ProfileSurface(tree).use { surface ->
+            com.freedom.transactions.profile.profileTabSelection(surface) != null
+        }
+    }
+
     private fun tapReturn(page: AccessibilityNodeInfo, close: Rect): Result {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val status = gestureTool.tap(service, page, close)
@@ -200,7 +208,7 @@ internal class DynamicReadingTransaction(
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
                         if (!returnOnly || entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
-                        if (com.freedom.transactions.page.selectedMainTab(page) != null) return detailScopeLeft(false)
+                        if (departed(page)) return detailScopeLeft(false)
                         release()
                         if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
                         continue
@@ -275,7 +283,7 @@ internal class DynamicReadingTransaction(
                                 val returning = DynamicReadingPage.read(current, entered, facts = false, returnOnly = true)
                                 if (returning == null) {
                                     if (entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
-                                    if (com.freedom.transactions.page.selectedMainTab(current) != null) return detailScopeLeft(false)
+                                    if (departed(current)) return detailScopeLeft(false)
                                     continue
                                 }
                                 val target = returning.close ?: continue
