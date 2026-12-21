@@ -109,7 +109,7 @@ internal class MessageTransactionImpl(
 
     private class Frame(
         val rows: List<MessageEvidence>,
-        val observation: MessageObservation,
+        val observation: MessageObservation?,
         val currentRange: List<MessageEvidence>?
     )
 
@@ -199,6 +199,7 @@ internal class MessageTransactionImpl(
         var pendingSend = false
         var confirmedCount = 0
         var result: MessageOutcome
+        var continuation: List<MessageEvidence>? = null
 
         fun recordNotSent(index: Int, action: String) {
             pendingSend = false
@@ -209,7 +210,13 @@ internal class MessageTransactionImpl(
             }
         }
         try {
+            do {
+            val appended = mutableListOf<MessageEvidence>()
             result = run execution@{
+                val next = continuation
+                val initial = if (next != null) {
+                    Frame(next, null, next.filter { it.direction == Direction.INCOMING })
+                } else {
                 val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
                 val native = page?.let(MessageParser::parse)
                 if (page == null || native == null ||
@@ -225,8 +232,9 @@ internal class MessageTransactionImpl(
                 }
                 val requested = currentReplyRange(native.rows)
                 val observed = recognizeMessages(page, native, requested)
-                val initial = frame(observed, requested)
-                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}")
+                frame(observed, requested)
+                }
+                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}")
                 var existing = data.replyFacts(scope, taskId)
                 // A proved empty/nontext current range is normal, not missing unread text.
                 if (existing == null &&
@@ -249,10 +257,10 @@ internal class MessageTransactionImpl(
                         }
                         if (selected.isEmpty()) {
                             val reason = if (initial.currentRange == null) "CURRENT_REPLY_RANGE_UNPROVEN" else "NO_REPLY_TARGETS"
-                            RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; rows=${initial.observation.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
+                            RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation?.rows.orEmpty().mapNotNull { it.ocrEvidence?.failure }}", service)
                             return@execution MessageOutcome.RETRYABLE
                         }
-                        val (created, observedContext) = data.enqueue(scope, taskId, selected, initial.rows)
+                        val (created, observedContext) = data.enqueue(scope, taskId, selected, initial.rows, request.taskId)
                         existing = created
                         observedContext
                     } else data.taskContext(scope, taskId)
@@ -405,14 +413,32 @@ internal class MessageTransactionImpl(
                         val rows = sent.rows
                         if (rows == null)
                             RuntimeLog.faultAsync("消息", "历史采集", "HISTORY_INTAKE_UNAVAILABLE", service)
-                        else data.recordAppended(scope, bindObservation(rows,
-                            UUID.randomUUID().toString(), System.currentTimeMillis()))
+                        else {
+                            val page = currentRoot
+                            val recognized = if (page != null) {
+                                val native = MessageParser.appendedObservation(page, rows)
+                                recognizeMessages(page, native, rows.indices.filter {
+                                    rows[it].direction == MessageDirection.INCOMING
+                                }).rows
+                            } else rows
+                            val facts = bindObservation(recognized,
+                                UUID.randomUUID().toString(), System.currentTimeMillis())
+                            appended.addAll(facts)
+                            data.recordAppended(scope, facts)
+                        }
                     } catch (e: Exception) {
                         RuntimeLog.faultAsync("消息", "历史保存", "HISTORY_INTAKE_FAILED", service)
                     }
                 }
                 MessageOutcome.SENT
             }
+            if (result != MessageOutcome.SENT) break
+            if (appended.none { it.direction == Direction.INCOMING && !it.nonReplyMedia }) break
+            if (data.replyFacts(scope, taskId)?.state != TaskState.COMPLETED) break
+            continuation = appended
+            taskId = UUID.randomUUID().toString()
+            confirmedCount = 0
+            } while (active())
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")

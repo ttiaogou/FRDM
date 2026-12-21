@@ -137,6 +137,10 @@ object MessageParser {
     fun outgoingSendEvidence(root: AccessibilityNodeInfo, before: Int?): SendEvidence =
         MomoMessages.outgoingSendEvidence(root, before)
 
+    fun appendedObservation(root: AccessibilityNodeInfo, rows: List<MessageRow>): MessageObservation =
+        MessageObservation(MessageObservationId(root.windowId, android.os.SystemClock.elapsedRealtime()),
+            ObservationStatus.PARTIAL, null, rows)
+
     fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 
     /** Source bounds describe the supplied bitmap in screen coordinates. */
