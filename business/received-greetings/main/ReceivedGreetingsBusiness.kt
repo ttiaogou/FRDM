@@ -399,7 +399,13 @@ class ReceivedGreetingsBusiness(
                     if (Thread.currentThread().isInterrupted)
                         return@visitWork MessageOutcome.CANCELLED to false
                     RuntimeLog.normal("招呼", "会话目标", "SELECTED_ROW_NO_LONGER_AVAILABLE")
-                    return@visitWork MessageOutcome.CANCELLED to true
+                    work.defer()
+                    work.attempted(row, visit)
+                    if (current.forward == false) {
+                        finish(work)
+                        return false
+                    }
+                    return submitScroll(fresh, current)
                 }
                 val region = selectedRow.targetRegion
                 if (region == null) {

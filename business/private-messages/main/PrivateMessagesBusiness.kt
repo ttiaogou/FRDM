@@ -70,7 +70,6 @@ class PrivateMessagesBusiness(
     fun execute() {
         var admitted = false
         var complete = false
-        var ambiguousTarget = false
         try {
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
@@ -111,16 +110,7 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "UNREAD_TARGET_UNAVAILABLE")
                         return@step null
                     }
-                    if (rows.any { other ->
-                            other !== row && rowNodes(other, owned).any {
-                                it.id("chatlist_item_tv_name") && it.isVisibleToUser && label(it) == name
-                            }
-                        }) {
-                        ambiguousTarget = true
-                        continue
-                    }
-                    return@step if (processVisit(page, list, row, name,
-                        fields, rowKey = rowKey(name, fields.asSequence()))) true else null
+                    return@step processVisit(page, list, row, name, fields)
                 }
                 if (list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) false
                 else if (submitScroll(page, tree, entry, VerticalSwipeDirection.DOWN)) true else null
@@ -142,24 +132,19 @@ class PrivateMessagesBusiness(
                 }
                 for ((row, name, fields) in named) {
                     val nameKey = lookupKey(name)
-                    val sameName = history.filter { it.nameKey == nameKey }
-                    if (sameName.isEmpty()) continue
-                    val key = rowKey(name, fields.asSequence())
-                    val visit = sameName.filter { it.rowKey == key || it.contactId != null }.singleOrNull()
+                    if (history.none { it.nameKey == nameKey }) continue
                     val region = row.bounds.intersection(list.bounds)?.takeIf { row.isEnabled }
-                    if (named.count { it.second == name } != 1) continue
-                    if (visit == null || region == null) {
+                    if (region == null) {
                         RuntimeLog.fault("私聊", "业务结果", "HISTORY_IDENTITY_UNCONFIRMED")
                         return@step null
                     }
-                    return@step if (processVisit(page, list, row, name,
-                        fields, visit, key)) true else null
+                    return@step processVisit(page, list, row, name, fields, historical = true)
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
                     return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
                 false
             } ?: return) { }
-            complete = !ambiguousTarget && visits().isEmpty()
+            complete = visits().isEmpty()
         } catch (_: RuntimeException) {
             RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED")
         } finally {
@@ -413,9 +398,9 @@ class PrivateMessagesBusiness(
     private fun processVisit(page: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
                              row: AccessibilityNodeInfo, name: String,
                              fields: List<AccessibilityNodeInfo>,
-                             historicalVisit: VisitCheckpoint? = null,
-                             rowKey: String): Boolean {
-        RuntimeLog.normal("私聊", "会话目标", "historical=${historicalVisit != null}; rowKey=${rowKey}")
+                             historical: Boolean = false): Boolean? {
+        val rowKey = if (historical) null else rowKey(name, fields.asSequence())
+        RuntimeLog.normal("私聊", "会话目标", "historical=$historical; rowKey=$rowKey")
         return try {
             val (outcome, returned) = run visitWork@{
                 val avatar = fields.firstOrNull { it.id("chatlist_item_iv_face") && it.isVisibleToUser }
@@ -427,42 +412,43 @@ class PrivateMessagesBusiness(
                     }
                 if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
                     return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
-                val profile = createProfile(historicalVisit?.contactId)
+                val profile = createProfile(null)
                 val identity = profile.captureIdentity()
                 if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
                     return@visitWork MessageOutcome.CANCELLED to false
                 val contact = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
                 val visit = try {
-                    val matches = if (historicalVisit == null) visits().filter { it.contactId == contact }
-                        else listOf(historicalVisit)
+                    val matches = visits().filter { it.contactId == contact }
                     if (matches.size > 1) {
                         RuntimeLog.fault("私聊", "业务结果", "VISIT_ID_AMBIGUOUS")
                         return@visitWork MessageOutcome.RETRYABLE to false
                     }
-                    val selected = matches.singleOrNull() ?: data.rememberVisit(
-                        VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(), lookupKey(name), rowKey)
+                    val selected = matches.singleOrNull() ?: if (historical) null else data.rememberVisit(
+                        VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(), lookupKey(name), checkNotNull(rowKey))
                     )
-                    data.bindVisit(selected, contact)
+                    selected?.let { data.bindVisit(it, contact) }
                 } catch (_: RuntimeException) {
                     RuntimeLog.fault("私聊", "业务结果", "IDENTITY_BINDING_UNCONFIRMED")
                     return@visitWork MessageOutcome.RETRYABLE to false
                 }
-                val request = MessageRequest(visit.taskId, true)
-                val dynamics = profile.browsePersonalDynamics(10)
-                if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
-                    return@visitWork MessageOutcome.CANCELLED to false
-                if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
-                    return@visitWork MessageOutcome.RETRYABLE to false
+                if (visit != null) {
+                    val dynamics = profile.browsePersonalDynamics(10)
+                    if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
+                        return@visitWork MessageOutcome.CANCELLED to false
+                    if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
+                        return@visitWork MessageOutcome.RETRYABLE to false
+                }
                 if (profile.returnFromProfile() != ProfileVisitTransaction.Status.COMPLETED)
                     return@visitWork MessageOutcome.RETRYABLE to false
                 val fresh = service.rootInActiveWindow ?: return@visitWork MessageOutcome.RETRYABLE to false
                 try {
                     val clicked = PageTree.read(fresh)?.use { tree ->
-                        val current = privateList(tree)?.node ?: return@use false
+                        val entry = privateList(tree) ?: return@use false
+                        val current = entry.node
                         val refs = java.util.Collections.newSetFromMap(
                             java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
                         try {
-                            val target = conversationNodes(current, refs).filter {
+                            val target = if (visit == null) null else conversationNodes(current, refs).filter {
                                 val fields = rowNodes(it, refs).toList()
                                 val n = label(fields.firstOrNull { field ->
                                     field.id("chatlist_item_tv_name") && field.isVisibleToUser
@@ -472,8 +458,13 @@ class PrivateMessagesBusiness(
                             if (target == null) {
                                 if (Thread.currentThread().isInterrupted)
                                     return@visitWork MessageOutcome.CANCELLED to false
-                                RuntimeLog.normal("私聊", "会话目标", "SELECTED_ROW_NO_LONGER_AVAILABLE")
-                                return@visitWork MessageOutcome.CANCELLED to true
+                                RuntimeLog.normal("私聊", "访问结束",
+                                    if (visit == null) "HISTORY_ID_NOT_MATCHED" else "SELECTED_ROW_NO_LONGER_AVAILABLE")
+                                val direction = if (historical) VerticalSwipeDirection.UP else VerticalSwipeDirection.DOWN
+                                val action = if (historical) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                                    else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                                if (current.actionList.none { it.id == action }) return false
+                                return if (submitScroll(fresh, tree, entry, direction)) true else null
                             }
                             val area = target.takeIf { it.isEnabled }?.bounds?.intersection(current.bounds)
                             if (area == null) {
@@ -485,6 +476,8 @@ class PrivateMessagesBusiness(
                     if (!clicked) return@visitWork (if (Thread.currentThread().isInterrupted)
                         MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
                 } finally { fresh.recycle() }
+                val matchedVisit = checkNotNull(visit)
+                val request = MessageRequest(matchedVisit.taskId, true)
                 val child = createConversation(ConversationEntry(name, contact))
                 val admittedPage = service.rootInActiveWindow ?: run {
                     RuntimeLog.fault("私聊", "业务结果", "CONVERSATION_ROOT_UNAVAILABLE")
@@ -499,7 +492,7 @@ class PrivateMessagesBusiness(
                 val result = executeVisit(child, request, target, admittedPage)
                 if (result.first in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)) {
                     runCatching {
-                        val actual = visits().filter { it.taskId == visit.taskId }
+                        val actual = visits().filter { it.taskId == matchedVisit.taskId }
                         actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single()))
                     }.getOrDefault(false).also {
                         if (!it) RuntimeLog.fault("私聊", "业务结果", "VISIT_CLEAR_UNCONFIRMED")
@@ -508,10 +501,10 @@ class PrivateMessagesBusiness(
                 result
             }
             RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=$returned")
-            return returned
+            return if (returned) true else null
         } catch (_: RuntimeException) {
             RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED")
-            return false
+            return null
         }
     }
 
