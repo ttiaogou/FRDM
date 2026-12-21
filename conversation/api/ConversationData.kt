@@ -288,8 +288,6 @@ class ConversationData internal constructor(
         replyRowIndices: Set<Int>?
     ): LatestObservation? =
         synchronized(lock) {
-            val at = now();
-            val s = state(at)
             if (evidence.size > MAX_MESSAGES) fail(DataError.CAPACITY)
             if (evidence.map { it.observationId }.distinct().size > 1 ||
                 evidence.map { it.rowIndex }.distinct().size != evidence.size
@@ -298,9 +296,7 @@ class ConversationData internal constructor(
                 return@synchronized null
             val current = evidence.sortedBy { it.rowIndex }
             val requested = current.filter { it.rowIndex in replyRowIndices.orEmpty() }
-            val saved = s.histories.singleOrNull { it.scope == scope }
-            val history = saved?.rows.orEmpty()
-            LatestObservation(current, history.isNotEmpty(), requested)
+            LatestObservation(current, requested)
         }
 
     // Appended observations have actual row facts, but not an independently proven historical identity.

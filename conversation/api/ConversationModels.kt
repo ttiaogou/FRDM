@@ -178,7 +178,6 @@ class MessageEvidence(
 /** Current observed facts and the caller-selected reply range. */
 class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
-    val existingContact: Boolean,
     replyRows: List<MessageEvidence>
 ) {
     val rows = immutable(rows)

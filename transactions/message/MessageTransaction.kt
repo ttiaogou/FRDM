@@ -113,7 +113,6 @@ internal class MessageTransactionImpl(
         val currentRange: List<MessageEvidence>?
     ) {
         val rows get() = latest.rows
-        val existingContact get() = latest.existingContact
         val replyRows get() = latest.replyRows
     }
 
@@ -270,7 +269,7 @@ internal class MessageTransactionImpl(
                     val selectedTargets = checkNotNull(existing).request.replyTargets
                     val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
                     val stored = data.taskContext(scope, taskId, initial.rows)
-                    context = if (request.includeHistory && initial.existingContact) stored
+                    context = if (request.includeHistory) stored
                     else stored.filter { it.stableMessageId in ids }
                     replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
                         val message = context[index]
