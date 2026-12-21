@@ -174,26 +174,34 @@ internal object DynamicReadingPage {
             val viewport = outside?.let { safeViewport(readingArea.takeIf { list.isEnabled }, it) }
             if (!facts) return ReadingSurface(ReadingKind.ORDINARY, close, viewport, terminal != null)
             val commentCount = observedCommentCount ?: 0.takeIf { noComments }
-            val post = listNodes.asSequence().drop(1).firstOrNull { n ->
+            val post = listNodes.asSequence().drop(1).firstNotNullOfOrNull { n ->
                 try {
-                if (!n.kind("ViewGroup") || n.childCount < 3) false
-                else n.childSlots().let { parts ->
-                    parts[0]?.kind("ViewGroup") == true && parts[1]?.kind("View") == true &&
-                        parts[2]?.kind("ViewGroup") == true &&
-                        parts[0]?.childSlots()?.any { it?.kind("View") == true || it?.kind("ViewGroup") == true } == true
-                }
-                } catch (_: NodeUnavailable) { false }
+                    if (!n.kind("ViewGroup") || n.childCount < 3) null
+                    else {
+                        val content = childOrNull(n, 0)
+                        val interaction = childOrNull(n, 2)
+                        if (content?.kind("ViewGroup") != true ||
+                            childOrNull(n, 1)?.kind("View") != true ||
+                            interaction?.kind("ViewGroup") != true) null
+                        else {
+                            val children = content.childSlots()
+                            if (children.any { it?.kind("View") == true || it?.kind("ViewGroup") == true })
+                                Triple(content, interaction, children)
+                            else null
+                        }
+                    }
+                } catch (_: NodeUnavailable) { null }
             }
-            val content = try { post?.let { childOrNull(it, 0) } } catch (_: NodeUnavailable) { null }
+            val content = post?.first
             val body = try {
-                val bodyNodes = content?.childSlots()?.filterNotNull()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
+                val bodyNodes = post?.third?.filterNotNull()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
                 if (outside == null) emptyList() else textSamples(bodyNodes, readingArea, outside)
             } catch (_: NodeUnavailable) { emptyList() }
             val imageCount = try { content?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::childOrNull) }?.count { n ->
                 n.kind("FrameLayout") && n.isClickable && n.childSlots().any { it?.kind("ImageView") == true }
             } } catch (_: NodeUnavailable) { null }
             // First interaction branch is the like counter in the observed post row.
-            val likes = try { post?.let { childOrNull(it, 2) }?.let { childOrNull(it, 0) }?.let { childOrNull(it, 0) }
+            val likes = try { post?.second?.let { childOrNull(it, 0) }?.let { childOrNull(it, 0) }
                 ?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::childOrNull) }
                 ?.filter { it.kind("TextView") }?.map { it.labelStrict() }?.filter { digits.matches(it) }
                 ?.joinToString("")?.toIntOrNull() } catch (_: NodeUnavailable) { null }
