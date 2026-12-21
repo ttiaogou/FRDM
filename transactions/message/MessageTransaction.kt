@@ -117,7 +117,6 @@ internal class MessageTransactionImpl(
         val existingContact get() = latest.existingContact
         val replyRows get() = latest.replyRows
         val replyTargets get() = latest.replyTargets
-        val replySettled get() = latest.replySettled
     }
 
     private fun active() = !Thread.currentThread().isInterrupted
@@ -252,15 +251,14 @@ internal class MessageTransactionImpl(
                 }
                 // A proved empty/nontext current range is normal, not missing unread text.
                 if (existing == null &&
-                    (initial.replySettled && initial.replyTargets.isEmpty() ||
-                        initial.currentRange?.all { it.nonReplyMedia } == true &&
-                        initial.replyRows.all { it.nonReplyMedia })
+                    initial.currentRange?.all { it.nonReplyMedia } == true &&
+                    initial.replyRows.all { it.nonReplyMedia }
                 ) {
                     if (!active()) {
                         RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
                         return@execution MessageOutcome.CANCELLED
                     }
-                    val reason = if (initial.replySettled) "REPLY_RANGE_SETTLED" else "CURRENT_RANGE_NO_TEXT"
+                    val reason = "CURRENT_RANGE_NO_TEXT"
                     RuntimeLog.normal("消息", "无需回复", reason)
                     return@execution MessageOutcome.NO_REPLY
                 }

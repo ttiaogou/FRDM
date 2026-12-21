@@ -183,8 +183,6 @@ class LatestObservation internal constructor(
     contextProjection: Lazy<List<ContextMessage>>,
     val existingContact: Boolean,
     replyRows: List<MessageEvidence> = emptyList(),
-    /** The identified intake has only previously settled or nonreply media rows. */
-    val replySettled: Boolean = false,
     replyTargets: List<BaselineRow> = emptyList()
 ) {
     val rows = immutable(rows)

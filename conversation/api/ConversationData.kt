@@ -298,44 +298,17 @@ class ConversationData internal constructor(
             val requested = current.filter { it.rowIndex in replyRowIndices.orEmpty() }
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
-            val scopedTasks = s.tasks.filter { it.request.scope == scope }
-            val reserved = scopedTasks.flatMap { it.reservedTargets }
-            val reservedIds = reserved.mapTo(HashSet()) { it.messageId }
             if (current.isEmpty())
                 return@synchronized LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty())
 
             val mapped = requested.filter {
                 it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
             }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-            val selectedRows = requested.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
-            val pendingIds = (saved?.pendingReplyIds.orEmpty() + selectedRows.mapNotNull { it.stableMessageId })
-                .distinct().filterNot { it in reservedIds }
-            val result = run {
-                val pendingSet = pendingIds.toHashSet()
-                val candidates = selectedRows.filter { row ->
-                    row.nonReplyMedia || row.stableMessageId in pendingSet
-                }
-                val targets = candidates.filter {
-                    it.direction == Direction.INCOMING && it.qualifiedText() != null && it.stableMessageId != null
-                }.take(30).map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
-                val targetIds = targets.mapTo(HashSet()) { it.messageId }
-                val replyRows = candidates.filter { it.qualifiedText() == null || it.stableMessageId in targetIds }
-                val settled = if (selectedRows.any { it.stableMessageId in pendingIds }) false else {
-                    val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
-                        .flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
-                    selectedRows.any { it.stableMessageId in settledIds } &&
-                        selectedRows.all { it.nonReplyMedia || it.stableMessageId in settledIds }
-                }
-                // Current observed rows remain context even without a durable identity.
-                // Only a caller consuming context needs this projection, never a
-                // pre-input, pre-send or receipt frame merely aligning identities.
-                val currentFacts = current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
-                val context = lazy { contextOf(history, currentFacts, targetIds) }
-                LatestObservation(currentFacts,
-                    context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
-            }
-
-            result
+            val targets = mapped.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
+            val targetIds = targets.mapTo(HashSet()) { it.messageId }
+            val currentFacts = current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
+            LatestObservation(currentFacts, lazy { contextOf(history, currentFacts, targetIds) },
+                history.isNotEmpty(), requested, replyTargets = targets)
         }
 
     // Appended observations have actual row facts, but not an independently proven historical identity.
