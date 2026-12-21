@@ -119,26 +119,33 @@ class ConversationData internal constructor(
     ) = now >= then && now - then >= RETENTION_MS
 
     private fun persist(next: State) {
-        // Pending generation targets are actual task facts, not disposable background.
-        val required = next.tasks.filter {
-            it.state == TaskState.PENDING && !it.safetyTerminal && it.segments.isEmpty()
-        }.flatMap { it.request.replyTargets }.mapTo(HashSet()) { it.messageId }
-        val histories = next.histories.toMutableList()
-        var excess = histories.sumOf { it.rows.size } - MAX_MESSAGES
-        for (history in histories.sortedBy { it.firstRecordedAtMillis }) {
-            if (excess <= 0 && histories.size <= MAX_CONVERSATIONS) break
-            val index = histories.indexOf(history)
-            val rows = history.rows.filter { row ->
-                if (row.stableMessageId in required) true
-                else if (excess > 0 || histories.size > MAX_CONVERSATIONS) {
-                    excess--
-                    false
-                } else true
+        var bounded = next
+        var excess = next.histories.sumOf { it.rows.size } - MAX_MESSAGES
+        if (excess > 0 || next.histories.size > MAX_CONVERSATIONS) {
+            // Only background history may be discarded, never pending generation targets.
+            val required = next.tasks.filter {
+                it.state == TaskState.PENDING && !it.safetyTerminal && it.segments.isEmpty()
+            }.flatMap { it.request.replyTargets }.mapTo(HashSet()) { it.messageId }
+            val histories = next.histories.toMutableList()
+            for (history in next.histories.sortedBy { it.firstRecordedAtMillis }) {
+                if (excess <= 0 && histories.size <= MAX_CONVERSATIONS) break
+                val removable = history.rows.count { it.stableMessageId !in required }
+                if (histories.size > MAX_CONVERSATIONS && removable == history.rows.size) {
+                    histories.remove(history)
+                    excess -= removable
+                } else if (excess > 0 && removable > 0) {
+                    val rows = history.rows.filter {
+                        if (excess > 0 && it.stableMessageId !in required) {
+                            excess--
+                            false
+                        } else true
+                    }
+                    if (rows.isEmpty()) histories.remove(history)
+                    else histories[histories.indexOf(history)] = history.copy(rows = rows)
+                }
             }
-            if (rows.isEmpty()) histories.removeAt(index)
-            else if (rows.size != history.rows.size) histories[index] = history.copy(rows = rows)
+            bounded = next.copy(histories = histories)
         }
-        val bounded = next.copy(histories = histories)
         if (bounded.histories.size > MAX_CONVERSATIONS ||
             bounded.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
