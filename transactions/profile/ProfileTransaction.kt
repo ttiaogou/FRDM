@@ -46,10 +46,9 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         return out
     }
 
-    // Tab selection/labels refer to one small, explicitly located layout.
-    val tabStructure: Pair<Entry, List<Entry>>? by lazy {
-        val tabs = tree.find("tabs")?.singleOrNull { it.kind == "HorizontalScrollView" && it.visible() }
-        if (tabs == null) null else tree.descendants(tabs)?.filter { it.visible() }?.let { tabs to it }
+    // One native title lookup per surface; only the title ancestry is needed.
+    val tabTitles: List<Entry>? by lazy {
+        tree.find("tv_tab_title")?.filter { it.kind == "TextView" && it.visible() }
     }
 
     override fun close() {
@@ -131,35 +130,36 @@ internal fun profileId(surface: ProfileSurface): IdRead {
 internal typealias ProfileOutcome = ProfileVisitTransaction.Outcome
 internal typealias ProfileResult = ProfileVisitTransaction.Result
 
-internal data class PersonalTab(val label: String, val bounds: Rect?, val selected: Boolean)
+internal data class PersonalTab(val bounds: Rect?, val selected: Boolean)
 
 private fun dynamicCount(label: String): Int? = Regex("""^动态\s*(\d*)$""").matchEntire(label)?.groupValues?.get(1)
         ?.let { if (it.isEmpty()) 0 else it.toIntOrNull() }
 
-private fun profileTabTitles(surface: ProfileSurface): Triple<Entry, List<Entry>, List<Entry>>? {
-    val (tabs, entries) = surface.tabStructure ?: return null
-    val titles = entries.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
-    return Triple(tabs, titles, entries.filter { it.below(tabs) && it.kind.endsWith("Tab") })
+private fun Entry.tabParent(): Entry? {
+    val index = parents.indexOfLast {
+        it.className?.toString()?.endsWith("Tab") == true && it.visibleRegion()
+    }
+    if (index < 0) return null
+    return Entry(parents[index], parents.take(index))
 }
 
 internal fun profileTabSelection(surface: ProfileSurface): Boolean? {
-    val (_, titles, tabs) = profileTabTitles(surface) ?: return null
-    val selected = titles.firstOrNull { title ->
-        title.node.isSelected || tabs.any { title.below(it) && it.node.isSelected }
+    val selected = surface.tabTitles?.firstOrNull { title ->
+        title.node.isSelected || title.tabParent()?.node?.isSelected == true
     } ?: return null
-        return when {
-        selected.label().startsWith("动态") -> true
-        selected.label() in setOf("关于他", "关于她", "关于TA") -> false
+    val label = selected.label()
+    return when {
+        label.startsWith("动态") -> true
+        label in setOf("关于他", "关于她", "关于TA") -> false
         else -> null
     }
 }
 
 internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
-    val (_, titles, candidates) = profileTabTitles(surface) ?: return null
-    val title = titles.firstOrNull { it.label().startsWith("动态") } ?: return null
-    val tab = candidates.firstOrNull { title.below(it) } ?: return null
+    val title = surface.tabTitles?.firstOrNull { it.label().startsWith("动态") } ?: return null
+    val tab = title.tabParent() ?: return null
     val bounds = tab.node.bounds.takeIf { surface.tree.usable(tab) }
-    return PersonalTab(title.label(), bounds, tab.node.isSelected || title.node.isSelected)
+    return PersonalTab(bounds, tab.node.isSelected || title.node.isSelected)
 }
 
 /** Profile visit after the parent has performed the entry action. */
@@ -289,8 +289,8 @@ internal class ProfileTransaction(
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
                 val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
-                    val title = surface.tree.find("tv_tab_title")?.firstOrNull { it.visible() && it.label().startsWith("动态") }
-                    title?.label() ?: if (profileTabSelection(surface) != null) "" else null
+                    surface.tabTitles?.firstNotNullOfOrNull { it.label().takeIf { label -> label.startsWith("动态") } }
+                        ?: if (profileTabSelection(surface) != null) "" else null
                 } }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
                 val count = dynamicCount(label)
