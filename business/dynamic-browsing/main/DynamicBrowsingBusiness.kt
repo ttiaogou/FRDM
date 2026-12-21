@@ -46,9 +46,7 @@ class DynamicBrowsingBusiness(
         packageName?.toString() == MOMO && windowId == page.windowId
 
     private fun homeTabs(page: AccessibilityNodeInfo, owned: MutableSet<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        val home = page.findAccessibilityNodeInfosByViewId("$MOMO:id/home_page_layout").also { owned.addAll(it) }
-            .singleOrNull { it.inHomeWindow(page) && it.kind("ViewGroup") } ?: return null
-        return home.findAccessibilityNodeInfosByViewId("$MOMO:id/tablayout_id").also { owned.addAll(it) }
+        return page.findAccessibilityNodeInfosByViewId("$MOMO:id/tablayout_id").also { owned.addAll(it) }
             .singleOrNull { it.inHomeWindow(page) }
     }
 

@@ -47,15 +47,13 @@ internal class NearbyRead(private val root: AccessibilityNodeInfo) : AutoCloseab
 /** Nearby owns only its entry identity. No action condition is entry evidence. */
 internal object NearbyPage {
     private fun homeCategory(page: AccessibilityNodeInfo, label: String,
-                             read: NearbyRead): Pair<AccessibilityNodeInfo, AccessibilityNodeInfo>? {
-        val home = read.find(page, "home_page_layout").singleOrNull { it.kind("ViewGroup") } ?: return null
+                             read: NearbyRead): AccessibilityNodeInfo? {
         val mainTab = read.find(page, "maintab_layout_nearby").singleOrNull { it.kind("FrameLayout") } ?: return null
         if (!mainTab.isSelected) return null
-        val appBar = read.find(home, "appbar_id").singleOrNull() ?: return null
-        val tabs = read.find(appBar, "tablayout_id").singleOrNull() ?: return null
+        val tabs = read.find(page, "tablayout_id").singleOrNull() ?: return null
         val selected = read.find(tabs, "tab_title").singleOrNull { it.kind("TextView") && it.isSelected } ?: return null
         if (selected.protected() || selected.text?.toString() != label) return null
-        return home to tabs
+        return tabs
     }
 
 
@@ -73,8 +71,8 @@ internal object NearbyPage {
         val read = NearbyRead(page)
         var retained = false
         try {
-            val (home, tabs) = homeCategory(page, "附近", read) ?: return null
-            val pager = read.find(home, "pagertabcontent").singleOrNull { it.kind("ViewPager") } ?: return null
+            val tabs = homeCategory(page, "附近", read) ?: return null
+            val pager = read.find(page, "pagertabcontent").singleOrNull { it.kind("ViewPager") } ?: return null
             val listRoot = read.children(pager).singleOrNull { it.id("view_root") && it.kind("FrameLayout") } ?: return null
             val list = read.walk(listRoot) { !it.kind("RecyclerView") }
                 .singleOrNull { it.kind("RecyclerView") } ?: return null
