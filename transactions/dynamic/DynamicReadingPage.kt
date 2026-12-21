@@ -144,55 +144,48 @@ internal object DynamicReadingPage {
                 screen.children().filter { it != holder && it != listHolder }
                     .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             } catch (_: NodeUnavailable) { null }
-            // Keep only the active traversal branch and actual reading facts.
-            class Branch(val node: AccessibilityNodeInfo, val allowed: Boolean,
-                val inContent: Boolean = false, val likeDepth: Int = -1,
-                val body: Boolean = false, val comment: Boolean = false) {
+            // Paths are local to the active traversal, not a second node tree.
+            class Branch(val node: AccessibilityNodeInfo, val indices: List<Int>, val allowed: Boolean,
+                val postContent: Boolean = false, val commentContainer: Boolean = false) {
                 val slots by lazy { node.childSlots() }
-                var content: Branch? = null
-                var interaction: AccessibilityNodeInfo? = null
-                var commentContainer: Branch? = null
-                var commentNode: AccessibilityNodeInfo? = null
             }
             val bodyNodes = mutableListOf<AccessibilityNodeInfo>()
             val commentBodies = mutableListOf<AccessibilityNodeInfo>()
             var terminal: AccessibilityNodeInfo? = null
             var observedCommentCount: Int? = null
             var noComments = false
-            var postFound = false
+            var contentPath: List<Int>? = null
+            var likePath: List<Int>? = null
             var images = 0
             var imageComplete = true
-            var likeFound = false
             var likeComplete = true
             val likeDigits = StringBuilder()
             val listTextAllowed = try { path(list).none { it.protectedText() } } catch (_: NodeUnavailable) { false }
+            fun List<Int>.under(prefix: List<Int>?) = prefix != null && size >= prefix.size && take(prefix.size) == prefix
             fun label(branch: Branch): String =
                 if (branch.allowed) branch.node.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
                     ?: branch.node.contentDescription?.toString()?.trim().orEmpty() else ""
             try {
-                for (branch in walkNodes(Branch(list, listTextAllowed), { it.node }, { true },
+                for (branch in walkNodes(Branch(list, emptyList(), listTextAllowed), { it.node }, { true },
                     { it.node.childCount }, child = { parent, index ->
                         val child = if (facts) parent.slots.getOrNull(index) else childOrNull(parent.node, index)
+                        val indices = parent.indices + index
                         if (child == null) {
-                            if (parent.inContent) imageComplete = false
-                            if (parent.likeDepth >= 0) likeComplete = false
+                            if (indices.under(contentPath)) imageComplete = false
+                            if (indices.under(likePath) || likePath?.under(indices) == true) likeComplete = false
                             null
-                        } else if (parent.content?.node == child) parent.content
-                        else if (parent.commentContainer?.node == child) parent.commentContainer
-                        else Branch(child, parent.allowed && !child.protectedText(),
-                            inContent = parent.inContent,
-                            likeDepth = when {
-                                parent.interaction == child -> 0
-                                parent.likeDepth in 0..1 && index == 0 -> parent.likeDepth + 1
-                                parent.likeDepth == 2 -> 2
-                                else -> -1
-                            },
-                            body = false,
-                            comment = parent.commentNode == child)
+                        } else Branch(child, indices, parent.allowed && !child.protectedText(),
+                            postContent = facts && contentPath == null && index == 0 && parent.indices.isNotEmpty() &&
+                                parent.node.kind("ViewGroup") && parent.slots.size >= 3 &&
+                                child.kind("ViewGroup") && parent.slots[1]?.kind("View") == true &&
+                                parent.slots[2]?.kind("ViewGroup") == true,
+                            commentContainer = facts && index == 1 && parent.node.visibleRegion() &&
+                                parent.node.kind("FrameLayout") && parent.slots.size >= 3 &&
+                                parent.slots[0]?.kind("FrameLayout") == true && child.kind("ViewGroup") &&
+                                parent.slots[2]?.kind("ViewGroup") == true)
                     })) {
                     val node = branch.node
-                    val visible = node.visibleRegion()
-                    if (visible && (facts || terminal == null)) {
+                    if (node.visibleRegion() && (facts || terminal == null)) {
                         val value = label(branch)
                         if (facts) {
                             if (observedCommentCount == null) observedCommentCount = commentCount(value)
@@ -204,52 +197,25 @@ internal object DynamicReadingPage {
                         }
                     }
                     if (!facts) continue
-                    if (!postFound && node != list && node.kind("ViewGroup") && node.childCount >= 3) {
-                        val parts = branch.slots
-                        val content = parts[0]
-                        val interaction = parts[2]
-                        if (content?.kind("ViewGroup") == true && parts[1]?.kind("View") == true &&
-                            interaction?.kind("ViewGroup") == true) {
-                            val candidate = Branch(content, branch.allowed && !content.protectedText(), inContent = true, body = true)
-                            if (candidate.slots.any { it?.kind("View") == true || it?.kind("ViewGroup") == true }) {
-                                postFound = true
-                                branch.content = candidate
-                                branch.interaction = interaction
-                            }
-                        }
+                    if (branch.postContent && branch.slots.any { it?.kind("View") == true || it?.kind("ViewGroup") == true }) {
+                        contentPath = branch.indices
+                        likePath = branch.indices.dropLast(1) + listOf(2, 0, 0)
+                        if (branch.allowed) branch.slots.filterNotNull().filter {
+                            (it.kind("View") || it.kind("TextView")) && it.visibleRegion() && !it.protectedText()
+                        }.forEach { bodyNodes.add(it) }
                     }
-                    if (branch.inContent) {
+                    if (branch.indices.under(contentPath)) {
                         if (branch.slots.any { it == null }) imageComplete = false
                         if (node.kind("FrameLayout") && node.isClickable &&
                             branch.slots.any { it?.kind("ImageView") == true }) images++
                     }
-                    if (branch.likeDepth == 2) {
-                        likeFound = true
-                        if (node.kind("TextView")) label(branch).takeIf { digits.matches(it) }?.let { likeDigits.append(it) }
+                    if (branch.indices.under(likePath) && node.kind("TextView"))
+                        label(branch).takeIf { digits.matches(it) }?.let { likeDigits.append(it) }
+                    if (branch.commentContainer && branch.allowed && branch.slots.size >= 3 &&
+                        branch.slots.first()?.kind("ViewGroup") == true && branch.slots.last()?.kind("ViewGroup") == true) {
+                        branch.slots[1]?.takeIf { (it.kind("View") || it.kind("TextView")) && !it.protectedText() }
+                            ?.let { commentBodies.add(it) }
                     }
-                    if (branch.body && branch.inContent && node.kind("ViewGroup") && branch.slots.isNotEmpty()) {
-                        // Only the immediate children of the matched content are body samples.
-                        if (branch.allowed) {
-                            branch.slots.filterNotNull().filter {
-                                (it.kind("View") || it.kind("TextView")) && it.visibleRegion() && !it.protectedText()
-                            }.forEach { bodyNodes.add(it) }
-                        }
-                    }
-                    if (visible && node.kind("FrameLayout") && node.childCount >= 3) {
-                        val parts = branch.slots
-                        val container = parts[1]
-                        if (parts[0]?.kind("FrameLayout") == true && container?.kind("ViewGroup") == true &&
-                            parts[2]?.kind("ViewGroup") == true) {
-                            val candidate = Branch(container, branch.allowed && !container.protectedText(),
-                                inContent = branch.inContent, likeDepth = if (branch.likeDepth == 2) 2 else -1)
-                            val rows = candidate.slots
-                            if (rows.size >= 3 && rows.first()?.kind("ViewGroup") == true && rows.last()?.kind("ViewGroup") == true) {
-                                candidate.commentNode = rows[1]?.takeIf { it.kind("View") || it.kind("TextView") }
-                                branch.commentContainer = candidate
-                            }
-                        }
-                    }
-                    if (branch.comment && branch.allowed) commentBodies.add(node)
                 }
             } catch (_: NodeUnavailable) {
                 imageComplete = false
@@ -264,8 +230,8 @@ internal object DynamicReadingPage {
             if (!facts) return ReadingSurface(ReadingKind.ORDINARY, close, viewport, terminal != null)
             val commentCount = observedCommentCount ?: 0.takeIf { noComments }
             val body = if (outside == null) emptyList() else textSamples(bodyNodes, readingArea, outside)
-            val imageCount = images.takeIf { postFound && imageComplete }
-            val likes = likeDigits.toString().toIntOrNull().takeIf { likeFound && likeComplete }
+            val imageCount = images.takeIf { contentPath != null && imageComplete }
+            val likes = likeDigits.toString().toIntOrNull().takeIf { likeComplete }
             ReadingSurface(ReadingKind.ORDINARY, close, viewport,
                 terminal != null,
                 body = body,
