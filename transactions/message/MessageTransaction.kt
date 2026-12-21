@@ -142,14 +142,11 @@ internal class MessageTransactionImpl(
 
     /** Capture pixels for OCR candidates without re-parsing acquired message facts. */
     @Suppress("DEPRECATION")
-    private fun observeMessages(
-        page: AccessibilityNodeInfo
+    private fun recognizeMessages(
+        page: AccessibilityNodeInfo,
+        native: MessageObservation,
+        requested: List<MessageRow>?
     ): MessageObservation {
-        val native = MessageParser.parse(page)
-        // Older visible rows are still collected; they are not the latest reply range.
-        if (native.atLatest != true) return native
-        // Direction and current reply range are native facts; OCR cannot establish either.
-        val requested = currentReplyRange(native.rows)
         if (requested.orEmpty().none { it.ocrRegion != null || !it.textProjection.isNullOrBlank() })
             return native
         // Existing history alignment still consumes visible text anchors; narrow that scope with its owner.
@@ -179,10 +176,12 @@ internal class MessageTransactionImpl(
 
 
     private fun frame(
-        observed: MessageObservation
+        observed: MessageObservation,
+        requested: List<MessageRow>?
     ): Frame? {
         val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
-        val currentRange = currentReplyRange(observed.rows)?.map { raw[it.rowIndex] }
+        // OCR supplies content for the already selected native rows, not a new reply range.
+        val currentRange = requested?.map { raw[it.rowIndex] }
         val evidence = data.reconcileLatest(scope, raw,
             replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
             replyRequested = true)
@@ -217,19 +216,21 @@ internal class MessageTransactionImpl(
                 var existing = data.task(scope, taskId)
                 var continuedTaskId: String? = null
                 val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
-                val observed = page?.let(::observeMessages)?.takeIf {
-                    it.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
-                }
-                if (observed == null) {
+                val native = page?.let(MessageParser::parse)
+                if (page == null || native == null ||
+                    native.status !in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)) {
                     if (!active()) throw InterruptedException()
                     RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
                     return@execution MessageOutcome.FAILED
                 }
-                if (observed.atLatest != true) {
-                    RuntimeLog.fault("消息", "回复范围", "LATEST_RANGE_UNCONFIRMED; rows=${observed.rows.size}; latest=${observed.atLatest}", service)
+                // Older rows remain readable facts, but cannot become current reply targets.
+                if (native.atLatest != true) {
+                    RuntimeLog.fault("消息", "回复范围", "LATEST_RANGE_UNCONFIRMED; rows=${native.rows.size}; latest=${native.atLatest}", service)
                     return@execution MessageOutcome.RETRYABLE
                 }
-                val initial = frame(observed)
+                val requested = currentReplyRange(native.rows)
+                val observed = recognizeMessages(page, native, requested)
+                val initial = frame(observed, requested)
                     ?: return@execution MessageOutcome.FAILED
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 if (existing != null && existing.state != TaskState.INTERCEPTED &&
