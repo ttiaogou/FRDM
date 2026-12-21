@@ -72,9 +72,6 @@ internal class ConversationTransactionImpl(
 
     private fun interrupted() = Thread.currentThread().isInterrupted
 
-    private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-    private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
-
     @Suppress("DEPRECATION")
     private fun readRoot(): AccessibilityNodeInfo? {
         if (interrupted()) return null
@@ -83,7 +80,7 @@ internal class ConversationTransactionImpl(
         try {
             if (root.packageName?.toString() != MOMO || interrupted()) return null
             retained = true
-            return root.owned()
+            return root
         } finally { if (!retained) root.recycle() }
     }
 
@@ -110,9 +107,10 @@ internal class ConversationTransactionImpl(
             report("WORKER_REQUIRED", "FAULT")
             return null to MessageOutcome.RETRYABLE
         }
+        var owned: AccessibilityNodeInfo? = null
         try {
             if (interrupted()) return null to cancel("INTERRUPTED")
-            val entered = page ?: readRoot()
+            val entered = page ?: readRoot().also { owned = it }
             if (entered == null || entered.packageName?.toString() != MOMO || !sameChat(entered))
                 return null to failure("CONVERSATION_TARGET_UNCONFIRMED")
             if (interrupted()) return null to cancel("INTERRUPTED")
@@ -131,8 +129,7 @@ internal class ConversationTransactionImpl(
         } catch (_: RuntimeException) {
             return null to failure("TRANSACTION_EXECUTION_UNCONFIRMED")
         } finally {
-            roots.forEach { it.recycle() }
-            roots.clear()
+            owned?.recycle()
         }
     }
 
@@ -153,9 +150,6 @@ internal class ConversationTransactionImpl(
         } catch (_: RuntimeException) {
             report("TRANSACTION_EXECUTION_UNCONFIRMED", "FAULT")
             return false
-        } finally {
-            roots.forEach { it.recycle() }
-            roots.clear()
         }
     }
 
@@ -164,6 +158,7 @@ internal class ConversationTransactionImpl(
             report("RETURN_ROOT_UNAVAILABLE", "FAULT")
             return false
         }
+        try {
         val control = chatBackControl(page) ?: run {
             report("RETURN_CONTROL_UNAVAILABLE", "FAULT")
             return false
@@ -176,6 +171,7 @@ internal class ConversationTransactionImpl(
         }
         report("RETURN_NO_PROGRESS", "FAULT")
         return false
+        } finally { page.recycle() }
     }
 
 }
