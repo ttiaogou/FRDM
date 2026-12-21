@@ -199,7 +199,7 @@ internal class MessageTransactionImpl(
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
             return MessageResult(MessageOutcome.CANCELLED)
         }
-        val taskId = request.taskId
+        var taskId = request.taskId
         var pendingSend = false
         var confirmedCount = 0
         var result: MessageOutcome
@@ -237,7 +237,10 @@ internal class MessageTransactionImpl(
                 frame(observed, requested)
                 }
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}")
-                var existing = data.replyFacts(scope, taskId)
+                var existing = if (request.incomingFacts == null)
+                    data.unresolvedVisitReply(scope, request.visitId) ?: data.replyFacts(scope, taskId)
+                else data.replyFacts(scope, taskId)
+                existing?.let { taskId = it.request.taskId }
                 // A proved empty/nontext current range is normal, not missing unread text.
                 if (existing == null &&
                     initial.currentRange?.all { it.nonReplyMedia } == true

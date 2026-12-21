@@ -46,6 +46,8 @@ interface ConversationReplies {
 
     fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask?
 
+    fun unresolvedVisitReply(scope: ConversationScope, visitId: String): ReplyTask?
+
     fun prepare(
         scope: ConversationScope,
         taskId: String,
@@ -395,6 +397,15 @@ class ConversationData internal constructor(
     override fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask? =
         synchronized(lock) {
             state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
+        }
+
+    override fun unresolvedVisitReply(scope: ConversationScope, visitId: String): ReplyTask? =
+        synchronized(lock) {
+            state(now()).tasks.firstOrNull {
+                it.request.scope == scope && it.request.visitId == visitId &&
+                    (it.state == TaskState.SEND_UNKNOWN ||
+                        (it.state == TaskState.PENDING && !it.safetyTerminal))
+            }
         }
 
     /** A durable count and independent completion facts, not a second reply-task owner. */
