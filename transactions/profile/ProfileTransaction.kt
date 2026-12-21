@@ -162,22 +162,12 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
     return PersonalTab(title.label(), bounds, tab.node.isSelected || title.node.isSelected)
 }
 
-@Suppress("DEPRECATION")
-internal fun profileAboutTab(root: AccessibilityNodeInfo): Rect? {
-    val nodes = root.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
-    return try {
-        nodes.firstOrNull {
-            it.text?.toString()?.trim() in setOf("关于他", "关于她", "关于TA") &&
-                it.isVisibleToUser && it.isEnabled && it.bounds.valid()
-        }?.bounds
-    } finally { nodes.forEach { it.recycle() } }
-}
-
 /** Profile visit after the parent has performed the entry action. */
 interface ProfileVisitTransaction {
     enum class Outcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
     enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
-    data class VisitResult(val status: Status, val returnedToParent: Boolean, val reason: String? = null)
+    /** Reading completion does not imply a page return; returnFromProfile owns that action. */
+    data class VisitResult(val status: Status, val reason: String? = null)
     data class Result(
         val outcome: Outcome,
         val contactId: String? = null
@@ -297,12 +287,12 @@ internal class ProfileTransaction(
     }
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
-        if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
+        if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
+                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
                     val title = surface.tree.find("tv_tab_title")?.firstOrNull { it.visible() && it.label().startsWith("动态") }
                     title?.label() ?: if (profileTabSelection(surface) != null) "" else null
                 } }
-                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "CONTROL_UNAVAILABLE")
+                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
                 val count = dynamicCount(label)
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count != null && count > threshold) {
@@ -314,7 +304,7 @@ internal class ProfileTransaction(
                 } else {
                     report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")
                 }
-                return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
+                return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
     }
 
     private inline fun <T> withRoots(block: () -> T): T {
