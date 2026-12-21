@@ -210,7 +210,6 @@ internal class MessageTransactionImpl(
         }
         try {
             result = run execution@{
-                var existing = data.replyFacts(scope, taskId)
                 val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
                 val native = page?.let(MessageParser::parse)
                 if (page == null || native == null ||
@@ -228,6 +227,7 @@ internal class MessageTransactionImpl(
                 val observed = recognizeMessages(page, native, requested)
                 val initial = frame(observed, requested)
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}")
+                var existing = data.replyFacts(scope, taskId)
                 // A proved empty/nontext current range is normal, not missing unread text.
                 if (existing == null &&
                     initial.currentRange?.all { it.nonReplyMedia } == true

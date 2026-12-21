@@ -119,8 +119,28 @@ class ConversationData internal constructor(
     ) = now >= then && now - then >= RETENTION_MS
 
     private fun persist(next: State) {
-        if (next.histories.size > MAX_CONVERSATIONS ||
-            next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
+        // Pending generation targets are actual task facts, not disposable background.
+        val required = next.tasks.filter {
+            it.state == TaskState.PENDING && !it.safetyTerminal && it.segments.isEmpty()
+        }.flatMap { it.request.replyTargets }.mapTo(HashSet()) { it.messageId }
+        val histories = next.histories.toMutableList()
+        var excess = histories.sumOf { it.rows.size } - MAX_MESSAGES
+        for (history in histories.sortedBy { it.firstRecordedAtMillis }) {
+            if (excess <= 0 && histories.size <= MAX_CONVERSATIONS) break
+            val index = histories.indexOf(history)
+            val rows = history.rows.filter { row ->
+                if (row.stableMessageId in required) true
+                else if (excess > 0 || histories.size > MAX_CONVERSATIONS) {
+                    excess--
+                    false
+                } else true
+            }
+            if (rows.isEmpty()) histories.removeAt(index)
+            else if (rows.size != history.rows.size) histories[index] = history.copy(rows = rows)
+        }
+        val bounded = next.copy(histories = histories)
+        if (bounded.histories.size > MAX_CONVERSATIONS ||
+            bounded.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
             next.visits.size > MAX_VISITS || next.rounds.size > MAX_ROUNDS ||
             next.privateReplies.size > MAX_IDENTITIES
@@ -128,7 +148,7 @@ class ConversationData internal constructor(
             fail(DataError.CAPACITY)
         }
         try {
-            storage.save(next)
+            storage.save(bounded)
         } catch (e: ConversationDataException) {
             loaded = null
             throw e
@@ -136,7 +156,7 @@ class ConversationData internal constructor(
             loaded = null // outcome may be unknown; reload actual disk on next access
             fail(DataError.STORAGE_FAILED)
         }
-        loaded = next
+        loaded = bounded
     }
 
     private fun state(at: Long): State {
@@ -305,13 +325,16 @@ class ConversationData internal constructor(
         targetIds: Set<String>
     ): List<ContextMessage> {
         var precedingText: String? = null
+        var previous: MessageEvidence? = null
         val allContext = (past + current).mapIndexedNotNull { i, row ->
             // Stored background does not establish adjacency to the current window.
-            if (i == past.size) precedingText = null
+            if (i == past.size || previous?.observationId != row.observationId ||
+                previous?.rowIndex != row.rowIndex - 1) precedingText = null
+            previous = row
             row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
                 val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
                 ContextMessage(row.direction, text, row.stableMessageId, precedingText).also { precedingText = text }
-            }
+            } ?: run { precedingText = null; null }
         }
         val background = allContext.indices.filterNot { allContext[it].stableMessageId in targetIds }
             .takeLast(30 - targetIds.size).toSet()
