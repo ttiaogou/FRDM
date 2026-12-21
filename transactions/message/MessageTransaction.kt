@@ -456,7 +456,10 @@ internal class MessageTransactionImpl(
             else MessageOutcome.FAILED
         }
         try {
-            return MessageResult(result, if (receiptsSaved) appended.toList() else emptyList())
+            return MessageResult(
+                if (!receiptsSaved && result == MessageOutcome.SENT) MessageOutcome.RETRYABLE else result,
+                appended.toList()
+            )
         } finally {
             releaseRoot()
         }
