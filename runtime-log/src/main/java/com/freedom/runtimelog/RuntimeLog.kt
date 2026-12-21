@@ -9,8 +9,9 @@ import java.util.concurrent.Executors
 object RuntimeLog {
     private const val TAG = "RuntimeLog"
     private val writer = Executors.newSingleThreadExecutor()
+    private val collector = Executors.newSingleThreadExecutor()
     private val snapshotLock = Any()
-    private var pendingSnapshot: (() -> Unit)? = null
+    private var pendingSnapshot: (() -> NodeSnapshot?)? = null
     private var snapshotScheduled = false
 
     @Volatile
@@ -42,17 +43,17 @@ object RuntimeLog {
         isolate { record(source, action, result, true) }
 
     fun snapshot(service: android.accessibilityservice.AccessibilityService, targetPackage: String, event: android.view.accessibility.AccessibilityEvent, received: Long) = isolate {
-        val target = storage ?: return@isolate
+        if (storage == null) return@isolate
         val eventTime = event.eventTime
         val eventType = event.eventType
         val eventWindowId = event.windowId
         synchronized(snapshotLock) {
             // Keep only the latest event while a capture is queued or running.
             pendingSnapshot = capture@{
-                val root = service.rootInActiveWindow ?: return@capture
+                val root = service.rootInActiveWindow ?: return@capture null
                 try {
-                    if (root.packageName?.toString() != targetPackage) return@capture
-                    target.appendSnapshot(NodeSnapshot.capture(root, eventTime, eventType, eventWindowId, received))
+                    if (root.packageName?.toString() != targetPackage) return@capture null
+                    NodeSnapshot.capture(root, eventTime, eventType, eventWindowId, received)
                 } finally {
                     @Suppress("DEPRECATION")
                     root.recycle()
@@ -62,26 +63,44 @@ object RuntimeLog {
         }
     }
 
-    // Called with snapshotLock held; each capture yields to queued log work.
+    // Called with snapshotLock held. Keep one capture in flight through persistence.
     private fun scheduleSnapshot() {
         snapshotScheduled = true
         try {
-            enqueue {
-                val capture = synchronized(snapshotLock) {
-                    pendingSnapshot.also { pendingSnapshot = null }
-                }
+            collector.execute {
+                var handedOff = false
                 try {
-                    capture?.invoke()
-                } finally {
-                    synchronized(snapshotLock) {
-                        snapshotScheduled = false
-                        if (pendingSnapshot != null) scheduleSnapshot()
+                    val capture = synchronized(snapshotLock) {
+                        pendingSnapshot.also { pendingSnapshot = null }
                     }
+                    val snapshot = capture?.invoke()
+                    val target = storage
+                    if (snapshot != null && target != null) {
+                        enqueue {
+                            try {
+                                target.appendSnapshot(snapshot)
+                            } finally {
+                                finishSnapshot()
+                            }
+                        }
+                        handedOff = true
+                    }
+                } catch (failure: Exception) {
+                    Log.e(TAG, "Node snapshot capture failed", failure)
+                } finally {
+                    if (!handedOff) finishSnapshot()
                 }
             }
         } catch (failure: Exception) {
             snapshotScheduled = false
             throw failure
+        }
+    }
+
+    private fun finishSnapshot() {
+        synchronized(snapshotLock) {
+            snapshotScheduled = false
+            if (pendingSnapshot != null) isolate { scheduleSnapshot() }
         }
     }
 
