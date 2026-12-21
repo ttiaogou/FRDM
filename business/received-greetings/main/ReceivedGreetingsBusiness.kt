@@ -395,10 +395,9 @@ class ReceivedGreetingsBusiness(
             }
             try {
                 val current = GreetingList.read(fresh)
-                val changed = existing != null && existing.rowKey != row.rowKey
-                val selectedRow = current?.rows?.singleOrNull { it.rowKey == row.rowKey }
+                val selectedRow = current?.rows?.singleOrNull { it.name == row.name }
                 val region = selectedRow?.targetRegion
-                if (region == null || (changed && current?.rows?.count { it.nameKey == row.nameKey } != 1)) {
+                if (region == null) {
                     report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
                     return@visitWork MessageOutcome.RETRYABLE to false
                 }

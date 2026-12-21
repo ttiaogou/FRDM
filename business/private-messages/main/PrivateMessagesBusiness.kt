@@ -472,7 +472,7 @@ class PrivateMessagesBusiness(
                                 val n = label(fields.firstOrNull { field ->
                                     field.id("chatlist_item_tv_name") && field.isVisibleToUser
                                 })
-                                n == name && rowKey(n, fields.asSequence()) == rowKey
+                                n == name
                             }.toList().singleOrNull()
                             val area = target?.takeIf { it.isEnabled }?.bounds?.intersection(current.bounds)
                             if (area == null) {
