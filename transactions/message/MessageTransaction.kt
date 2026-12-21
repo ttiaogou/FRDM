@@ -415,6 +415,7 @@ internal class MessageTransactionImpl(
                     if (!saved) receiptsSaved = false
                     if (saved)
                         RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
+                    if (!active()) throw InterruptedException()
                     // Save the actual appended rows from the send read, never reparse the old window.
                     try {
                         val rows = sent.rows
@@ -475,8 +476,8 @@ internal class MessageTransactionImpl(
     }
 
     private fun verifyActualSend(previous: Int?): MessageParser.SendEvidence {
-        if (!active()) throw InterruptedException()
-        val page = readRoot()
+        releaseRoot()
+        val page = service.rootInActiveWindow?.also { currentRoot = it }
         val evidence = if (page != null && target.matches(page))
             MessageParser.outgoingSendEvidence(page, previous)
         else MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
