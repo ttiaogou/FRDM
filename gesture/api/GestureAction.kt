@@ -10,13 +10,13 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 
 @Suppress("DEPRECATION")
-private fun permitsWindow(service: AccessibilityService, windowId: Int, type: Int, expectedBounds: Rect, area: Rect,
+private fun permitsWindow(service: AccessibilityService, windowId: Int, area: Rect,
                           expectedPackage: String): Boolean {
-    if (area.isEmpty || !expectedBounds.contains(area)) return false
+    if (area.isEmpty) return false
     val windows = service.windows
     try {
         val target = windows.singleOrNull { it.id == windowId && it.isActive } ?: return false
-        if (target.type != type || Rect().also { target.getBoundsInScreen(it) } != expectedBounds) return false
+        if (!Rect().also { target.getBoundsInScreen(it) }.contains(area)) return false
         val root = target.root ?: return false
         try { if (root.packageName?.toString() != expectedPackage || root.windowId != windowId) return false } finally { root.recycle() }
         for (other in windows) {
@@ -44,27 +44,10 @@ private fun GestureApi.perform(
         return GestureStatus.NOT_DISPATCHED
     }
     val windowId = page.windowId
-    val window = page.window ?: run {
-        RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: WINDOW_REJECTED", service)
-        return GestureStatus.NOT_DISPATCHED
-    }
-    val type: Int; val bounds: Rect
-    try {
-        if (!window.isActive || window.id != windowId) {
-            RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: WINDOW_REJECTED", service)
-            return GestureStatus.NOT_DISPATCHED
-        }
-        type = window.type
-        bounds = Rect().also { window.getBoundsInScreen(it) }
-        if (bounds.isEmpty) {
-            RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: empty window bounds", service)
-            return GestureStatus.NOT_DISPATCHED
-        }
-    } finally { window.recycle() }
     val guard = GestureRequestGuard { actual, trajectory, _, dispatch ->
         if (actual !== request) return@GestureRequestGuard false
         val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
-        if (!permitsWindow(service, windowId, type, bounds, area, expectedPackage)) return@GestureRequestGuard false
+        if (!permitsWindow(service, windowId, area, expectedPackage)) return@GestureRequestGuard false
         dispatch { }
     }
     return try {
