@@ -202,6 +202,7 @@ internal class MessageTransactionImpl(
         var taskId = request.taskId
         var pendingSend = false
         var confirmedCount = 0
+        var receiptsSaved = true
         var result: MessageOutcome
         val appended = mutableListOf<MessageEvidence>()
 
@@ -411,6 +412,7 @@ internal class MessageTransactionImpl(
                         RuntimeLog.faultAsync("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
                         false
                     }
+                    if (!saved) receiptsSaved = false
                     if (saved)
                         RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
                     // Save the actual appended rows from the send read, never reparse the old window.
@@ -454,7 +456,7 @@ internal class MessageTransactionImpl(
             else MessageOutcome.FAILED
         }
         try {
-            return MessageResult(result, appended.toList())
+            return MessageResult(result, if (receiptsSaved) appended.toList() else emptyList())
         } finally {
             releaseRoot()
         }

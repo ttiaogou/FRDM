@@ -374,6 +374,8 @@ class PrivateMessagesBusiness(
                     val latest = configuration.read()
                     if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE", service)
                     executeFollowUps(target, latest)?.let { return it }
+                    if (followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.COMPLETED)
+                        return returnToList(result)
                 }
                 if (result != MessageOutcome.SENT || receipt.appended.none {
                         it.direction == com.freedom.conversation.api.Direction.INCOMING && !it.nonReplyMedia

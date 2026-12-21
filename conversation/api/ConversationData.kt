@@ -371,10 +371,13 @@ class ConversationData internal constructor(
             val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
             // Reuse the exact acquired observation, not a row position from another send.
             val selected = rows.associateBy { it.observationId to it.rowIndex }
-            val background = history?.rows.orEmpty().filterNot {
-                (it.observationId to it.rowIndex) in selected
-            }
-            val nextHistory = History(scope, history?.firstRecordedAtMillis ?: at, background + rows)
+            val savedRows = history?.rows.orEmpty()
+            val savedKeys = savedRows.mapTo(HashSet()) { it.observationId to it.rowIndex }
+            val currentKeys = current.mapTo(HashSet()) { it.observationId to it.rowIndex }
+            val background = savedRows.filterNot { (it.observationId to it.rowIndex) in currentKeys }
+            val nextHistory = History(scope, history?.firstRecordedAtMillis ?: at,
+                savedRows.map { selected[it.observationId to it.rowIndex] ?: it } +
+                    rows.filterNot { (it.observationId to it.rowIndex) in savedKeys })
             persist(s.copy(tasks = s.tasks + task,
                 histories = s.histories.filterNot { it.scope == scope } + nextHistory))
             val ids = request.replyTargets.mapTo(HashSet()) { it.messageId }
@@ -417,7 +420,7 @@ class ConversationData internal constructor(
         val unresolved = s.tasks.filter { t ->
             t.request.scope == scope && t.state == TaskState.SEND_UNKNOWN &&
                 boundVisits(s, scope, t.request.visitId).any { it.owner == "private-messages" }
-        }.mapTo(HashSet()) { it.request.taskId }
+        }.mapTo(HashSet()) { it.request.visitId }
         saved.copy(unresolvedTextTaskIds = unresolved)
     }
 
