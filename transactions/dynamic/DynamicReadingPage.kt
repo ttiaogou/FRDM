@@ -122,7 +122,6 @@ internal object DynamicReadingPage {
                 else n.children().let { parts ->
                     parts[0].kind("ViewGroup") && parts[1].kind("View") &&
                         parts[2].kind("ViewGroup") &&
-                        parts[2].walk().count { it.kind("ImageView") } >= 3 &&
                         parts[0].children().any { it.kind("View") || it.kind("ViewGroup") }
                 }
             }
