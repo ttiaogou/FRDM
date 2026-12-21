@@ -205,10 +205,10 @@ internal class DynamicReadingTransaction(
                 try {
                     if (page.packageName?.toString() != MOMO) return detailScopeLeft(false)
                     val returnOnly = facts != null && (completed >= planned || clock() >= deadline)
+                    if (returnOnly && entered == ReadingKind.ORDINARY && departed(page)) return detailScopeLeft(false)
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
                         if (!returnOnly || entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
-                        if (departed(page)) return detailScopeLeft(false)
                         release()
                         if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
                         continue
@@ -271,6 +271,7 @@ internal class DynamicReadingTransaction(
                         }
                         if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
+                        if (!returnOnly && entered == ReadingKind.ORDINARY && departed(page)) return detailScopeLeft(false)
                         val close = surface.close
                         if (close != null) return tapReturn(page, close)
                         release()
@@ -280,10 +281,10 @@ internal class DynamicReadingTransaction(
                             val current = service.rootInActiveWindow ?: continue
                             try {
                                 if (current.packageName?.toString() != MOMO) return detailScopeLeft(false)
+                                if (entered == ReadingKind.ORDINARY && departed(current)) return detailScopeLeft(false)
                                 val returning = DynamicReadingPage.read(current, entered, facts = false, returnOnly = true)
                                 if (returning == null) {
                                     if (entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
-                                    if (departed(current)) return detailScopeLeft(false)
                                     continue
                                 }
                                 val target = returning.close ?: continue
