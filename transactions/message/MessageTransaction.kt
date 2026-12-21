@@ -173,11 +173,10 @@ internal class MessageTransactionImpl(
 
     private fun frame(
         taskId: String,
-        freshIntake: Boolean,
         observed: MessageObservation
     ): Frame? {
         val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
-        val currentRange = if (freshIntake) currentReplyRange(raw) else null
+        val currentRange = currentReplyRange(raw)
         val evidence = data.reconcileLatest(scope, raw,
             replyRowIndices = currentRange?.mapTo(HashSet()) { it.rowIndex },
             replyRequested = true,
@@ -220,28 +219,23 @@ internal class MessageTransactionImpl(
                     taskId = UUID.randomUUID().toString()
                     existing = null
                 }
-                val freshIntake = existing == null && continuedTaskId == null
-                val initial = if (existing != null && (existing.state != TaskState.PENDING ||
-                    existing.safetyTerminal || existing.segments.isNotEmpty())) null else {
-                    val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
-                    val observed = page?.let(::observeMessages)?.takeIf {
-                        it.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
-                    }
-                    if (observed == null) {
-                        if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
-                        return@execution MessageOutcome.FAILED
-                    }
-                    frame(taskId, freshIntake, observed)
-                        ?: return@execution MessageOutcome.FAILED
+                val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
+                val observed = page?.let(::observeMessages)?.takeIf {
+                    it.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
                 }
-                if (initial != null)
-                    RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
+                if (observed == null) {
+                    if (!active()) throw InterruptedException()
+                    RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
+                    return@execution MessageOutcome.FAILED
+                }
+                val initial = frame(taskId, observed)
+                    ?: return@execution MessageOutcome.FAILED
+                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 // Existing obligations keep their original recovery/settlement path.
-                if (initial != null && existing == null &&
+                if (existing == null &&
                     (initial.replySettled && initial.replyTargets.isEmpty() ||
-                        freshIntake && initial.currentRange?.all { it.nonReplyMedia } == true &&
+                        initial.currentRange?.all { it.nonReplyMedia } == true &&
                         initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
                 ) {
                     if (!active()) {
@@ -254,11 +248,11 @@ internal class MessageTransactionImpl(
                 }
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
-                if (initial != null) {
+                if (existing == null || existing.state == TaskState.PENDING && !existing.safetyTerminal && existing.segments.isEmpty()) {
                     val selectedTargets = initial.replyTargets
                     if (selectedTargets.isEmpty()) {
                         val reason = when {
-                            freshIntake && initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
+                            initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
                             else -> "NO_REPLY_TARGETS"
                         }
                         RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)

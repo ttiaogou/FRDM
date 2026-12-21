@@ -609,13 +609,6 @@ class ConversationData internal constructor(
             task
         }
 
-    /** The existing continuation proof also determines whether a missing
-     * locator still owns a resumable saved draft. No new page or replay authority. */
-    private fun recoverableDraft(task: ReplyTask): Boolean =
-        task.state == TaskState.PENDING &&
-            task.segments.any { it.state == SegmentState.PREPARED } &&
-            task.segments.none { it.state == SegmentState.PREPARED && it.originalText == null }
-
     override fun task(
         scope: ConversationScope,
         taskId: String
