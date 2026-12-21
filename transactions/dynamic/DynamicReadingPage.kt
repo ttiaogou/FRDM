@@ -41,7 +41,7 @@ internal object DynamicReadingPage {
     private val digits = Regex("""^\d+$""")
 
     @Suppress("DEPRECATION")
-    fun read(root: AccessibilityNodeInfo, entered: ReadingKind? = null, facts: Boolean = true): ReadingSurface? {
+    fun read(root: AccessibilityNodeInfo, entered: ReadingKind? = null, facts: Boolean = true, returnOnly: Boolean = false): ReadingSurface? {
         val w = activeBounds(root) ?: return null
         val nodes = ReadingNodes(root, w)
         return with(nodes) {
@@ -98,6 +98,7 @@ internal object DynamicReadingPage {
                 }
             }
             val (header, holder, list) = match ?: return null
+            if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, child(header, 0).safe(w), null)
             val screen = matchedScreen ?: return null
             val outside = screen.children().filter { it != holder && it.children().none { child -> child == list } }
                 .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }

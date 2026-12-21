@@ -182,7 +182,8 @@ internal class DynamicReadingTransaction(
                 fun release() { if (!released) { page.recycle(); released = true } }
                 try {
                     if (page.packageName?.toString() != MOMO) return detailScopeLeft(false)
-                    val surface = DynamicReadingPage.read(page, entered, facts = facts == null)
+                    val surface = DynamicReadingPage.read(page, entered, facts = facts == null,
+                        returnOnly = facts != null && completed >= planned)
                         ?: return failed("DETAIL_SURFACE_UNCONFIRMED")
                     if (entered == null) {
                         entered = surface.kind
