@@ -134,8 +134,10 @@ fun createDynamicDetailTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
     ocr: com.freedom.ocr.OcrRecognition?,
-    regions: List<Rect>? = null
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), regions)
+    regions: List<Rect>? = null,
+    currentChange: () -> Long,
+    awaitChange: (Long, Long?) -> Boolean
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), regions, currentChange, awaitChange)
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
@@ -143,6 +145,8 @@ internal class DynamicReadingTransaction(
     private val gestureTool: GestureApi,
     private val text: DynamicText,
     private val regions: List<Rect>?,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) }
@@ -177,6 +181,7 @@ internal class DynamicReadingTransaction(
                 if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_ENTRY_" + status.name)
             } finally { entry.recycle() }
             while (!Thread.currentThread().isInterrupted) {
+                val boundary = currentChange()
                 val page = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE")
                 var released = false
                 fun release() { if (!released) { page.recycle(); released = true } }
@@ -234,7 +239,11 @@ internal class DynamicReadingTransaction(
                     }
                     if (surface.kind == ReadingKind.VIDEO || surface.bottom || completed >= planned || readingEnded) {
                         val close = surface.close
-                        if (close == null) return failed("RETURN_CONTROL_UNAVAILABLE")
+                        if (close == null) {
+                            release()
+                            if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
+                            continue
+                        }
                         if (surface.kind != ReadingKind.VIDEO)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${if (completed >= planned || actualNow >= deadline) "NOT_READ" else surface.bottom.toString()}; reason=${when { actualNow >= deadline -> "BUDGET_ENDED"; surface.bottom -> "BOTTOM"; completed >= planned -> "PLAN_COMPLETED"; else -> "VIEWPORT_UNAVAILABLE" }}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()

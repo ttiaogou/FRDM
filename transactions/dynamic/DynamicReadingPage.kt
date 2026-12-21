@@ -47,7 +47,7 @@ internal object DynamicReadingPage {
         return with(nodes) {
         try {
             // A selected feed is not a detail. Find only the required page anchors.
-            if (entered == null && find("home_page_layout").any { it.kind("ViewGroup") }) return null
+            if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
 
             val media = if (entered == null) named("lua_global_media_view", "RelativeLayout") else null
             if (entered == ReadingKind.VIDEO || (media != null && media.children().any { it.kind("View") } &&
@@ -67,7 +67,7 @@ internal object DynamicReadingPage {
                     else ReadingSurface(ReadingKind.VIDEO, close, null)
             }
 
-            if (entered == null && isImageDetail(root)) return ReadingSurface(ReadingKind.IMAGE, null, null)
+            if (entered == null && (try { isImageDetail(root) } catch (_: NodeUnavailable) { false })) return ReadingSurface(ReadingKind.IMAGE, null, null)
 
             // Ordinary detail has no stable resource ID: locate a FrameLayout with a
             // header holder and sibling list. List contents cannot identify the outer page.

@@ -93,7 +93,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
-                    createDetail = { regions -> createDynamicDetailTransaction(this, gestures, ocr, regions) },
+                    createDetail = { regions -> createDynamicDetailTransaction(this, gestures, ocr, regions, ::currentChange, ::awaitChange) },
                     expectedId = expected)
             },
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
@@ -103,7 +103,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
-                    createDetail = { regions -> createDynamicDetailTransaction(this, gestures, ocr, regions) },
+                    createDetail = { regions -> createDynamicDetailTransaction(this, gestures, ocr, regions, ::currentChange, ::awaitChange) },
                     expectedId = expected)
             },
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
@@ -114,7 +114,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             createProfile = {
                 createProfileVisitTransaction(this, gestures,
                     createDetail = { regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, regions)
+                        createDynamicDetailTransaction(this, gestures, ocr, regions, ::currentChange, ::awaitChange)
                     })
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,

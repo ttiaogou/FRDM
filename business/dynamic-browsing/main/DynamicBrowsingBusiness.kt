@@ -148,7 +148,7 @@ class DynamicBrowsingBusiness(
                     if (region == null) {
                         owned = null
                         page.recycle()
-                        val result = createDynamicDetailTransaction(service, gesture, ocr).execute()
+                        val result = createDynamicDetailTransaction(service, gesture, ocr, currentChange = currentChange, awaitChange = awaitChange).execute()
                         if (result.status != DynamicDetailTransaction.Result.Status.COMPLETED || !result.returnedToParent) {
                             roundDurationMs = null
                             return
