@@ -86,9 +86,6 @@ internal object MessageVisualOcr {
                     !resolved.textProjection.isNullOrBlank()) precedingFound = true
             }
             completed.reverse()
-            val allResolved = completed.none {
-                it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION)
-            }
             val evidence = completed.mapNotNull { it.ocrEvidence }
             val failures = evidence.map { it.executionFailure }
             val batch = when {
@@ -98,7 +95,7 @@ internal object MessageVisualOcr {
             }
             return MessageObservation(
                 native.id,
-                if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
+                native.status,
                 native.listBounds, frozen(completed), batch, native.atLatest
             )
         }
@@ -111,7 +108,7 @@ internal object MessageVisualOcr {
         batch: OcrBatchStatus
     ) = MessageObservation(
         native.id,
-        ObservationStatus.PARTIAL,
+        native.status,
         native.listBounds,
         frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
         batch, native.atLatest
@@ -121,9 +118,8 @@ internal object MessageVisualOcr {
         row: MessageRow,
         p: Projection
     ): MessageRow {
-        // A usable text projection or positively classified nontext content is
-        // independent of whether every original graphic contributed to the body.
-        if (p.evidence.executionFailure != null && p.raw == null && p.text == null) {
+        // Missing usable content does not replace native row facts or their revision.
+        if (p.text == null && p.quality != ContentQuality.NOT_TEXT) {
             return MessageRow(
                 row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
                 row.directionEvidence, row.kind, row.status, row.quality, row.rawText, row.tokens,
@@ -131,11 +127,10 @@ internal object MessageVisualOcr {
                 row.projectionStatus, p.evidence, row.structureConfirmed
             )
         }
-        val resolved = p.text != null || p.quality == ContentQuality.NOT_TEXT
         return MessageRow(
             row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
-            row.directionEvidence, p.kind, if (!resolved) RowStatus.UNRESOLVED else if (row.direction == MessageDirection.UNKNOWN) RowStatus.UNKNOWN_DIRECTION else RowStatus.CONFIRMED,
-            if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
+            row.directionEvidence, p.kind, if (row.direction == MessageDirection.UNKNOWN) RowStatus.UNKNOWN_DIRECTION else RowStatus.CONFIRMED,
+            p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.visualIdentity,
             p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
         )
