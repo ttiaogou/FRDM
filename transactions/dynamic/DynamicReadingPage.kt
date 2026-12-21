@@ -114,6 +114,23 @@ internal object DynamicReadingPage {
             val close = try { childOrNull(header, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
             if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, close, null)
             val screen = matchedScreen ?: return null
+            return readOrdinaryFacts(screen, holder, list, close, facts)
+        } catch (_: NodeUnavailable) {
+            return null
+        } finally { release() }
+        }
+    }
+
+
+    // Identity is established before optional reading facts are consumed.
+    private fun ReadingNodes.readOrdinaryFacts(
+        screen: AccessibilityNodeInfo,
+        holder: AccessibilityNodeInfo,
+        list: AccessibilityNodeInfo,
+        close: Rect?,
+        facts: Boolean
+    ): ReadingSurface {
+        return try {
             // Unavailable reading geometry cannot invalidate the recognized detail.
             val outside = try {
                 screen.children().filter { it != holder && it.children().none { child -> child == list } }
@@ -180,7 +197,7 @@ internal object DynamicReadingPage {
                 }
                 } catch (_: NodeUnavailable) { emptyList() }
             }
-            return ReadingSurface(ReadingKind.ORDINARY, close, viewport,
+            ReadingSurface(ReadingKind.ORDINARY, close, viewport,
                 terminal != null,
                 body = body,
                 comments = commentBodies.flatMap { node ->
@@ -189,13 +206,9 @@ internal object DynamicReadingPage {
                 }.distinctBy { it.bounds },
                 images = imageCount, commentCount = commentCount, likes = likes)
         } catch (_: NodeUnavailable) {
-            return null
-        } finally { release() }
+            ReadingSurface(ReadingKind.ORDINARY, close, null)
         }
     }
-
-
-
 }
 
 @Suppress("DEPRECATION")
