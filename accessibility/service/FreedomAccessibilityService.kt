@@ -35,10 +35,6 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         val isConnected: Boolean get() = nativeService != null
 
-        // Test branch only: one explicit foreground request, no armed future-page task.
-        fun requestInputComparison(onFinished: (Boolean) -> Unit): Boolean =
-            nativeService?.submitInputComparison(onFinished) == true
-
         fun requestNodeSnapshot(completed: (Boolean) -> Unit) {
             val service = nativeService
             if (service == null) completed(false)
@@ -59,41 +55,6 @@ class FreedomAccessibilityService : AccessibilityService() {
     private val nativeChange = Object()
     private var changeMarker = 0L
     private var connected = false
-    private var comparisonRunning = false
-
-    private fun submitInputComparison(onFinished: (Boolean) -> Unit): Boolean = synchronized(nativeChange) {
-        val worker = businessThread ?: return@synchronized false
-        if (!connected || comparisonRunning || targetPackage != DEFAULT_TARGET) return@synchronized false
-        comparisonRunning = true
-        try {
-            worker.execute {
-                var admitted = false
-                try {
-                    RuntimeLog.normal("输入对照测试", "开始", "T08-R1; EVENT_DRIVEN_TRAVERSAL")
-                    admitted = true
-                    var boundary = currentChange()
-                    do {
-                        privateMessages?.execute()
-                        receivedGreetings?.execute()
-                        if (!awaitChange(boundary)) break
-                        boundary = currentChange()
-                    } while (!Thread.currentThread().isInterrupted)
-                    RuntimeLog.normal("输入对照测试", "结束", "T08-R1; BUSINESS_LOOP_RETURNED")
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                } catch (failure: RuntimeException) {
-                    RuntimeLog.fault("输入对照测试", "执行结果", failure.javaClass.simpleName, this)
-                } finally {
-                    synchronized(nativeChange) { comparisonRunning = false }
-                    onFinished(admitted)
-                }
-            }
-            true
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
-            comparisonRunning = false
-            false
-        }
-    }
 
     private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
 
@@ -164,9 +125,26 @@ class FreedomAccessibilityService : AccessibilityService() {
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = ::awaitChange, ocr = ocr)
-        businessThread = Executors.newSingleThreadExecutor()
-        synchronized(nativeChange) { connected = true }
-        // No automatic business submission in this test build. The overlay submits one task.
+        val initial = synchronized(nativeChange) {
+            connected = true
+            changeMarker
+        }
+        businessThread = Executors.newSingleThreadExecutor().also { worker ->
+            worker.execute {
+                var boundary = initial
+                try {
+                    while (awaitChange(boundary)) {
+                        boundary = currentChange()
+                        privateMessages?.execute()
+                        receivedGreetings?.execute()
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (failure: RuntimeException) {
+                    RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName, this)
+                }
+            }
+        }
         RuntimeLog.normal("原生服务", "连接", "target=$targetPackage")
     }
 
