@@ -308,8 +308,8 @@ class ConversationData internal constructor(
             val liveTask = scopedTasks.any {
                 !it.safetyTerminal && it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN)
             }
-            if (current.isEmpty()) return@synchronized
-                LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty())
+            if (current.isEmpty())
+                return@synchronized LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty())
 
             val chain = saved
                 ?.latestChainStart
@@ -318,8 +318,9 @@ class ConversationData internal constructor(
                 }.orEmpty()
             // Legacy snapshots have no chain: only the latest independently ordered batch is usable.
             // Observation time selects a legacy batch, never a message's send order.
-            val batch = chain.lastOrNull()?.observationId ?: history.maxOfOrNull { it.observedAtMillis }?.let { newest ->
-                history
+            val batch = chain.lastOrNull()?.observationId ?: history.filter { it.stableMessageId != null }.let { bound ->
+                val newest = bound.maxOfOrNull { it.observedAtMillis }
+                bound
                     .filter { it.observedAtMillis == newest }
                     .map { it.observationId }
                     .distinct()
@@ -459,11 +460,10 @@ class ConversationData internal constructor(
                 }
             val mappedIndices = mapped.mapTo(HashSet()) { it.rowIndex }
             val unbound = current.filterNot { it.rowIndex in mappedIndices }
-            if (!unchanged || unbound.isNotEmpty() || history.any { it.stableMessageId == null } ||
-                pendingIds != saved?.pendingReplyIds.orEmpty()) {
-                // Preserve disconnected historical records, but never include them in the model context.
+            if (!unchanged || unbound.isNotEmpty() || pendingIds != saved?.pendingReplyIds.orEmpty()) {
+                // A new association does not erase earlier independently observed facts.
                 val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
-                val rows = history.filter { it.stableMessageId != null && it.stableMessageId !in linkedIds } + unbound + linked
+                val rows = history.filter { it.stableMessageId !in linkedIds } + unbound + linked
                 val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId, pendingIds)
                 persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
             }
@@ -475,14 +475,12 @@ class ConversationData internal constructor(
         if (evidence.isEmpty()) return@synchronized
         val at = now()
         val s = state(at)
-        val saved = s.histories.singleOrNull { it.scope == scope }
-        val unbound = saved?.rows.orEmpty().filter { it.stableMessageId == null }
-        saveUnbound(s, scope, unbound + evidence, at)
+        saveUnbound(s, scope, evidence, at)
     }
 
     private fun saveUnbound(s: State, scope: ConversationScope, rows: List<MessageEvidence>, at: Long) {
         val saved = s.histories.singleOrNull { it.scope == scope }
-        val retained = saved?.rows.orEmpty().filter { it.stableMessageId != null }
+        val retained = saved?.rows.orEmpty()
         val chainStart = saved?.latestChainStart
         val split = chainStart?.let { id -> retained.indexOfFirst { it.stableMessageId == id } } ?: retained.size
         val next = History(scope, saved?.firstRecordedAtMillis ?: at,
