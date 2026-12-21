@@ -221,8 +221,10 @@ object MomoMessages {
                 positions.map { it.second }.distinct().size == positions.size
             val ordered = if (positioned) positions.sortedBy { it.second } else positions
             val last = ordered.lastOrNull()?.second
+            // Only the actual last collection child is needed to establish the latest end.
+            // Missing positions of other readable children are not an extra reply prerequisite.
             val atLatest = when {
-                !positioned || nativeCount == null -> null
+                nativeCount == null -> null
                 nativeCount == 0 && slots.isEmpty() -> true
                 last == null || last >= nativeCount -> null
                 else -> last == nativeCount - 1
