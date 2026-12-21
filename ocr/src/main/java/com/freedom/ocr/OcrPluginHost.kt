@@ -209,11 +209,7 @@ internal class OcrPluginHost(
         previousProxyGeneration: Long,
         deadlineElapsedMs: Long,
     ): OcrBinderSnapshot? {
-        // A replaced installation cannot validate against the old registration.
-        installationFailure(plugin)?.let { failure ->
-            if (failure == OcrPluginFailureKind.BIND_REJECTED) return null
-            throw OcrPluginException("OCR 旧注册已不具备连接条件", failureKind = failure)
-        }
+        if (!plugin.isInstallationCurrent()) return null
         val waitMs = remainingOcrBindWaitMs(deadlineElapsedMs, SystemClock.elapsedRealtime(),
             TimeUnit.SECONDS.toMillis(OCR_BIND_CONNECT_TIMEOUT_SECONDS))
         if (waitMs <= 0L || !plugin.isRegistrationCurrent()) return null
