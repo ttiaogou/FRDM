@@ -168,12 +168,7 @@ class PrivateMessagesBusiness(
         val titles = tree.find("tab_title").orEmpty().filter { it.node.isSelected }
         if (titles.any { it.label() in setOf("招呼", "收到的招呼") }) return null
         if (titles.any { it.label() == "消息" }) return list
-        if (tree.find("maintab_layout_chat")?.any { it.node.isSelected } == true) return list
-        return list.takeIf {
-            listOf("session_global_search", "action_jump_contact").all { id ->
-                tree.find(id)?.any { it.node.isVisibleToUser } == true
-            }
-        }
+        return list.takeIf { tree.find("maintab_layout_chat")?.any { it.node.isSelected } == true }
     }
 
     private fun conversationNodes(list: AccessibilityNodeInfo,
