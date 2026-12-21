@@ -171,8 +171,6 @@ class ContextMessage internal constructor(
     val direction: Direction,
     val text: String,
     val stableMessageId: String?,
-    val contentRevision: String,
-    val current: Boolean,
     /** Local safety evidence from the actual ordered history; never serialized to the provider. */
     val precedingText: String? = null
 )

@@ -111,9 +111,7 @@ internal class MessageTransactionImpl(
         val rows: List<MessageEvidence>,
         val observation: MessageObservation,
         val currentRange: List<MessageEvidence>?
-    ) {
-        val replyRows get() = currentRange.orEmpty()
-    }
+    )
 
     private fun active() = !Thread.currentThread().isInterrupted
 
@@ -229,11 +227,10 @@ internal class MessageTransactionImpl(
                 val requested = currentReplyRange(native.rows)
                 val observed = recognizeMessages(page, native, requested)
                 val initial = frame(observed, requested)
-                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
+                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 if (existing == null &&
-                    initial.currentRange?.all { it.nonReplyMedia } == true &&
-                    initial.replyRows.all { it.nonReplyMedia }
+                    initial.currentRange?.all { it.nonReplyMedia } == true
                 ) {
                     if (!active()) {
                         RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
@@ -247,12 +244,12 @@ internal class MessageTransactionImpl(
                 var replyTargetIndices: Set<Int> = emptySet()
                 if (existing == null || existing.state == TaskState.PENDING && !existing.safetyTerminal && existing.segments.isEmpty()) {
                     val stored = if (existing == null) {
-                        val selected = initial.replyRows.filter {
+                        val selected = initial.currentRange.orEmpty().filter {
                             it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
                         }
                         if (selected.isEmpty()) {
                             val reason = if (initial.currentRange == null) "CURRENT_REPLY_RANGE_UNPROVEN" else "NO_REPLY_TARGETS"
-                            RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
+                            RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; rows=${initial.observation.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
                             return@execution MessageOutcome.RETRYABLE
                         }
                         val (created, observedContext) = data.enqueue(scope, taskId, selected, initial.rows)

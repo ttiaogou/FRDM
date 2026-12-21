@@ -310,8 +310,7 @@ class ConversationData internal constructor(
             if (i == past.size) precedingText = null
             row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
                 val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
-                ContextMessage(row.direction, text, row.stableMessageId, row.contentRevision,
-                    i >= past.size, precedingText).also { precedingText = text }
+                ContextMessage(row.direction, text, row.stableMessageId, precedingText).also { precedingText = text }
             }
         }
         val background = allContext.indices.filterNot { allContext[it].stableMessageId in targetIds }
