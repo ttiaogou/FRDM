@@ -40,11 +40,11 @@ interface ConversationReplies {
     fun reconcileLatest(
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
-        replyRowIndices: Set<Int>? = null,
-        replyRequested: Boolean = false
+        replyRowIndices: Set<Int>?
     ): LatestObservation?
 
-    fun reconcileHistory(scope: ConversationScope, evidence: List<MessageEvidence>): Boolean
+    /** Preserve observed appended facts without declaring a cross-session identity match. */
+    fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>)
 
     fun enqueue(request: ReplyRequest, continuedTaskId: String? = null): ReplyTask
 
@@ -286,20 +286,8 @@ class ConversationData internal constructor(
     override fun reconcileLatest(
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
-        replyRowIndices: Set<Int>?,
-        replyRequested: Boolean
-    ): LatestObservation? = reconcile(scope, evidence, replyRowIndices, replyRequested) { it() }
-
-    override fun reconcileHistory(scope: ConversationScope, evidence: List<MessageEvidence>): Boolean =
-        reconcile(scope, evidence, null, false) { true } ?: false
-
-    private fun <T> reconcile(
-        scope: ConversationScope,
-        evidence: List<MessageEvidence>,
-        replyRowIndices: Set<Int>?,
-        replyRequested: Boolean,
-        project: (() -> LatestObservation) -> T
-    ): T? =
+        replyRowIndices: Set<Int>?
+    ): LatestObservation? =
         synchronized(lock) {
             val at = now();
             val s = state(at)
@@ -311,7 +299,6 @@ class ConversationData internal constructor(
                 return@synchronized null
             val current = evidence.sortedBy { it.rowIndex }
             val requested = current.filter { it.rowIndex in replyRowIndices.orEmpty() }
-            if (replyRowIndices != null && !replyRequested) return@synchronized null
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
             val scopedTasks = s.tasks.filter { it.request.scope == scope }
@@ -321,8 +308,8 @@ class ConversationData internal constructor(
             val liveTask = scopedTasks.any {
                 !it.safetyTerminal && it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN)
             }
-            if (current.isEmpty()) return@synchronized if (replyRequested || history.isEmpty())
-                project { LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty()) } else null
+            if (current.isEmpty()) return@synchronized
+                LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty())
 
             val chain = saved
                 ?.latestChainStart
@@ -391,20 +378,11 @@ class ConversationData internal constructor(
             val overlap = matches.filter { (_, fresh, _) -> fresh <= rangeStart }.singleOrNull()?.takeUnless { (old, fresh, _) ->
                 // Pure memory may have missed an insertion before the matched tail.
                 // When no task owns these identities, the visible order takes precedence.
-                replyRequested && reserved.isEmpty() && pending.isEmpty() && !liveTask && fresh > 0 &&
+                reserved.isEmpty() && pending.isEmpty() && !liveTask && fresh > 0 &&
                     orderedHistory.takeWhile { it.stableMessageId != previous[old].stableMessageId }
                         .takeLast(fresh).let { prefix ->
                             prefix.size != fresh || !prefix.zip(current.take(fresh)).all { (a, b) -> exact(a, b) }
                         }
-            }
-            // Preserve observed facts without assigning an unproved message identity.
-            fun saveUnbound(rows: List<MessageEvidence>) {
-                val retained = history.filter { it.stableMessageId != null }
-                val chainStart = saved?.latestChainStart
-                val split = chainStart?.let { id -> retained.indexOfFirst { it.stableMessageId == id } } ?: retained.size
-                val next = History(scope, saved?.firstRecordedAtMillis ?: at,
-                    retained.take(split) + rows + retained.drop(split), chainStart, pending)
-                persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
             }
             val mapped = when {
                 overlap != null -> {
@@ -416,9 +394,9 @@ class ConversationData internal constructor(
                         )
                     }
                 }
-                history.isEmpty() && (!replyRequested || scopedTasks.isEmpty()) ->
+                history.isEmpty() && scopedTasks.isEmpty() ->
                     current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-                replyRequested -> {
+                else -> {
                     // Reuse the detached-chain path when chat memory cannot align.
                     // Matching a reserved revision is ambiguity, not proof of the same occurrence.
                     // Do not create a new identity while that actual task association is unproved.
@@ -430,14 +408,10 @@ class ConversationData internal constructor(
                     if (conflict >= rangeStart || detached.isEmpty()) {
                         // Accept current facts even when a durable task association is ambiguous.
                         // No new IDs, pending obligations or send baseline may be invented.
-                        saveUnbound(current)
-                        return@synchronized project { LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty()) }
+                        saveUnbound(s, scope, current, at)
+                        return@synchronized LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty())
                     }
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-                }
-                else -> {
-                    saveUnbound(current)
-                    return@synchronized project { LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty()) }
                 }
             }
             val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
@@ -448,19 +422,17 @@ class ConversationData internal constructor(
             val mediaIds = linked.filter { it.nonReplyMedia }.mapNotNullTo(HashSet()) { it.stableMessageId }
             val pendingIds = (saved?.pendingReplyIds.orEmpty() + selectedRows.mapNotNull { it.stableMessageId })
                 .distinct().filterNot { it in reservedIds || it in mediaIds }
-            val result = project {
-                val candidates = if (!replyRequested) emptyList() else {
-                    val pendingSet = pendingIds.toHashSet()
-                    selectedRows.filter { row ->
-                        row.nonReplyMedia || row.stableMessageId in pendingSet
-                    }
+            val result = run {
+                val pendingSet = pendingIds.toHashSet()
+                val candidates = selectedRows.filter { row ->
+                    row.nonReplyMedia || row.stableMessageId in pendingSet
                 }
                 val targets = candidates.filter {
                     it.direction == Direction.INCOMING && it.qualifiedText() != null && it.stableMessageId != null
                 }.take(30).map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
                 val targetIds = targets.mapTo(HashSet()) { it.messageId }
                 val replyRows = candidates.filter { it.qualifiedText() == null || it.stableMessageId in targetIds }
-                val settled = if (!replyRequested || selectedRows.any { it.stableMessageId in pendingIds }) false else {
+                val settled = if (selectedRows.any { it.stableMessageId in pendingIds }) false else {
                     val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
                         .flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
                     selectedRows.any { it.stableMessageId in settledIds } &&
@@ -497,6 +469,26 @@ class ConversationData internal constructor(
             }
             result
         }
+
+    // Appended observations have actual row facts, but not an independently proven historical identity.
+    override fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>) = synchronized(lock) {
+        if (evidence.isEmpty()) return@synchronized
+        val at = now()
+        val s = state(at)
+        val saved = s.histories.singleOrNull { it.scope == scope }
+        val unbound = saved?.rows.orEmpty().filter { it.stableMessageId == null }
+        saveUnbound(s, scope, unbound + evidence, at)
+    }
+
+    private fun saveUnbound(s: State, scope: ConversationScope, rows: List<MessageEvidence>, at: Long) {
+        val saved = s.histories.singleOrNull { it.scope == scope }
+        val retained = saved?.rows.orEmpty().filter { it.stableMessageId != null }
+        val chainStart = saved?.latestChainStart
+        val split = chainStart?.let { id -> retained.indexOfFirst { it.stableMessageId == id } } ?: retained.size
+        val next = History(scope, saved?.firstRecordedAtMillis ?: at,
+            retained.take(split) + rows + retained.drop(split), chainStart, saved?.pendingReplyIds.orEmpty())
+        persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
+    }
 
     private fun contextOf(
         past: List<MessageEvidence>,

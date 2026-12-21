@@ -47,12 +47,12 @@ enum class MessageOutcome {
 
 /** Map collected message rows without truncating their ordered evidence. */
 internal fun bindObservation(
-    observed: MessageObservation,
+    rows: List<MessageRow>,
     batch: String,
     at: Long
 ): List<MessageEvidence> {
     // Storage needs a unique ordinal within its own batch, not a native message identity.
-    return observed.rows.mapIndexed { index, row ->
+    return rows.mapIndexed { index, row ->
         MessageEvidence(
             batch, index, row.visualIdentity, row.contentRevision, null,
             Direction.valueOf(row.direction.name), row.directionEvidence.name, Kind.valueOf(row.kind.name),
@@ -181,12 +181,11 @@ internal class MessageTransactionImpl(
         observed: MessageObservation,
         requested: List<Int>?
     ): Frame? {
-        val raw = bindObservation(observed, UUID.randomUUID().toString(), System.currentTimeMillis())
+        val raw = bindObservation(observed.rows, UUID.randomUUID().toString(), System.currentTimeMillis())
         // OCR supplies content for the already selected native rows, not a new reply range.
         val currentRange = requested?.map(raw::get)
         val evidence = data.reconcileLatest(scope, raw,
-            replyRowIndices = requested?.toSet(),
-            replyRequested = true)
+            replyRowIndices = requested?.toSet())
         if (evidence == null) {
             RuntimeLog.fault("消息", "采集未完成", "FRAME_ALIGNMENT_REJECTED", service)
             releaseRoot()
@@ -393,9 +392,14 @@ internal class MessageTransactionImpl(
                         recordNotSent(index, action)
                         return@execution MessageOutcome.FAILED
                     }
-                    verifyActualSend(previous)?.let {
-                        if (it != MessageOutcome.SEND_UNKNOWN) recordNotSent(index, action)
-                        return@execution it
+                    val sent = verifyActualSend(previous)
+                    when (sent.status) {
+                        MessageParser.SendStatus.FAILED -> {
+                            recordNotSent(index, action)
+                            return@execution MessageOutcome.FAILED
+                        }
+                        MessageParser.SendStatus.UNKNOWN -> return@execution MessageOutcome.SEND_UNKNOWN
+                        MessageParser.SendStatus.SUCCESS -> Unit
                     }
                     pendingSend = false
                     confirmedCount++
@@ -409,13 +413,15 @@ internal class MessageTransactionImpl(
                     }
                     if (saved)
                         RuntimeLog.normal("消息", "文本发送", "发送回执已保存; confirmedSegments=$confirmedCount")
-                    // History intake cannot adjudicate an already recorded receipt.
+                    // Save the actual appended rows from the send read, never reparse the old window.
                     try {
-                        if (!data.reconcileHistory(scope, bindObservation(MessageParser.parse(checkNotNull(currentRoot)),
-                                UUID.randomUUID().toString(), System.currentTimeMillis())))
-                            RuntimeLog.faultAsync("消息", "历史关联", "FRAME_ALIGNMENT_REJECTED", service)
+                        val rows = sent.rows
+                        if (rows == null)
+                            RuntimeLog.faultAsync("消息", "历史采集", "HISTORY_INTAKE_UNAVAILABLE", service)
+                        else data.recordAppended(scope, bindObservation(rows,
+                            UUID.randomUUID().toString(), System.currentTimeMillis()))
                     } catch (e: Exception) {
-                        RuntimeLog.faultAsync("消息", "历史关联", "HISTORY_INTAKE_FAILED", service)
+                        RuntimeLog.faultAsync("消息", "历史保存", "HISTORY_INTAKE_FAILED", service)
                     }
                 }
                 MessageOutcome.SENT
@@ -443,24 +449,20 @@ internal class MessageTransactionImpl(
         }
     }
 
-    /** Null means a newly appended native outgoing row confirmed the local send. */
-    private fun verifyActualSend(
-        previous: Int?
-    ): MessageOutcome? {
+    private fun verifyActualSend(previous: Int?): MessageParser.SendEvidence {
         if (!active()) throw InterruptedException()
         val page = readRoot()
-        if (page != null && target.matches(page)) {
-            when (MessageParser.outgoingSendStatus(page, previous)) {
-                MessageParser.SendStatus.FAILED -> {
-                    RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
-                    return MessageOutcome.FAILED
-                }
-                MessageParser.SendStatus.SUCCESS -> return null
-                MessageParser.SendStatus.UNKNOWN -> Unit
-            }
+        val evidence = if (page != null && target.matches(page))
+            MessageParser.outgoingSendEvidence(page, previous)
+        else MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
+        when (evidence.status) {
+            MessageParser.SendStatus.FAILED ->
+                RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
+            MessageParser.SendStatus.UNKNOWN ->
+                RuntimeLog.fault("消息", "发送确认", "SEND_UNCONFIRMED", service)
+            MessageParser.SendStatus.SUCCESS -> Unit
         }
-        RuntimeLog.fault("消息", "发送确认", "SEND_UNCONFIRMED", service)
-        return MessageOutcome.SEND_UNKNOWN
+        return evidence
     }
 
 }

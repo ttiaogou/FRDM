@@ -141,8 +141,11 @@ object MessageParser {
 
     enum class SendStatus { SUCCESS, FAILED, UNKNOWN }
     fun messageRowCount(root: AccessibilityNodeInfo): Int? = MomoMessages.messageRowCount(root)
-    fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Int?): SendStatus =
-        MomoMessages.outgoingSendStatus(root, before)
+    /** Native send result and the same read's newly appended message facts.
+     * Null rows mean content acquisition failed, not that the send failed. */
+    class SendEvidence(val status: SendStatus, val rows: List<MessageRow>? = null)
+    fun outgoingSendEvidence(root: AccessibilityNodeInfo, before: Int?): SendEvidence =
+        MomoMessages.outgoingSendEvidence(root, before)
 
     fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
 

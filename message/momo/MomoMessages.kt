@@ -161,39 +161,43 @@ object MomoMessages {
             } catch (_: RuntimeException) { null }
         }
 
-    internal fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Int?): MessageParser.SendStatus =
+    internal fun outgoingSendEvidence(root: AccessibilityNodeInfo, before: Int?): MessageParser.SendEvidence =
         ChatRead(root).use { read ->
-            if (before == null) return@use MessageParser.SendStatus.UNKNOWN
-            val list = read.find(LIST)?.singleOrNull()?.node ?: return@use MessageParser.SendStatus.UNKNOWN
-            val count = list.collectionInfo?.rowCount ?: return@use MessageParser.SendStatus.UNKNOWN
-            if (count <= before) return@use MessageParser.SendStatus.UNKNOWN
+            if (before == null) return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
+            val list = read.find(LIST)?.singleOrNull()?.node ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
+            val count = list.collectionInfo?.rowCount ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
+            if (count <= before) return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             // In a continuous append, inspect only the added collection slots, not old message subtrees.
             // Native positions are not permanent message identities.
-            val added = read.rows(list).filter { slot ->
-                slot.collectionItemInfo?.rowIndex?.let { it in before until count } == true
-            }.flatMap { slot ->
-                val markers = read.find(OUTGOING_AVATAR, slot) ?: return@use MessageParser.SendStatus.UNKNOWN
+            val appended = read.rows(list).mapNotNull { slot ->
+                val index = slot.collectionItemInfo?.rowIndex ?: return@mapNotNull null
+                if (index in before until count) slot to index else null
+            }.sortedBy { it.second }
+            val added = appended.flatMap { (slot, _) ->
+                val markers = read.find(OUTGOING_AVATAR, slot) ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
                 markers.mapNotNull { marker ->
                     if (marker.parents.any { resource(it) == CONTAINER }) null
                     else marker.parents.lastOrNull { resource(it) == ROOT }
                 }
             }.distinct()
-            val row = added.singleOrNull() ?: return@use MessageParser.SendStatus.UNKNOWN
+            val row = added.singleOrNull() ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             // Only this outgoing row's explicit failure indicator can adjudicate its local result.
-            val icons = read.find("iv_message_status", row) ?: return@use MessageParser.SendStatus.UNKNOWN
+            val icons = read.find("iv_message_status", row) ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             for (icon in icons) {
                 if (icon.parents.lastOrNull { resource(it) == ROOT } != row) continue
                 val box = icon.parents.lastOrNull { resource(it) == "message_status_view" }
-                    ?: return@use MessageParser.SendStatus.UNKNOWN
-                if (!visible(icon)) return@use MessageParser.SendStatus.UNKNOWN
+                    ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
+                if (!visible(icon)) return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
                 if (!icon.node.isClickable) continue
-                val animations = read.find("iv_message_status_svga", row) ?: return@use MessageParser.SendStatus.UNKNOWN
+                val animations = read.find("iv_message_status_svga", row) ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
                 val animation = animations.any { box in it.parents && visible(it) }
-                if (MessageParser.nativeSendFailed(icon.node, animation)) return@use MessageParser.SendStatus.FAILED
-                return@use MessageParser.SendStatus.UNKNOWN
+                if (MessageParser.nativeSendFailed(icon.node, animation)) return@use MessageParser.SendEvidence(MessageParser.SendStatus.FAILED)
+                return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             }
-            // Local outgoing row observed; this does not establish server delivery.
-            MessageParser.SendStatus.SUCCESS
+            // Local send is established before interpreting any optional body.
+            // Reuse only the appended slots, including incoming messages observed in this read.
+            val rows = try { parseSlots(read, appended) } catch (_: RuntimeException) { null }
+            MessageParser.SendEvidence(MessageParser.SendStatus.SUCCESS, rows)
         }
 
     internal fun parse(root: AccessibilityNodeInfo): MessageObservation {
@@ -229,23 +233,7 @@ object MomoMessages {
                 last == null || last >= nativeCount -> null
                 else -> last == nativeCount - 1
             }
-            val rows = ArrayList<MessageRow>()
-            var previous: Rect? = null
-            for ((node, position) in ordered) {
-                val local = read.row(node)
-                val roots = local.filter { it.id == ROOT }.distinctBy { it.node }
-                for (rootEntry in roots) {
-                    val root = rootEntry.node
-                    // The common one-root slot is already scoped by ChatRead.row.
-                    val scoped = if (roots.size == 1) local else local.filter { entry ->
-                        entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root
-                    }
-                    val parsed = parseRow(root, scoped, previous,
-                        position?.takeIf { roots.size == 1 })
-                    rows += parsed
-                    previous = root.bounds
-                }
-            }
+            val rows = parseSlots(read, ordered)
             val status = when {
                 rows.any { it.status == RowStatus.UNRESOLVED || it.status == RowStatus.UNKNOWN_DIRECTION } -> ObservationStatus.PARTIAL
                 rows.any { it.status == RowStatus.OCR_REQUIRED } -> ObservationStatus.OCR_REQUIRED
@@ -253,6 +241,31 @@ object MomoMessages {
             }
             result(status, listBounds, rows, atLatest)
         }
+    }
+
+    /** Parse the supplied native slots, not a second copy of the visible conversation. */
+    private fun parseSlots(
+        read: ChatRead,
+        ordered: List<Pair<AccessibilityNodeInfo, Int?>>
+    ): List<MessageRow> {
+        val rows = ArrayList<MessageRow>()
+        var previous: Rect? = null
+        for ((node, position) in ordered) {
+            val local = read.row(node)
+            val roots = local.filter { it.id == ROOT }.distinctBy { it.node }
+            for (rootEntry in roots) {
+                val root = rootEntry.node
+                // The common one-root slot is already scoped by ChatRead.row.
+                val scoped = if (roots.size == 1) local else local.filter { entry ->
+                    entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root
+                }
+                val parsed = parseRow(root, scoped, previous,
+                    position?.takeIf { roots.size == 1 })
+                rows += parsed
+                previous = root.bounds
+            }
+        }
+        return frozen(rows)
     }
 
     private fun parseRow(
