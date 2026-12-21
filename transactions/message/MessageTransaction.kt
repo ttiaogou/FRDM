@@ -248,7 +248,7 @@ internal class MessageTransactionImpl(
                 val observed = recognizeMessages(page, native, requested, hasPriorEvidence)
                 val initial = frame(observed, requested)
                     ?: return@execution MessageOutcome.FAILED
-                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
+                RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 if (existing != null && existing.state != TaskState.INTERCEPTED &&
                     initial.replyTargets.isNotEmpty()) {
                     continuedTaskId = taskId
@@ -278,7 +278,7 @@ internal class MessageTransactionImpl(
                             initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
                             else -> "NO_REPLY_TARGETS"
                         }
-                        RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
+                        RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
                         return@execution MessageOutcome.RETRYABLE
                     }
                     val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
