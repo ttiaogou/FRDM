@@ -139,8 +139,8 @@ object MessageParser {
             icon.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 
     enum class SendStatus { SUCCESS, FAILED, UNKNOWN }
-    fun outgoingNodeIds(root: AccessibilityNodeInfo): Set<String>? = MomoMessages.outgoingNodeIds(root)
-    fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Set<String>?): SendStatus =
+    fun messageRowCount(root: AccessibilityNodeInfo): Int? = MomoMessages.messageRowCount(root)
+    fun outgoingSendStatus(root: AccessibilityNodeInfo, before: Int?): SendStatus =
         MomoMessages.outgoingSendStatus(root, before)
 
     fun parse(root: AccessibilityNodeInfo, requireLatest: Boolean = false): MessageObservation = MomoMessages.parse(root, requireLatest)

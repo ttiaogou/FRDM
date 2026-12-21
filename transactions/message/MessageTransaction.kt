@@ -361,7 +361,8 @@ internal class MessageTransactionImpl(
                         RuntimeLog.fault("消息", "发送目标", "SEND_CONTROL_UNAVAILABLE", service)
                         return@execution MessageOutcome.FAILED
                     }
-                    val previous = MessageParser.outgoingNodeIds(ready)
+                    // Missing collection evidence must not prevent the actual send.
+                    val previous = MessageParser.messageRowCount(ready)
                     RuntimeLog.normal("消息", "发送目标", "发送控件已识别")
                     val action = UUID.randomUUID().toString()
                     // Persist uncertainty before the irreversible physical action.
@@ -428,9 +429,9 @@ internal class MessageTransactionImpl(
         }
     }
 
-    /** Null means a new native outgoing node confirmed send. */
+    /** Null means a newly appended native outgoing row confirmed the local send. */
     private fun verifyActualSend(
-        previous: Set<String>?
+        previous: Int?
     ): MessageOutcome? {
         if (!active()) throw InterruptedException()
         val page = readRoot()
