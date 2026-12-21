@@ -18,7 +18,7 @@ interface ConversationVisits {
         contactId: String
     ): VisitCheckpoint
 
-    fun clearVisit(visit: VisitCheckpoint, completed: Boolean = false): Boolean
+    fun clearVisit(visit: VisitCheckpoint): Boolean
 
 
 }
@@ -52,8 +52,6 @@ interface ConversationReplies {
         scope: ConversationScope,
         taskId: String
     ): ReplyTask?
-
-    fun unknownTasks(scope: ConversationScope): List<ReplyTask>
 
     fun prepare(
         scope: ConversationScope,
@@ -225,7 +223,7 @@ class ConversationData internal constructor(
         }
 
     /** Clear the visit locator without deleting historical reply or send facts. */
-    override fun clearVisit(visit: VisitCheckpoint, completed: Boolean): Boolean =
+    override fun clearVisit(visit: VisitCheckpoint): Boolean =
         synchronized(lock) {
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
@@ -727,12 +725,6 @@ class ConversationData internal constructor(
 
     private fun replacePrivateReply(s: State, old: PrivateReplyLedger, next: PrivateReplyLedger) =
         persist(s.copy(privateReplies = s.privateReplies.map { if (it === old) next else it }))
-
-    /** Same-conversation unresolved reservations, not a scheduler or replay queue. */
-    override fun unknownTasks(scope: ConversationScope): List<ReplyTask> =
-        synchronized(lock) {
-            immutable(state(now()).tasks.filter { it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN })
-        }
 
     override fun prepare(
         scope: ConversationScope,

@@ -432,7 +432,7 @@ class ReceivedGreetingsBusiness(
                     // A normal visit without sending owns no reply task or count.
                     // Keep the original completed-send CAS gate unchanged.
                     if (actual != null && (actual.contactId != contact ||
-                            !runCatching { visits.clearVisit(actual, completed = true) }.getOrDefault(false))) return@run false
+                            !runCatching { visits.clearVisit(actual) }.getOrDefault(false))) return@run false
                     RuntimeLog.normal("招呼", "访问结果提交", "NO_REPLY; 无回复计数")
                 } else if (actual == null) {
                     // A commit may have succeeded on disk even when its acknowledgement was lost.

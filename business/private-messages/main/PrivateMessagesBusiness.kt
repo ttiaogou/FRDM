@@ -494,7 +494,7 @@ class PrivateMessagesBusiness(
             if (completedVisit) {
                 runCatching {
                     val actual = visits().filter { it.taskId == visit.taskId }
-                    actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single(), completed = true))
+                    actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single()))
                 }.getOrDefault(false).also {
                     if (!it) RuntimeLog.fault("私聊", "业务结果", "VISIT_CLEAR_UNCONFIRMED", service)
                 }
