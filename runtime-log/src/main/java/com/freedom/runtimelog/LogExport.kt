@@ -70,11 +70,6 @@ internal object LogExport {
                     throw IOException("Cannot clear exported file: " + file.name)
                 }
             }
-            File(directory, "faults").listFiles()?.forEach { folder ->
-                if (folder.isDirectory && folder.list()?.isEmpty() == true && !folder.delete()) {
-                    throw IOException("Cannot clear fault evidence directory: " + folder.name)
-                }
-            }
             if (log.isFile) storage.replaceLines(emptyList())
             ExportResult(true, true)
         } catch (failure: Exception) {
