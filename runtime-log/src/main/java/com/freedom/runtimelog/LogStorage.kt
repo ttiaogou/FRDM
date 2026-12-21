@@ -7,6 +7,14 @@ import org.json.JSONObject
 internal class LogStorage(internal val directory: File) {
     private val capacity = 100_000_000L
     private val log = File(directory, "runtime.jsonl")
+    private var snapshotFiles: java.util.ArrayDeque<Pair<File, Long>>? = null
+    private var snapshotBytes = 0L
+
+    // All snapshot file mutations and export run on the serial writer.
+    internal fun invalidateSnapshotInventory() {
+        snapshotFiles = null
+        snapshotBytes = 0L
+    }
 
     fun append(record: LogRecord) {
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
@@ -21,6 +29,14 @@ internal class LogStorage(internal val directory: File) {
         if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) {
             throw IOException("Cannot create snapshot directory")
         }
+        val files = snapshotFiles ?: java.util.ArrayDeque<Pair<File, Long>>().also { inventory ->
+            val existing = folder.listFiles() ?: throw IOException("Cannot list snapshots")
+            existing.filter { it.isFile }.sortedBy { it.lastModified() }.forEach {
+                inventory.addLast(it to it.length())
+            }
+            snapshotBytes = inventory.sumOf { it.second }
+            snapshotFiles = inventory
+        }
         val started = android.os.SystemClock.elapsedRealtime()
         val file = File.createTempFile("snapshot-", ".json", folder)
         try {
@@ -34,16 +50,18 @@ internal class LogStorage(internal val directory: File) {
                 .put("file", file.name).put("bytes", file.length())
                 .put("serializeMs", serialized - started).put("writeMs", written - serialized)
             append(LogRecord(snapshot.timestamp, "node-snapshot", "saved", metrics.toString(), false))
-            val files = folder.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() }.orEmpty()
-            var used = files.sumOf { it.length() }
-            for (old in files) {
-                if (used <= capacity) break
-                val bytes = old.length()
+            val bytes = file.length()
+            files.addLast(file to bytes)
+            snapshotBytes += bytes
+            while (snapshotBytes > capacity) {
+                val (old, size) = files.first
                 if (!old.delete()) throw IOException("Cannot rotate snapshot")
-                used -= bytes
+                files.removeFirst()
+                snapshotBytes -= size
             }
         } catch (failure: Exception) {
             file.delete()
+            invalidateSnapshotInventory()
             throw failure
         }
     }
