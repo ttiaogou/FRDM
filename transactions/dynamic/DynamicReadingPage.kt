@@ -100,6 +100,7 @@ internal object DynamicReadingPage {
             }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
             var matchedScreen: AccessibilityNodeInfo? = null
+            var matchedListHolder: AccessibilityNodeInfo? = null
             for (container in root.walk { !it.kind("RecyclerView") }) {
                 if (!container.kind("FrameLayout")) continue
                 val children = container.childSlots().filterNotNull()
@@ -113,13 +114,14 @@ internal object DynamicReadingPage {
                         if (match != null) return null
                         match = Triple(candidate, holder, list)
                         matchedScreen = container
+                        matchedListHolder = listHolders.first { list in it.second }.first
                     }
                 }
             }
             val (header, holder, list) = match ?: return null
             val close = try { childOrNull(header, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
             val screen = matchedScreen ?: return null
-            return readOrdinaryFacts(screen, holder, list, close, facts)
+            return readOrdinaryFacts(screen, holder, matchedListHolder ?: return null, list, close, facts)
         } catch (_: NodeUnavailable) {
             return null
         } finally { release() }
@@ -131,6 +133,7 @@ internal object DynamicReadingPage {
     private fun ReadingNodes.readOrdinaryFacts(
         screen: AccessibilityNodeInfo,
         holder: AccessibilityNodeInfo,
+        listHolder: AccessibilityNodeInfo,
         list: AccessibilityNodeInfo,
         close: Rect?,
         facts: Boolean
@@ -138,18 +141,26 @@ internal object DynamicReadingPage {
         return try {
             // Unavailable reading geometry cannot invalidate the recognized detail.
             val outside = try {
-                screen.children().filter { it != holder && it.children().none { child -> child == list } }
+                screen.children().filter { it != holder && it != listHolder }
                     .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             } catch (_: NodeUnavailable) { null }
             val listNodes = mutableListOf<AccessibilityNodeInfo>()
             var terminal: AccessibilityNodeInfo? = null
+            var observedCommentCount: Int? = null
+            var noComments = false
             try {
                 for (node in list.walk()) {
                     if (facts) listNodes.add(node)
-                    if (terminal == null && node.visibleRegion() &&
-                        node.label() in setOf("没有更多评论了", "暂无评论", "相似动态")) {
-                        terminal = node
-                        if (!facts) break
+                    if (node.visibleRegion() && (facts || terminal == null)) {
+                        val label = node.label()
+                        if (facts) {
+                            if (observedCommentCount == null) observedCommentCount = commentCount(label)
+                            if (label == "暂无评论") noComments = true
+                        }
+                        if (terminal == null && label in setOf("没有更多评论了", "暂无评论", "相似动态")) {
+                            terminal = node
+                            if (!facts) break
+                        }
                     }
                 }
             } catch (_: NodeUnavailable) { /* Keep facts already read from this list. */ }
@@ -162,8 +173,7 @@ internal object DynamicReadingPage {
             }
             val viewport = outside?.let { safeViewport(readingArea.takeIf { list.isEnabled }, it) }
             if (!facts) return ReadingSurface(ReadingKind.ORDINARY, close, viewport, terminal != null)
-            val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
-                ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
+            val commentCount = observedCommentCount ?: 0.takeIf { noComments }
             val post = listNodes.asSequence().drop(1).firstOrNull { n ->
                 try {
                 if (!n.kind("ViewGroup") || n.childCount < 3) false
