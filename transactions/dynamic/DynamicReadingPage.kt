@@ -73,10 +73,11 @@ internal object DynamicReadingPage {
             // header holder and sibling list. List contents cannot identify the outer page.
             // Stop on the second match (ambiguity); inspect list rows only after identity.
             fun header(n: AccessibilityNodeInfo): Boolean {
-                if (!n.kind("ViewGroup") || n.childCount < 3) return false
+                if (!n.kind("ViewGroup")) return false
                 val children = n.children()
-                return children[0].kind("ImageView") && children[1].kind("FrameLayout") &&
-                    children[2].kind("ViewGroup")
+                return children.firstOrNull()?.kind("ImageView") == true &&
+                    children.drop(1).any { it.kind("FrameLayout") } &&
+                    children.drop(1).any { it.kind("ViewGroup") }
             }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
             var matchedScreen: AccessibilityNodeInfo? = null
