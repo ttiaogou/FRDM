@@ -125,7 +125,8 @@ object MomoMessages {
                 for (index in 0 until node.childCount) {
                     val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
                     own(child)
-                    visit(child, parents + node)
+                    // An unavailable descendant must not discard its readable siblings.
+                    try { visit(child, parents + node) } catch (_: RuntimeException) { }
                 }
             }
             try {
@@ -166,16 +167,16 @@ object MomoMessages {
             val list = read.find(LIST)?.singleOrNull()?.node ?: return@use MessageParser.SendStatus.UNKNOWN
             val count = list.collectionInfo?.rowCount ?: return@use MessageParser.SendStatus.UNKNOWN
             if (count <= before) return@use MessageParser.SendStatus.UNKNOWN
-            val markers = read.find(OUTGOING_AVATAR, list) ?: return@use MessageParser.SendStatus.UNKNOWN
-            // In the continuous append case, new collection positions start at the prior count.
-            // The row is the native list child, not its viewport index or a permanent message ID.
-            val added = markers.mapNotNull { marker ->
-                val listIndex = marker.parents.indexOf(list)
-                if (listIndex < 0 || marker.parents.any { resource(it) == CONTAINER }) return@mapNotNull null
-                val slot = marker.parents.getOrNull(listIndex + 1) ?: return@mapNotNull null
-                val index = slot.collectionItemInfo?.rowIndex ?: return@mapNotNull null
-                if (index !in before until count) return@mapNotNull null
-                marker.parents.lastOrNull { resource(it) == ROOT }
+            // In a continuous append, inspect only the added collection slots, not old message subtrees.
+            // Native positions are not permanent message identities.
+            val added = read.rows(list).filter { slot ->
+                slot.collectionItemInfo?.rowIndex?.let { it in before until count } == true
+            }.flatMap { slot ->
+                val markers = read.find(OUTGOING_AVATAR, slot) ?: return@use MessageParser.SendStatus.UNKNOWN
+                markers.mapNotNull { marker ->
+                    if (marker.parents.any { resource(it) == CONTAINER }) null
+                    else marker.parents.lastOrNull { resource(it) == ROOT }
+                }
             }.distinct()
             val row = added.singleOrNull() ?: return@use MessageParser.SendStatus.UNKNOWN
             // Only this outgoing row's explicit failure indicator can adjudicate its local result.
@@ -246,9 +247,9 @@ object MomoMessages {
                     .sortedWith(compareBy<Entry> { it.node.bounds.top }.thenBy { it.node.bounds.bottom })
                 for (rootEntry in roots) {
                     val root = rootEntry.node
-                    val scoped = local.filter { entry ->
-                        entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root ||
-                            roots.size == 1 && entry.id == "message_tv_timestamp"
+                    // The common one-root slot is already scoped by ChatRead.row.
+                    val scoped = if (roots.size == 1) local else local.filter { entry ->
+                        entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root
                     }
                     val parsed = parseRow(rows.size, root, scoped, previous,
                         positions[node]?.takeIf { roots.size == 1 }) ?: continue
@@ -279,16 +280,14 @@ object MomoMessages {
 
         val formal = entries.filter { it.id == BODY && rootPath(it) != null }
         val mediaBodies = entries.mapNotNull { e ->
-            if (rootPath(e) == null) return@mapNotNull null
             val kind = media.entries.firstOrNull { e.id in it.value }?.key ?: return@mapNotNull null
-            e to kind
+            if (rootPath(e) == null) null else e to kind
         }
         val supplemental = if (formal.isEmpty() && mediaBodies.isEmpty()) entries.filter { e ->
             val chain = rootPath(e) ?: return@filter false
             cls(e.node, "TextView") && !e.node.isClickable && !e.node.isEditable &&
                 e.node.childCount == 0 && chain.any { resource(it) == CONTAINER }
         }.singleOrNull() else null
-        val messageRoot = entries.firstOrNull { it.id == ROOT } ?: return null
 
         val timestamp = entries
             .filter { it.id == "message_tv_timestamp" && visible(it) }
@@ -334,7 +333,7 @@ object MomoMessages {
         }
 
         val body = formal.firstOrNull() ?: mediaBodies.firstOrNull()?.first ?: supplemental
-        val root = body?.parents?.lastOrNull { resource(it) == ROOT } ?: messageRoot.node
+        val root = row
         fun scoped(e: Entry): List<AccessibilityNodeInfo>? {
             val nearest = e.parents.indexOfLast { resource(it) == ROOT }
             if (nearest < 0 || e.parents[nearest] != root) return null
@@ -348,15 +347,9 @@ object MomoMessages {
                 contains(root.bounds, it) && contains(it, body.node.bounds)
             }.minByOrNull { it.right.toLong() - it.left } ?: body.node.bounds }
         val marks = entries.filter { e ->
-            scoped(e) != null &&
-                e.id in setOf(INCOMING_AVATAR, OUTGOING_AVATAR) &&
+            e.id in setOf(INCOMING_AVATAR, OUTGOING_AVATAR) &&
+                scoped(e) != null &&
                 e.parents.none { resource(it) == CONTAINER }
-        }
-        val textEntries = entries.filter { e ->
-            (formal + listOfNotNull(supplemental)).any { carrier ->
-                e.node == carrier.node || (e.parents.any { it == carrier.node } &&
-                    cls(e.node, "TextView") && !e.node.isClickable && !e.node.isEditable)
-            }
         }
         val marker = marks.firstOrNull()?.takeIf { first -> marks.all { it.id == first.id } }
         val avatar = marker?.node?.bounds
@@ -370,7 +363,13 @@ object MomoMessages {
         mediaBodies.map { it.second }.distinct().singleOrNull()?.takeIf { formal.isEmpty() && supplemental == null }?.let { kind ->
             return build(kind, success, ContentQuality.NOT_TEXT, direction, evidence, bubble, avatar)
         }
-        val textEvidence = textEntries.mapNotNull { e ->
+        val textCarriers = formal + listOfNotNull(supplemental)
+        val textEvidence = entries.filter { e ->
+            textCarriers.any { carrier ->
+                e.node == carrier.node || (e.parents.any { it == carrier.node } &&
+                    cls(e.node, "TextView") && !e.node.isClickable && !e.node.isEditable)
+            }
+        }.mapNotNull { e ->
             val value = e.node.text?.toString()?.takeIf { it.isNotBlank() }
                 ?: e.node.contentDescription?.toString()?.takeIf { cls(e.node, "TextView") && !e.node.isClickable && it.isNotBlank() }
             value?.let { it to e.node.bounds }
