@@ -474,20 +474,16 @@ class ConversationData internal constructor(
             val result = project {
                 val candidates = if (!replyRequested) emptyList() else {
                     val pendingSet = pendingIds.toHashSet()
-                    val available = linked.filter { it.stableMessageId in pendingSet }
-                    val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal }
                     val selectedIds = selectedRows.mapNotNullTo(HashSet()) { it.stableMessageId }
+                    val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal }
                     val alias = scopedTasks.filter { task -> task.reservedTargets.any { it.messageId in selectedIds } }
                         .singleOrNull()
-                    when {
-                        own != null -> linked.filter { row -> own.request.replyTargets.any { it.messageId == row.stableMessageId } }
-                        available.any { it.qualifiedText() != null } -> linked.filter {
-                            it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia
-                        }
-                        alias != null && alias.reservedTargets.isNotEmpty() && alias.reservedTargets.all { target ->
-                            linked.any { it.stableMessageId == target.messageId }
-                        } -> linked.filter { row -> alias.reservedTargets.any { it.messageId == row.stableMessageId } }
-                        else -> linked.filter { it.stableMessageId in pendingSet || it.stableMessageId in selectedIds && it.nonReplyMedia }
+                    val ownedTargets = (own ?: alias?.takeIf { task ->
+                        task.reservedTargets.all { it.messageId in selectedIds }
+                    })?.request?.replyTargets.orEmpty()
+                    selectedRows.filter { row ->
+                        row.nonReplyMedia || row.stableMessageId in pendingSet ||
+                            ownedTargets.any { it.messageId == row.stableMessageId }
                     }
                 }
                 val targets = candidates.filter {
