@@ -152,6 +152,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        val received = android.os.SystemClock.elapsedRealtime()
         val root = rootInActiveWindow ?: return
         try {
             if (root.packageName?.toString() != targetPackage) return
@@ -161,6 +162,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     nativeChange.notifyAll()
                 }
             }
+            RuntimeLog.snapshot(root, event, received)
         } finally {
             @Suppress("DEPRECATION")
             root.recycle()

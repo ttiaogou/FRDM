@@ -38,6 +38,12 @@ object RuntimeLog {
     fun fault(source: String, action: String, result: String) =
         isolate { record(source, action, result, true) }
 
+    fun snapshot(root: android.view.accessibility.AccessibilityNodeInfo, event: android.view.accessibility.AccessibilityEvent, received: Long) = isolate {
+        val target = storage ?: return@isolate
+        val snapshot = NodeSnapshot.capture(root, event, received)
+        enqueue { target.appendSnapshot(snapshot) }
+    }
+
     private fun record(source: String, action: String, result: String, fault: Boolean) {
         val target = storage
         if (target == null) {
