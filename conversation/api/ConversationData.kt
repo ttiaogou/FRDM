@@ -227,9 +227,7 @@ class ConversationData internal constructor(
             next
         }
 
-    /** A completed batch may retain the visit for the next batch. An absent
-     * locator cannot retire a visit that still owns proved unclaimed replies.
-     * Report that retirement as deferred; ordinary empty locator cleanup is unchanged. */
+    /** Clear the visit locator without deleting historical reply or send facts. */
     override fun clearVisit(visit: VisitCheckpoint, completed: Boolean): Boolean =
         synchronized(lock) {
             val s = state(now())
@@ -242,13 +240,6 @@ class ConversationData internal constructor(
                 if (closed != s) persist(closed)
                 return@synchronized closed.visits.none { it.sameKey(old) }
             }
-            // An unresolved physical send retains its existing protection.
-            val task = scope?.let { actualScope -> s.tasks.singleOrNull {
-                it.request.scope == actualScope && it.request.taskId == (old.replyTaskId ?: old.taskId)
-            } }
-            if (task != null && (task.state == TaskState.SEND_UNKNOWN))
-                return@synchronized false
-            if (pendingFor(s, old)) return@synchronized completed
             persist(s.copy(visits = s.visits.filterNot { it === old }))
             true
         }
@@ -286,7 +277,7 @@ class ConversationData internal constructor(
             } ?: return@synchronized false
             task.state == TaskState.COMPLETED
         } else true
-        val keepVisit = visit != null && (!taskCompleted || pendingFor(s, visit))
+        val keepVisit = visit != null && !taskCompleted
         if (old == next && keepVisit) return@synchronized true
         persist(s.copy(
             rounds = s.rounds.filterNot { it.sameScope(scope) } + listOfNotNull(next),
@@ -447,22 +438,7 @@ class ConversationData internal constructor(
             val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
             else emptyList()
             val linked = past + mapped
-            val trackNew = scopedTasks.any {
-                it.request.replyTargets.isNotEmpty() &&
-                    (it.state == TaskState.SEND_UNKNOWN ||
-                        replyRequested && it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal ||
-                        it.state == TaskState.PENDING &&
-                        it.segments.any { segment -> segment.state == SegmentState.PREPARED })
-            }
-            val selected = when {
-                replyRowIndices != null -> requested
-                trackNew && overlap != null && overlap.second + overlap.third < current.size ->
-                    current.drop(overlap.second + overlap.third).filter {
-                        it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM
-                    }
-                else -> emptyList()
-            }
-            val selectedIndices = selected.mapTo(HashSet()) { it.rowIndex }
+            val selectedIndices = replyRowIndices.orEmpty()
             val selectedRows = mapped.filter { it.rowIndex in selectedIndices }
             val mediaIds = linked.filter { it.nonReplyMedia }.mapNotNullTo(HashSet()) { it.stableMessageId }
             val pendingIds = (saved?.pendingReplyIds.orEmpty() + selectedRows.mapNotNull { it.stableMessageId })
