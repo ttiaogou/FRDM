@@ -362,13 +362,7 @@ class ConversationData internal constructor(
                         exact(a, b) ||
                             (a.direction == Direction.UNKNOWN || b.direction == Direction.UNKNOWN) &&
                                 a.kind == b.kind && a.rawText?.isNotBlank() == true &&
-                                a.rawText == b.rawText ||
-                            i > 0 && i + 1 < count &&
-                                a.direction == b.direction &&
-                                (a.kind == Kind.TEXT && b.kind == Kind.TEXT ||
-                                    a.kind == Kind.TEXT && b.kind == Kind.UNKNOWN && b.qualifiedText() == null ||
-                                    b.kind == Kind.TEXT && a.kind == Kind.UNKNOWN && a.qualifiedText() == null) &&
-                                anchored(i - 1) && anchored(i + 1)
+                                a.rawText == b.rawText
                     }
                 ) matches += Triple(old, fresh, count)
             }
