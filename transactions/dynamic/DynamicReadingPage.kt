@@ -101,7 +101,7 @@ internal object DynamicReadingPage {
             val screen = matchedScreen ?: return null
             val outside = screen.children().filter { it != holder && it.children().none { child -> child == list } }
                 .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
-            // End markers, post counts, text and progress consume this list.
+            // End markers, post counts and text consume this list.
             // The surrounding header's unrelated text is not part of that proof.
             val listNodes = list.walk().toList()
             val relevant = listNodes.filter { it.visibleRegion() }
@@ -113,7 +113,7 @@ internal object DynamicReadingPage {
                     .takeIf(Rect::valid)
             }
             val viewport = safeViewport(readingArea.takeIf { list.isEnabled }, outside)
-            if (!facts) return ReadingSurface(ReadingKind.ORDINARY, header.children().first().safe(w), viewport,
+            if (!facts) return ReadingSurface(ReadingKind.ORDINARY, child(header, 0).safe(w), viewport,
                 terminal != null)
             val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
                 ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
@@ -136,7 +136,7 @@ internal object DynamicReadingPage {
                 n.kind("FrameLayout") && n.isClickable && n.children().any { it.kind("ImageView") }
             } } catch (_: NodeUnavailable) { null }
             // First interaction branch is the like counter in the observed post row.
-            val likes = try { post?.children()?.getOrNull(2)?.children()?.firstOrNull()?.children()?.firstOrNull()
+            val likes = try { post?.let { child(it, 2) }?.let { child(it, 0) }?.let { child(it, 0) }
                 ?.walk()?.filter { it.kind("TextView") }?.map { it.label() }?.filter { digits.matches(it) }
                 ?.joinToString("")?.toIntOrNull() } catch (_: NodeUnavailable) { null }
             val commentBodies = relevant.flatMap { row ->
@@ -154,7 +154,7 @@ internal object DynamicReadingPage {
                 }
                 } catch (_: NodeUnavailable) { emptyList() }
             }
-            return ReadingSurface(ReadingKind.ORDINARY, header.children().first().safe(w), viewport,
+            return ReadingSurface(ReadingKind.ORDINARY, child(header, 0).safe(w), viewport,
                 terminal != null,
                 body = body,
                 comments = commentBodies.flatMap { node ->
