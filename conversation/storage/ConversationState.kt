@@ -16,9 +16,7 @@ internal data class History(
     val firstRecordedAtMillis: Long,
     val rows: List<MessageEvidence>,
     // First row of the most recent sequence connected by proven overlap.
-    val latestChainStart: String? = null,
-    // Proven actionable identities not yet reserved by a reply task. No second copy of the body.
-    val pendingReplyIds: List<String> = emptyList()
+    val latestChainStart: String? = null
 )
 
 internal data class ContactIdentity(

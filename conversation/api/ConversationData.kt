@@ -325,7 +325,7 @@ class ConversationData internal constructor(
         val chainStart = saved?.latestChainStart
         val split = chainStart?.let { id -> retained.indexOfFirst { it.stableMessageId == id } } ?: retained.size
         val next = History(scope, saved?.firstRecordedAtMillis ?: at,
-            retained.take(split) + rows + retained.drop(split), chainStart, saved?.pendingReplyIds.orEmpty())
+            retained.take(split) + rows + retained.drop(split), chainStart)
         persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
     }
 
@@ -405,8 +405,7 @@ class ConversationData internal constructor(
                         request.replyTargets.none { it.messageId == row.stableMessageId && it.revision == row.contentRevision }
                 }) fail(DataError.INVALID_EVIDENCE)
             val nextHistory = History(request.scope, history?.firstRecordedAtMillis ?: at,
-                history?.rows.orEmpty() + rows, rows.firstOrNull()?.stableMessageId,
-                history?.pendingReplyIds.orEmpty().filterNot { it in targetIds })
+                history?.rows.orEmpty() + rows, rows.firstOrNull()?.stableMessageId)
             val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
             persist(s.copy(
                 tasks = s.tasks + task,
@@ -544,11 +543,6 @@ class ConversationData internal constructor(
         }
         return s.copy(
             tasks = tasks,
-            // The shared history has no per-owner pending identity. Do not
-            // erase an independent admitted greeting's obligations.
-            histories = if (otherVisits.isEmpty()) s.histories.map {
-                if (it.scope == scope && it.pendingReplyIds.isNotEmpty()) it.copy(pendingReplyIds = emptyList()) else it
-            } else s.histories,
             // A possible dispatch keeps its exact visit association for read-only
             // resolution and for the original authoritative count if confirmed.
             visits = s.visits.filterNot {
@@ -603,17 +597,8 @@ class ConversationData internal constructor(
             !targets.containsAll(rejectedTargetIds) ||
             generation !in setOf(ReplyTask.Generation.INPUT_REJECTED, ReplyTask.Generation.SAFETY_REJECTED))
             fail(DataError.INVALID_EVIDENCE)
-        val released = targets.filterNot { it in rejectedTargetIds }
-        val history = s.histories.singleOrNull { it.scope == scope }
-        if (released.isNotEmpty() && (history == null ||
-                !history.rows.mapNotNull { it.stableMessageId }.containsAll(released))) fail(DataError.INVALID_EVIDENCE)
         val next = change(t, TaskState.PENDING, at, generation = generation, rejectedTargetIds = rejectedTargetIds)
-        persist(s.copy(
-            tasks = s.tasks.map { if (it === t) next else it },
-            histories = s.histories.map {
-                if (it === history) it.copy(pendingReplyIds = (it.pendingReplyIds + released).distinct()) else it
-            }
-        ))
+        replace(s, t, next)
         next
     }
 
