@@ -433,6 +433,10 @@ internal class MessageTransactionImpl(
                             appended.addAll(facts)
                             data.recordAppended(scope, facts)
                         }
+                    } catch (e: InterruptedException) {
+                        throw e
+                    } catch (e: java.util.concurrent.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         RuntimeLog.faultAsync("消息", "历史保存", "HISTORY_INTAKE_FAILED", service)
                     }
@@ -456,10 +460,15 @@ internal class MessageTransactionImpl(
             else MessageOutcome.FAILED
         }
         try {
-            return MessageResult(
-                if (!receiptsSaved && result == MessageOutcome.SENT) MessageOutcome.RETRYABLE else result,
-                appended.toList()
-            )
+            val outcome = when {
+                !receiptsSaved && result == MessageOutcome.SENT -> MessageOutcome.RETRYABLE
+                result == MessageOutcome.NO_REPLY && request.incomingFacts == null &&
+                    taskId != request.taskId &&
+                    data.replyFacts(scope, request.taskId)?.state == TaskState.COMPLETED ->
+                    MessageOutcome.ALREADY_COMPLETED
+                else -> result
+            }
+            return MessageResult(outcome, appended.toList())
         } finally {
             releaseRoot()
         }
