@@ -40,7 +40,6 @@ class DynamicBrowsingBusiness(
     private val ocr: OcrRecognition? = null
 ) {
     private var roundDurationMs: Long? = null
-    private var swipeAfterDetail = false
     private var started = 0L
 
     private fun AccessibilityNodeInfo.inHomeWindow(page: AccessibilityNodeInfo) =
@@ -133,7 +132,6 @@ class DynamicBrowsingBusiness(
                         return
                     }
                     if (roundDurationMs == null) {
-                        swipeAfterDetail = false
                         roundDurationMs = random.nextLong(120_000L, 300_001L)
                         started = clock()
                         RuntimeLog.normal("动态首页", "阅读开始", "ROUND_STARTED")
@@ -144,9 +142,8 @@ class DynamicBrowsingBusiness(
                         return
                     }
                     var targetPage = page
-                    var region = if (swipeAfterDetail || random.nextInt(100) < 70) dynamicHomeScrollRegion(page) else null
+                    var region = if (random.nextInt(100) < 70) dynamicHomeScrollRegion(page) else null
                     if (region == null) {
-                        if (swipeAfterDetail) return
                         owned = null
                         page.recycle()
                         val result = createDynamicDetailTransaction(service, gesture, ocr, currentChange = currentChange, awaitChange = awaitChange).execute()
@@ -154,9 +151,9 @@ class DynamicBrowsingBusiness(
                             roundDurationMs = null
                             return
                         }
-                        swipeAfterDetail = result.reason != "ENTRY_TARGET_UNAVAILABLE"
+                        if (result.reason != "ENTRY_TARGET_UNAVAILABLE") continue
 
-                        // Both a detail return and a no-content fallback use the current home root.
+                        // The original no-content fallback uses a fresh home root.
                         targetPage = service.rootInActiveWindow ?: return
                         owned = targetPage
                         if (homeCategory(targetPage) != "动态") return
@@ -171,7 +168,6 @@ class DynamicBrowsingBusiness(
                         roundDurationMs = null
                         return
                     }
-                    swipeAfterDetail = false
                 } finally { owned?.recycle() }
             }
         } catch (_: InterruptedException) {

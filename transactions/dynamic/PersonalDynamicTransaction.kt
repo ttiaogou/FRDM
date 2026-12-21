@@ -38,7 +38,7 @@ internal class PersonalFeed(
     val end: Boolean
 ) {
     companion object {
-        fun readConfirmed(surface: ProfileSurface, preferSwipe: Boolean, swipeRequired: Boolean): PersonalFeed? {
+        fun readConfirmed(surface: ProfileSurface, preferSwipe: Boolean): PersonalFeed? {
             val tree = surface.tree
             val pager = tree.find("pagertabcontent")?.singleOrNull {
                 it.kind == "ViewPager" && it.node.isVisibleToUser && it.node.bounds.valid()
@@ -62,7 +62,7 @@ internal class PersonalFeed(
                         return PersonalFeed(emptyList(), null, true)
                 }
                 val scroll = visible.maxByOrNull { it.width().toLong() * it.height() }
-                if (swipeRequired || preferSwipe && scroll != null) return PersonalFeed(emptyList(), scroll, false)
+                if (preferSwipe && scroll != null) return PersonalFeed(emptyList(), scroll, false)
                 val regions = tree.walk(listEntry) { it === listEntry }.drop(1).map { it.node }
                     .filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
                         dynamicContentRegions(row).mapNotNull { it.intersection(row.bounds) }
@@ -99,7 +99,6 @@ internal class PersonalDynamicTransaction(
 ) {
     private val time = ListActiveTime()
     private var readingDurationMs: Long? = null
-    private var swipeAfterDetail = false
 
     private fun interrupted() = Thread.currentThread().isInterrupted
 
@@ -189,11 +188,11 @@ internal class PersonalDynamicTransaction(
             readingDurationMs = personalListReadingTime(count)
             RuntimeLog.normal("个人动态", "阅读开始", "count=$count")
         }
-        val preferSwipe = swipeAfterDetail || random.nextInt(100) < 70
+        val preferSwipe = random.nextInt(100) < 70
         val (page, facts) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason)) }) { root ->
             PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
                 when (profileTabSelection(surface)) {
-                    true -> Triple(true, false, PersonalFeed.readConfirmed(surface, preferSwipe, swipeAfterDetail))
+                    true -> Triple(true, false, PersonalFeed.readConfirmed(surface, preferSwipe))
                     false -> if (!entering) Triple(false, true, null) else null
                     null -> null
                 }
@@ -249,13 +248,11 @@ internal class PersonalDynamicTransaction(
                             ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.UNKNOWN,
                         false, returned.reason))
                 }
-                swipeAfterDetail = true
                 return true
             }
             val region = scrollRegion ?: return false
             val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll")
             if (status == GestureStatus.COMPLETED) {
-                swipeAfterDetail = false
                 return true
             }
             val reason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
