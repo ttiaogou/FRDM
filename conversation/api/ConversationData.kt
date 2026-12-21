@@ -46,9 +46,9 @@ interface ConversationReplies {
     /** Preserve observed appended facts without declaring a cross-session identity match. */
     fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>)
 
-    fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>): ReplyTask
+    fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>, current: List<MessageEvidence>): Pair<ReplyTask, List<ContextMessage>>
 
-    fun taskContext(scope: ConversationScope, taskId: String, current: List<MessageEvidence>): List<ContextMessage>
+    fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage>
 
     fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask?
 
@@ -351,12 +351,12 @@ class ConversationData internal constructor(
         }
 
     /** Save the actual task and its selected message facts in one write. */
-    override fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>): ReplyTask =
+    override fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>, current: List<MessageEvidence>): Pair<ReplyTask, List<ContextMessage>> =
         synchronized(lock) {
             val at = now()
             val s = state(at)
             s.tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
-                ?.let { return@synchronized it }
+                ?.let { return@synchronized it to taskContext(scope, taskId) }
             val rows = evidence.filter {
                 it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
             }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
@@ -368,10 +368,12 @@ class ConversationData internal constructor(
             val nextHistory = History(scope, history?.firstRecordedAtMillis ?: at, history?.rows.orEmpty() + rows)
             persist(s.copy(tasks = s.tasks + task,
                 histories = s.histories.filterNot { it.scope == scope } + nextHistory))
-            task
+            val ids = request.replyTargets.mapTo(HashSet()) { it.messageId }
+            val observed = current.map { row -> rows.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
+            task to contextOf(history?.rows.orEmpty(), observed, ids)
         }
 
-    override fun taskContext(scope: ConversationScope, taskId: String, current: List<MessageEvidence>): List<ContextMessage> =
+    override fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage> =
         synchronized(lock) {
             val s = state(now())
             val task = find(s, scope, taskId)
@@ -380,14 +382,7 @@ class ConversationData internal constructor(
             val targets = history.filter { it.stableMessageId in ids }
             if (targets.size != ids.size) fail(DataError.INVALID_EVIDENCE)
             val past = history.takeWhile { it.stableMessageId !in ids }
-            // Only the original observation may supply adjacent current rows.
-            // A later observation is not proof of the saved target's identity.
-            val original = targets.firstOrNull()?.observationId
-            val rows = if (original != null && current.isNotEmpty() &&
-                current.all { it.observationId == original }) {
-                current.map { row -> targets.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
-            } else targets
-            contextOf(past, rows, ids)
+            contextOf(past, targets, ids)
         }
 
     override fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask? =

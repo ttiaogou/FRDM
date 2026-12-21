@@ -255,7 +255,7 @@ internal class MessageTransactionImpl(
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
                 if (existing == null || existing.state == TaskState.PENDING && !existing.safetyTerminal && existing.segments.isEmpty()) {
-                    if (existing == null) {
+                    val stored = if (existing == null) {
                         val selected = initial.replyRows.filter {
                             it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
                         }
@@ -264,11 +264,12 @@ internal class MessageTransactionImpl(
                             RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
                             return@execution MessageOutcome.RETRYABLE
                         }
-                        existing = data.enqueue(scope, taskId, selected)
-                    }
+                        val (created, observedContext) = data.enqueue(scope, taskId, selected, initial.rows)
+                        existing = created
+                        observedContext
+                    } else data.taskContext(scope, taskId)
                     val selectedTargets = checkNotNull(existing).request.replyTargets
                     val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
-                    val stored = data.taskContext(scope, taskId, initial.rows)
                     context = if (request.includeHistory) stored
                     else stored.filter { it.stableMessageId in ids }
                     replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
