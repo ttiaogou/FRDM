@@ -108,12 +108,11 @@ internal class MessageTransactionImpl(
 
 
     private class Frame(
-        val latest: LatestObservation,
+        val rows: List<MessageEvidence>,
         val observation: MessageObservation,
         val currentRange: List<MessageEvidence>?
     ) {
-        val rows get() = latest.rows
-        val replyRows get() = latest.replyRows
+        val replyRows get() = currentRange.orEmpty()
     }
 
     private fun active() = !Thread.currentThread().isInterrupted
@@ -186,18 +185,11 @@ internal class MessageTransactionImpl(
     private fun frame(
         observed: MessageObservation,
         requested: List<Int>?
-    ): Frame? {
+    ): Frame {
         val raw = bindObservation(observed.rows, UUID.randomUUID().toString(), System.currentTimeMillis())
         // OCR supplies content for the already selected native rows, not a new reply range.
         val currentRange = requested?.map(raw::get)
-        val evidence = data.reconcileLatest(scope, raw,
-            replyRowIndices = requested?.toSet())
-        if (evidence == null) {
-            RuntimeLog.fault("消息", "采集未完成", "FRAME_ALIGNMENT_REJECTED", service)
-            releaseRoot()
-            return null
-        }
-        return Frame(evidence, observed, currentRange)
+        return Frame(raw, observed, currentRange)
     }
 
     override fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo?): MessageOutcome {
@@ -237,7 +229,6 @@ internal class MessageTransactionImpl(
                 val requested = currentReplyRange(native.rows)
                 val observed = recognizeMessages(page, native, requested)
                 val initial = frame(observed, requested)
-                    ?: return@execution MessageOutcome.FAILED
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
                 // A proved empty/nontext current range is normal, not missing unread text.
                 if (existing == null &&

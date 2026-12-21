@@ -37,12 +37,6 @@ interface VisitRounds : ConversationVisits {
 
 /** Message transaction owns reply and receipt operations, not list traversal checkpoints. */
 interface ConversationReplies {
-    fun reconcileLatest(
-        scope: ConversationScope,
-        evidence: List<MessageEvidence>,
-        replyRowIndices: Set<Int>?
-    ): LatestObservation?
-
     /** Preserve observed appended facts without declaring a cross-session identity match. */
     fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>)
 
@@ -290,25 +284,6 @@ class ConversationData internal constructor(
         ))
         true
     }
-
-    /** Sole message intake. Match only within the verified latest conversation;
-     * caller supplies observed rows, never permanent message IDs or guessed time order. */
-    override fun reconcileLatest(
-        scope: ConversationScope,
-        evidence: List<MessageEvidence>,
-        replyRowIndices: Set<Int>?
-    ): LatestObservation? =
-        synchronized(lock) {
-            if (evidence.size > MAX_MESSAGES) fail(DataError.CAPACITY)
-            if (evidence.map { it.observationId }.distinct().size > 1 ||
-                evidence.map { it.rowIndex }.distinct().size != evidence.size
-            ) fail(DataError.INVALID_EVIDENCE)
-            if (evidence.any { it.stableMessageId != null })
-                return@synchronized null
-            val current = evidence.sortedBy { it.rowIndex }
-            val requested = current.filter { it.rowIndex in replyRowIndices.orEmpty() }
-            LatestObservation(current, requested)
-        }
 
     // Appended observations have actual row facts, but not an independently proven historical identity.
     override fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>) = synchronized(lock) {
