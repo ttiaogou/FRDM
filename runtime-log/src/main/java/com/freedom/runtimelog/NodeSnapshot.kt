@@ -21,22 +21,26 @@ internal class NodeSnapshot(
             val nodes = JSONArray()
             val pending = java.util.ArrayDeque<Pair<AccessibilityNodeInfo, String>>()
             pending.add(AccessibilityNodeInfo.obtain(root) to "0")
+            val bounds = Rect()
             var missing = 0
             try {
                 while (pending.isNotEmpty()) {
                     val (node, path) = pending.removeLast()
                     try {
-                        val bounds = Rect()
                         node.getBoundsInScreen(bounds)
+                        val password = node.isPassword
+                        val childCount = node.childCount
+                        val actions = JSONArray()
+                        for (action in node.actionList) actions.put(action.id)
                         nodes.put(JSONObject()
                             .put("path", path)
                             .put("packageName", node.packageName?.toString() ?: JSONObject.NULL)
                             .put("className", node.className?.toString() ?: JSONObject.NULL)
                             .put("viewIdResourceName", node.viewIdResourceName ?: JSONObject.NULL)
-                            .put("text", if (node.isPassword) JSONObject.NULL else node.text?.toString() ?: JSONObject.NULL)
-                            .put("contentDescription", if (node.isPassword) JSONObject.NULL else node.contentDescription?.toString() ?: JSONObject.NULL)
-                            .put("password", node.isPassword)
-                            .put("boundsInScreen", JSONArray(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom)))
+                            .put("text", if (password) JSONObject.NULL else node.text?.toString() ?: JSONObject.NULL)
+                            .put("contentDescription", if (password) JSONObject.NULL else node.contentDescription?.toString() ?: JSONObject.NULL)
+                            .put("password", password)
+                            .put("boundsInScreen", JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom))
                             .put("clickable", node.isClickable)
                             .put("longClickable", node.isLongClickable)
                             .put("scrollable", node.isScrollable)
@@ -48,9 +52,9 @@ internal class NodeSnapshot(
                             .put("selected", node.isSelected)
                             .put("checkable", node.isCheckable)
                             .put("checked", node.isChecked)
-                            .put("actions", JSONArray(node.actionList.map { it.id }))
-                            .put("childCount", node.childCount))
-                        for (i in node.childCount - 1 downTo 0) {
+                            .put("actions", actions)
+                            .put("childCount", childCount))
+                        for (i in childCount - 1 downTo 0) {
                             val child = node.getChild(i)
                             if (child == null) missing++ else pending.add(child to "$path/$i")
                         }
