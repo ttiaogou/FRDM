@@ -74,18 +74,18 @@ internal object DynamicReadingPage {
             // Stop on the second match (ambiguity); inspect list rows only after identity.
             fun header(n: AccessibilityNodeInfo): Boolean {
                 if (!n.kind("ViewGroup")) return false
-                val children = n.children()
+                val children = n.childSlots()
                 return children.firstOrNull()?.kind("ImageView") == true &&
-                    children.drop(1).any { it.kind("FrameLayout") } &&
-                    children.drop(1).any { it.kind("ViewGroup") }
+                    children.drop(1).any { it?.kind("FrameLayout") == true } &&
+                    children.drop(1).any { it?.kind("ViewGroup") == true }
             }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
             var matchedScreen: AccessibilityNodeInfo? = null
             for (container in root.walk { !it.kind("RecyclerView") }) {
                 if (!container.kind("FrameLayout")) continue
-                val children = container.children()
+                val children = container.childSlots().filterNotNull()
                 val listHolders = children.filter { it.kind("ViewGroup") }.map { holder ->
-                    holder to holder.children().filter { it.kind("RecyclerView") }
+                    holder to holder.childSlots().filterNotNull().filter { it.kind("RecyclerView") }
                 }.filter { it.second.isNotEmpty() }
                 if (listHolders.isEmpty()) continue
                 for (holder in children) {
@@ -100,7 +100,7 @@ internal object DynamicReadingPage {
             val (header, holder, list) = match ?: return null
             if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, child(header, 0).safe(w), null)
             val screen = matchedScreen ?: return null
-            val outside = screen.children().filter { it != holder && it.children().none { child -> child == list } }
+            val outside = screen.childSlots().filterNotNull().filter { it != holder && it.childSlots().none { child -> child == list } }
                 .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             // End markers, post counts and text consume this list.
             // The surrounding header's unrelated text is not part of that proof.
@@ -121,20 +121,20 @@ internal object DynamicReadingPage {
             val post = listNodes.asSequence().drop(1).firstOrNull { n ->
                 try {
                 if (!n.kind("ViewGroup") || n.childCount < 3) false
-                else n.children().let { parts ->
-                    parts[0].kind("ViewGroup") && parts[1].kind("View") &&
-                        parts[2].kind("ViewGroup") &&
-                        parts[0].children().any { it.kind("View") || it.kind("ViewGroup") }
+                else n.childSlots().let { parts ->
+                    parts[0]?.kind("ViewGroup") == true && parts[1]?.kind("View") == true &&
+                        parts[2]?.kind("ViewGroup") == true &&
+                        parts[0]?.childSlots()?.any { it?.kind("View") == true || it?.kind("ViewGroup") == true } == true
                 }
                 } catch (_: NodeUnavailable) { false }
             }
             val content = try { post?.let { child(it, 0) } } catch (_: NodeUnavailable) { null }
             val body = try {
-                val bodyNodes = content?.children()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
+                val bodyNodes = content?.childSlots()?.filterNotNull()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
                 textSamples(bodyNodes, readingArea, outside)
             } catch (_: NodeUnavailable) { emptyList() }
             val imageCount = try { content?.walk()?.count { n ->
-                n.kind("FrameLayout") && n.isClickable && n.children().any { it.kind("ImageView") }
+                n.kind("FrameLayout") && n.isClickable && n.childSlots().any { it?.kind("ImageView") == true }
             } } catch (_: NodeUnavailable) { null }
             // First interaction branch is the like counter in the observed post row.
             val likes = try { post?.let { child(it, 2) }?.let { child(it, 0) }?.let { child(it, 0) }
@@ -143,13 +143,13 @@ internal object DynamicReadingPage {
             val commentBodies = relevant.flatMap { row ->
                 try {
                 if (!row.kind("FrameLayout") || row.childCount < 3) emptyList()
-                else row.children().let { parts ->
-                    if (!parts[0].kind("FrameLayout") || !parts[1].kind("ViewGroup") ||
-                        !parts[2].kind("ViewGroup")) emptyList()
-                    else parts[1].children().let { children ->
-                        if (children.size >= 3 && children.first().kind("ViewGroup") &&
-                            children.last().kind("ViewGroup"))
-                            listOf(children[1]).filter { it.kind("View") || it.kind("TextView") }
+                else row.childSlots().let { parts ->
+                    if (parts[0]?.kind("FrameLayout") != true || parts[1]?.kind("ViewGroup") != true ||
+                        parts[2]?.kind("ViewGroup") != true) emptyList()
+                    else parts[1]!!.childSlots().let { children ->
+                        if (children.size >= 3 && children.first()?.kind("ViewGroup") == true &&
+                            children.last()?.kind("ViewGroup") == true)
+                            listOfNotNull(children[1]).filter { it.kind("View") || it.kind("TextView") }
                         else emptyList()
                     }
                 }
@@ -181,10 +181,13 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
         if (node.packageName?.toString() != root.packageName?.toString() || node.windowId != root.windowId) throw NodeUnavailable()
         return node
     }
-    fun child(parent: AccessibilityNodeInfo, index: Int) = own(parent.getChild(index) ?: throw NodeUnavailable())
+    fun childOrNull(parent: AccessibilityNodeInfo, index: Int) = parent.getChild(index)?.let(::own)
+    fun child(parent: AccessibilityNodeInfo, index: Int) = childOrNull(parent, index) ?: throw NodeUnavailable()
+    // Preserve native indices even when an individual child is unavailable.
+    fun AccessibilityNodeInfo.childSlots() = (0 until childCount).map { childOrNull(this, it) }
     fun AccessibilityNodeInfo.children() = (0 until childCount).map { child(this, it) }
     fun AccessibilityNodeInfo.walk(descend: (AccessibilityNodeInfo) -> Boolean = { true }) =
-        walkNodes(this, { it }, descend, { it.childCount }, child = ::child)
+        walkNodes(this, { it }, descend, { it.childCount }, child = ::childOrNull)
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
         val fullId = "$MOMO:id/$id"
         val found = scope.findAccessibilityNodeInfosByViewId(fullId)
