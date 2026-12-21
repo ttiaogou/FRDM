@@ -4,6 +4,7 @@ import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result
 import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result.Status
 
 import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.overlappingControls
@@ -16,17 +17,13 @@ import com.freedom.runtimelog.RuntimeLog
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
-import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.MOMO
-import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.visibleRegion
-import com.freedom.transactions.page.id
-import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.gesture.api.*
 import com.freedom.reading.Richness
@@ -37,23 +34,20 @@ import kotlin.random.Random
 /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
 @Suppress("DEPRECATION")
 private fun dynamicEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
-    val window = activeBounds(page) ?: return emptyList()
     val tree = PageTree.read(page) ?: return emptyList()
-    val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     var selected: List<Rect>? = null
     var count = 0
     return try {
-        val nodes = walkNodes(page, { it }, { !it.protectedText() && it.isVisibleToUser },
-            { it.childCount }) { parent, index ->
-            (parent.getChild(index) ?: throw NodeUnavailable()).also {
-                owned.add(it)
-                if (it.packageName?.toString() != MOMO || it.windowId != page.windowId) throw NodeUnavailable()
-            }
-        }
-        for (node in nodes) {
+        val pager = (tree.find("pagertabcontent") ?: return emptyList()).singleOrNull {
+            it.kind == "ViewPager" && it.node.visibleRegion()
+        } ?: return null
+        val list = tree.walk(pager) { it.node.isVisibleToUser && !it.node.kind("RecyclerView") }.singleOrNull {
+            it.kind == "RecyclerView" && it.node.visibleRegion() && it.node.bounds.intersection(pager.node.bounds) != null
+        } ?: return null
+        for (entry in tree.walk(list) { it === list }.drop(1)) {
+            val node = entry.node
             if (!node.kind("FrameLayout") || !node.usable() || node.protectedText()) continue
-            val parents = tree.ancestry(node) ?: return emptyList()
-            val viewport = parents.fold(node.bounds.intersection(window)) { region, parent ->
+            val viewport = entry.parents.fold(node.bounds.intersection(tree.window)) { region, parent ->
                 region?.intersection(parent.bounds)
             } ?: continue
             val regions = dynamicContentRegions(node).mapNotNull { it.intersection(viewport) }
@@ -66,7 +60,7 @@ private fun dynamicEntryRegions(page: AccessibilityNodeInfo, random: Random): Li
         }
         selected
     } catch (_: NodeUnavailable) { emptyList() }
-    finally { tree.close(); owned.forEach { if (it !== page) it.recycle() } }
+    finally { tree.close() }
 }
 
 /** Actual content controls of one dynamic card; shared by home and personal dynamic entry. */
@@ -106,17 +100,23 @@ internal fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
             }
         } ?: return emptyList()
         if (!body.kind("ViewGroup") || !body.usable()) return emptyList()
-        val direct = body.children()
-        val targets = body.nodes().filter { n ->
-            n !== body && n.usable() && n.isClickable && !n.isEditable && !n.isPassword &&
-                ((n in direct && (n.kind("View") || n.kind("TextView"))) ||
-                    ((n.kind("FrameLayout") || n.kind("ViewGroup")) &&
-                        n.children().any { it.kind("ImageView") || it.kind("TextureView") || it.kind("SurfaceView") }))
-        }.toList()
+        val content = walkNodes(Entry(body, emptyList()), { it.node }, { true }, { it.node.childCount }) { parent, index ->
+            Entry(child(parent.node, index), parent.parents + parent.node)
+        }.drop(1).toList()
+        val targets = content.filter { entry ->
+            val node = entry.node
+            node.usable() && node.isClickable && !node.isEditable && !node.isPassword &&
+                ((entry.parents.lastOrNull() == body && (entry.kind == "View" || entry.kind == "TextView")) ||
+                    ((entry.kind == "FrameLayout" || entry.kind == "ViewGroup") &&
+                        content.any { it.childOf(entry) && (it.kind == "ImageView" || it.kind == "TextureView" || it.kind == "SurfaceView") }))
+        }
         targets.flatMap { target ->
-            val region = target.bounds.intersection(body.bounds) ?: return@flatMap emptyList()
-            val blocked = target.nodes().drop(1).filter { it.visibleRegion() && it.interactionControl() && it !in targets }
-            blocked.fold(listOf(region)) { areas, node -> areas.flatMap { it.subtract(node.bounds) } }
+            val region = target.node.bounds.intersection(body.bounds) ?: return@flatMap emptyList()
+            val blocked = content.asSequence().filter { entry ->
+                entry.below(target) && entry.node.visibleRegion() && entry.node.interactionControl() &&
+                    targets.none { it.node == entry.node }
+            }
+            blocked.fold(listOf(region)) { areas, entry -> areas.flatMap { it.subtract(entry.node.bounds) } }
         }
     } catch (_: NodeUnavailable) { emptyList() }
     finally { owned.forEach { if (it !== row) it.recycle() } }
