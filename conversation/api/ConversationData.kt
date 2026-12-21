@@ -401,7 +401,10 @@ class ConversationData internal constructor(
                         // Accept current facts even when a durable task association is ambiguous.
                         // No new IDs, pending obligations or send baseline may be invented.
                         saveUnbound(s, scope, current, at)
-                        return@synchronized LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty())
+                        return@synchronized LatestObservation(
+                            current, lazy { contextOf(emptyList(), current, emptySet()) },
+                            history.isNotEmpty(), replyRows = requested
+                        )
                     }
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
