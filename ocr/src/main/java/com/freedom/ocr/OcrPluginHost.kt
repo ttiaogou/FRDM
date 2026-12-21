@@ -188,20 +188,13 @@ internal class OcrPluginHost(
     fun installedVersionCode(packageName: String): Long? =
         if (isFreedomOcrPackage(packageName)) readOcrPackageRevision(appContext, packageName)?.versionCode else null
 
-    /** Recheck the live installation before reusing or publishing a previously verified Binder. */
+    /** Reuse a verified Binder while its installation and connection remain current. */
     internal fun cachedBindingFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? =
-        installationFailure(plugin) ?: if (!plugin.isConnectionCurrent()) OcrPluginFailureKind.BINDER_DIED else null
-
-    private fun installationFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? {
-        val currentService = try {
-            queryOcrService()
-        } catch (failure: Exception) {
-            return failure.toOcrPluginFailureKind()
-        } ?: return OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
-        serviceIneligibility(currentService)?.let { return it.kind }
-        if (!plugin.isInstallationCurrent()) return OcrPluginFailureKind.BIND_REJECTED
-        return null
-    }
+        when {
+            !plugin.isInstallationCurrent() -> OcrPluginFailureKind.BIND_REJECTED
+            !plugin.isConnectionCurrent() -> OcrPluginFailureKind.BINDER_DIED
+            else -> null
+        }
 
     /** Wait only on the current registration, then verify the new proxy before publication. */
     internal fun awaitVerifiedReconnect(
@@ -577,9 +570,6 @@ internal class OcrPluginBinding(
         val component = ComponentName(serviceInfo.packageName, serviceInfo.name)
         packageRevision = readOcrPackageRevision(appContext, component.packageName)
             ?: throw OcrPluginException("OCR 插件 APK 安装信息暂不可读", failureKind = OcrPluginFailureKind.BIND_REJECTED)
-        if (!hasTrustedOcrSignature(appContext, component.packageName)) {
-            throw OcrPluginUnavailableException("OCR 插件发布者签名未验证", OcrPluginFailureKind.PERMISSION_DENIED)
-        }
         connection = object : ServiceConnection {
             override fun onServiceConnected(
                 name: ComponentName?,
