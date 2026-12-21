@@ -399,6 +399,16 @@ class ConversationData internal constructor(
                             prefix.size != fresh || !prefix.zip(current.take(fresh)).all { (a, b) -> exact(a, b) }
                         }
             }
+            // Preserve observed facts without assigning an unproved message identity.
+            fun saveUnbound(rows: List<MessageEvidence>) {
+                val keys = rows.mapTo(HashSet()) { it.observationId to it.rowIndex }
+                val retained = history.filterNot { it.stableMessageId == null && (it.observationId to it.rowIndex) in keys }
+                val chainStart = saved?.latestChainStart
+                val split = chainStart?.let { id -> retained.indexOfFirst { it.stableMessageId == id } } ?: retained.size
+                val next = History(scope, saved?.firstRecordedAtMillis ?: at,
+                    retained.take(split) + rows + retained.drop(split), chainStart, pending)
+                persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
+            }
             val mapped = when {
                 overlap != null -> {
                     val (old, fresh, count) = overlap
@@ -423,12 +433,15 @@ class ConversationData internal constructor(
                     if (conflict >= rangeStart || detached.isEmpty()) {
                         // Accept current facts even when a durable task association is ambiguous.
                         // No new IDs, pending obligations or send baseline may be invented.
+                        saveUnbound(current)
                         return@synchronized project { LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty()) }
                     }
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
-                else -> return@synchronized if (replyRequested)
-                    project { LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty()) } else null
+                else -> {
+                    saveUnbound(current)
+                    return@synchronized project { LatestObservation(current, lazy { contextOf(emptyList(), current, emptySet()) }, history.isNotEmpty()) }
+                }
             }
             val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
             else emptyList()
@@ -475,10 +488,14 @@ class ConversationData internal constructor(
                         a.projectionCoverage == b.projectionCoverage &&
                         a.quality == b.quality
                 }
-            if (!unchanged || pendingIds != saved?.pendingReplyIds.orEmpty()) {
+            val mappedIndices = mapped.mapTo(HashSet()) { it.rowIndex }
+            val unbound = current.filterNot { it.rowIndex in mappedIndices }
+            if (!unchanged || unbound.isNotEmpty() || pendingIds != saved?.pendingReplyIds.orEmpty()) {
                 // Preserve disconnected historical records, but never include them in the model context.
                 val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
-                val rows = history.filterNot { it.stableMessageId in linkedIds } + linked
+                val observedKeys = current.mapTo(HashSet()) { it.observationId to it.rowIndex }
+                val rows = history.filterNot { it.stableMessageId in linkedIds ||
+                    it.stableMessageId == null && (it.observationId to it.rowIndex) in observedKeys } + unbound + linked
                 val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId, pendingIds)
                 persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
             }
