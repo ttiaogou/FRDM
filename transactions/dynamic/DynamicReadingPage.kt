@@ -103,9 +103,9 @@ internal object DynamicReadingPage {
                 .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             // End markers, post counts and text consume this list.
             // The surrounding header's unrelated text is not part of that proof.
-            val listNodes = list.walk().toList()
+            val listNodes = if (facts) list.walk().toList() else emptyList()
             val relevant = listNodes.filter { it.visibleRegion() }
-            val terminal = relevant.firstOrNull { it.label() in setOf("没有更多评论了", "暂无评论", "相似动态") }
+            val terminal = (if (facts) relevant.asSequence() else list.walk().filter { it.visibleRegion() }).firstOrNull { it.label() in setOf("没有更多评论了", "暂无评论", "相似动态") }
             val limit = terminal?.bounds?.top ?: list.bounds.bottom
             val readingArea = list.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.let {
                 Rect(it.left, maxOf(it.top, holder.takeIf { h -> h.visibleRegion() }?.bounds?.bottom ?: it.top),
