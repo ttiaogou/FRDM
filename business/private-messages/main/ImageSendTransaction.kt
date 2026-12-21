@@ -220,8 +220,7 @@ internal class ImageSendTransaction(
             gestureTool.submitAndAwait(request, GestureRequestGuard { actual, trajectory, segment, dispatch ->
                 val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
                 if (actual !== request || segment != 0 || !active() || area.isEmpty ||
-                    gestureTool.coordinates() != coordinates || outsideRegion() != target ||
-                    !target.contains(area)) false
+                    outsideRegion()?.contains(area) != true) false
                 else dispatch { }
             }, 8_000L)
         } finally {
