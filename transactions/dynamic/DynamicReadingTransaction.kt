@@ -183,7 +183,7 @@ internal class DynamicReadingTransaction(
                 try {
                     if (page.packageName?.toString() != MOMO) return detailScopeLeft(false)
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null,
-                        returnOnly = facts != null && completed >= planned)
+                        returnOnly = facts != null && (completed >= planned || clock() >= deadline))
                         ?: return failed("DETAIL_SURFACE_UNCONFIRMED")
                     if (entered == null) {
                         entered = surface.kind
@@ -208,7 +208,7 @@ internal class DynamicReadingTransaction(
                         RuntimeLog.normal("动态详情", "阅读计划", "kind=$entered; budgetMs=${deadline - started}; planned=$planned")
                         val maximum = DynamicText.maximumCounts(surface.body, surface.comments, native)
                         val upper = ReadingPolicy.assess(content.copy(bodyCharacters = maximum.first, commentCharacters = maximum.second))
-                        if (richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH) {
+                        if (surface.viewport != null && richness.tier == Richness.RICH && upper.tier == Richness.VERY_RICH) {
                             val counts = text.captureCounts(service, page, surface.body, surface.comments, native, deadline, clock) {
                                 val actual = DynamicReadingPage.read(it, surface.kind)
                                 actual != null && actual.kind == surface.kind && actual.position == surface.position &&
@@ -229,17 +229,18 @@ internal class DynamicReadingTransaction(
                     if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
                     val actualNow = clock()
                     val remaining = minOf(interval - (actualNow - since), deadline - actualNow)
-                    if (surface.kind != ReadingKind.VIDEO && remaining > 0L) {
+                    val readingEnded = actualNow >= deadline || (completed < planned && surface.viewport == null)
+                    if (surface.kind != ReadingKind.VIDEO && !readingEnded && remaining > 0L) {
                         RuntimeLog.normal("动态详情", "阅读停留", "kind=$entered; completed=$completed; planned=$planned; elapsedMs=${actualNow - started}; remainingMs=$remaining")
                         release()
                         navigationPause(remaining)
                         continue
                     }
-                    if (surface.kind == ReadingKind.VIDEO || surface.bottom || completed >= planned) {
+                    if (surface.kind == ReadingKind.VIDEO || surface.bottom || completed >= planned || readingEnded) {
                         val close = surface.close
                         if (close == null) return failed("RETURN_CONTROL_UNAVAILABLE")
                         if (surface.kind != ReadingKind.VIDEO)
-                            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${if (completed >= planned) "NOT_READ" else surface.bottom.toString()}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
+                            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${if (completed >= planned || actualNow >= deadline) "NOT_READ" else surface.bottom.toString()}; reason=${when { actualNow >= deadline -> "BUDGET_ENDED"; surface.bottom -> "BOTTOM"; completed >= planned -> "PLAN_COMPLETED"; else -> "VIEWPORT_UNAVAILABLE" }}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         val status = gestureTool.tap(service, page, close)
                         if (status != GestureStatus.COMPLETED)
@@ -247,8 +248,7 @@ internal class DynamicReadingTransaction(
                         RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
                         return Result(Status.COMPLETED, true)
                     }
-                    val viewport = surface.viewport
-                    if (viewport == null) return failed("READING_VIEWPORT_UNAVAILABLE")
+                    val viewport = checkNotNull(surface.viewport)
                     since = clock()
                     interval = (deadline - since).coerceAtLeast(0L) / (planned - completed)
                     val status = gestureTool.swipeUp(service, page, viewport, "dynamic-vertical")
