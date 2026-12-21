@@ -79,18 +79,6 @@ internal object DynamicReadingPage {
                     children.drop(1).any { it?.kind("FrameLayout") == true } &&
                     children.drop(1).any { it?.kind("ViewGroup") == true }
             }
-            // Once ordinary detail has been entered, returning consumes only its
-            // existing header structure, not the reading list or its contents.
-            if (entered == ReadingKind.ORDINARY && returnOnly) {
-                val headers = root.walk { !it.kind("RecyclerView") }.filter(::header).filter { candidate ->
-                    val ancestors = path(candidate).dropLast(1)
-                    ancestors.size >= 2 && ancestors.last().kind("FrameLayout") &&
-                        ancestors.dropLast(1).any { it.kind("FrameLayout") }
-                }
-                val target = headers.singleOrNull() ?: return null
-                val close = try { childOrNull(target, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
-                return ReadingSurface(ReadingKind.ORDINARY, close, null)
-            }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
             var matchedScreen: AccessibilityNodeInfo? = null
             for (container in root.walk { !it.kind("RecyclerView") }) {
@@ -111,6 +99,7 @@ internal object DynamicReadingPage {
             }
             val (header, holder, list) = match ?: return null
             val close = try { childOrNull(header, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
+            if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, close, null)
             val screen = matchedScreen ?: return null
             // Unavailable reading geometry cannot invalidate the recognized detail.
             val outside = try {
