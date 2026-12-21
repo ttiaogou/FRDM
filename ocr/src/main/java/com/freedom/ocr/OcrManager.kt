@@ -615,9 +615,6 @@ private fun recognizeOwned(
                 requireCurrentRead()
                 val lines = result.mapNotNull(::toLineResult)
                 requireCurrentRead()
-                host.cachedBindingFailure(plugin)?.let { failure ->
-                    throw OcrPluginException("OCR 插件在结果发布前已失效", failureKind = failure)
-                }
                 val resultAccepted = synchronized(activeRequestLock) {
                     !cancellation.isCancelled && activeRequestGeneration == requestGeneration &&
                         activeRequestId == requestId && SystemClock.elapsedRealtime() < hostDeadlineElapsedMs &&
