@@ -307,11 +307,10 @@ class ConversationData internal constructor(
                 it.state == TaskState.COMPLETED || it.safetyTerminal || it.state == TaskState.INTERCEPTED
             }
         } else true
-        val keepVisit = visit != null && !taskCompleted
-        if (old == next && keepVisit) return@synchronized true
+        if (visit != null && !taskCompleted) return@synchronized false
         persist(s.copy(
             rounds = s.rounds.filterNot { it.sameScope(scope) } + listOfNotNull(next),
-            visits = if (visit == null || keepVisit) s.visits else s.visits.filterNot { it === visit }
+            visits = if (visit == null) s.visits else s.visits.filterNot { it === visit }
         ))
         true
     }
