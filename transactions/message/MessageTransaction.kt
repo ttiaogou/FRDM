@@ -300,53 +300,47 @@ internal class MessageTransactionImpl(
                     RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
                     return@execution MessageOutcome.CANCELLED
                 }
-                val segments: List<ReplySegment>
                 if (task.segments.isNotEmpty()) {
-                    segments = task.segments.filter { it.state == SegmentState.PREPARED }
-                    if (segments.isEmpty() || segments.any { it.originalText == null }) {
-                        RuntimeLog.fault("消息", "草稿恢复", "NO_RECOVERABLE_DRAFT", service)
-                        return@execution MessageOutcome.RETRYABLE
-                    }
-                    RuntimeLog.normal("消息", "草稿恢复", "SAVED_DRAFT; READY_FOR_INPUT")
-                } else {
-                    // Generation consumes only detached conversation context.
-                    releaseRoot()
-                    val aiRequest = AiRequest(
-                        context.map {
-                            AiMessage(
-                                if (it.direction ==
-                                    Direction.INCOMING
-                                ) AiRole.USER else AiRole.ASSISTANT,
-                                it.text, it.precedingText
-                            )
-                        }, replyTargetIndices
-                    )
-                    val decision = ai.generate(aiRequest)
-                    if (decision is AiResult.Failure) {
-                        if (decision.code == AiError.SAFETY_BLOCKED) {
-                            val inputRejected = decision.blockedTargetIndices.isNotEmpty()
-                            val rejected = if (inputRejected) context.indices
-                                .filter { it in decision.blockedTargetIndices }
-                                .map { checkNotNull(context[it].stableMessageId) }
-                            else task.request.replyTargets.map { it.messageId }
-                            data.rejectGeneration(scope, taskId,
-                                if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
-                                else ReplyTask.Generation.SAFETY_REJECTED, rejected)
-                            RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
-                            return@execution MessageOutcome.NO_REPLY
-                        }
-                        if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
-                        else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
-                        return@execution (if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
-                    }
-                    decision as AiResult.Decision
-                    if (decision.localFallback) RuntimeLog.faultAsync("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
-                    else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
-                    val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
-                        else ReplyTask.Generation.REMOTE
-                    val draft = decision.draft.lines().map(String::trim).filter(String::isNotEmpty)
-                    segments = data.prepare(scope, taskId, draft, generation = generation).segments
+                    RuntimeLog.normal("消息", "任务状态", "HISTORICAL_DRAFT_NOT_REPLAYED")
+                    return@execution MessageOutcome.RETRYABLE
                 }
+                // Generation consumes only detached conversation context.
+                releaseRoot()
+                val aiRequest = AiRequest(
+                    context.map {
+                        AiMessage(
+                            if (it.direction ==
+                                Direction.INCOMING
+                            ) AiRole.USER else AiRole.ASSISTANT,
+                            it.text, it.precedingText
+                        )
+                    }, replyTargetIndices
+                )
+                val decision = ai.generate(aiRequest)
+                if (decision is AiResult.Failure) {
+                    if (decision.code == AiError.SAFETY_BLOCKED) {
+                        val inputRejected = decision.blockedTargetIndices.isNotEmpty()
+                        val rejected = if (inputRejected) context.indices
+                            .filter { it in decision.blockedTargetIndices }
+                            .map { checkNotNull(context[it].stableMessageId) }
+                        else task.request.replyTargets.map { it.messageId }
+                        data.rejectGeneration(scope, taskId,
+                            if (inputRejected) ReplyTask.Generation.INPUT_REJECTED
+                            else ReplyTask.Generation.SAFETY_REJECTED, rejected)
+                        RuntimeLog.normal("AI", "生成结果", "SAFETY_BLOCKED; attempts=${decision.attempts}")
+                        return@execution MessageOutcome.NO_REPLY
+                    }
+                    if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
+                    else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
+                    return@execution (if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
+                }
+                decision as AiResult.Decision
+                if (decision.localFallback) RuntimeLog.faultAsync("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
+                else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
+                val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
+                    else ReplyTask.Generation.REMOTE
+                val draft = decision.draft.lines().map(String::trim).filter(String::isNotEmpty)
+                val segments = data.prepare(scope, taskId, draft, generation = generation).segments
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)

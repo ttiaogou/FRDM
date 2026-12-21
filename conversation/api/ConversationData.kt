@@ -242,12 +242,11 @@ class ConversationData internal constructor(
                 if (closed != s) persist(closed)
                 return@synchronized closed.visits.none { it.sameKey(old) }
             }
-            // A missing list locator is not proof that a write-ahead send
-            // or an admitted saved draft has ceased to belong to this visit.
+            // An unresolved physical send retains its existing protection.
             val task = scope?.let { actualScope -> s.tasks.singleOrNull {
                 it.request.scope == actualScope && it.request.taskId == (old.replyTaskId ?: old.taskId)
             } }
-            if (task != null && (task.state == TaskState.SEND_UNKNOWN || recoverableDraft(task)))
+            if (task != null && (task.state == TaskState.SEND_UNKNOWN))
                 return@synchronized false
             if (pendingFor(s, old)) return@synchronized completed
             persist(s.copy(visits = s.visits.filterNot { it === old }))
