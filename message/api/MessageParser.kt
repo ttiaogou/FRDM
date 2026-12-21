@@ -152,8 +152,8 @@ object MessageParser {
     /** Source bounds describe the supplied bitmap in screen coordinates. */
     fun complete(
         native: MessageObservation, candidates: List<MessageRow>, image: Bitmap?, sourceBounds: Rect,
-        ocr: OcrRecognition
-    ): MessageObservation = MessageVisualOcr.complete(native, candidates, image, sourceBounds, ocr)
+        ocr: OcrRecognition, precedingTextBefore: Int?
+    ): MessageObservation = MessageVisualOcr.complete(native, candidates, image, sourceBounds, ocr, precedingTextBefore)
 
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
     fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean): ImageStatus =

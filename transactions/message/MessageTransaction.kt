@@ -168,7 +168,8 @@ internal class MessageTransactionImpl(
         }
         if (candidates.isEmpty()) return native
         fun complete(image: Bitmap?, source: Rect) =
-            MessageParser.complete(native, candidates, image, source, ocr)
+            MessageParser.complete(native, candidates, image, source, ocr,
+                precedingTextBefore = first.takeUnless { hasPriorEvidence })
         val window = page.window ?: return complete(null, Rect())
         val windowBounds = try { Rect().also { window.getBoundsInScreen(it) } }
         finally { window.recycle() }

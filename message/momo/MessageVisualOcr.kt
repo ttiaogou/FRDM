@@ -24,17 +24,22 @@ internal object MessageVisualOcr {
         candidates: List<MessageRow>,
         image: Bitmap?,
         sourceBounds: Rect,
-        ocr: OcrRecognition
+        ocr: OcrRecognition,
+        precedingTextBefore: Int?
     ): MessageObservation {
         if (image == null)
             return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         run {
             val completed = ArrayList<MessageRow>()
-            // Recognize the most recent message rows first and preserve original row order.
-            for (row in native.rows.asReversed()) {
+            // In a first contact, older text is needed only until the nearest readable predecessor.
+            // The caller supplies that boundary; this loop only consumes actual text results.
+            var precedingFound = false
+            for (index in native.rows.indices.reversed()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val row = native.rows[index]
+                val preceding = precedingTextBefore != null && index < precedingTextBefore
                 val area = row.ocrRegion
-                if (row !in candidates || area == null) {
+                if (row !in candidates || area == null || preceding && precedingFound) {
                     completed += row;
                     continue
                 }
@@ -75,7 +80,10 @@ internal object MessageVisualOcr {
                 } finally {
                     if (crop !== image) crop.recycle()
                 }
-                completed += update(row, projection)
+                val resolved = update(row, projection)
+                completed += resolved
+                if (preceding && resolved.direction != MessageDirection.UNKNOWN &&
+                    !resolved.textProjection.isNullOrBlank()) precedingFound = true
             }
             completed.reverse()
             val allResolved = completed.none {
