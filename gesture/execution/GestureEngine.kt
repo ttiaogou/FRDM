@@ -163,8 +163,8 @@ internal class GestureEngine(
         entry: Entry,
         command: GestureCommand
     ) {
-        if (!current(entry) || !validator.coordinatesCurrent(command)) {
-            finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_or_stale_coordinates")
+        if (!current(entry)) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
             return
         }
         val trajectoryBounds = command.gesture.trajectoryBounds()
@@ -242,7 +242,8 @@ internal class GestureEngine(
                     }
                 }
             }
-            GestureSubmission.DEFERRED_NOT_READY -> finish(entry, GestureStatus.NOT_DISPATCHED, "platform_guard_denied")
+            GestureSubmission.DEFERRED_NOT_READY -> finish(entry, GestureStatus.NOT_DISPATCHED,
+                if (synchronized(lock) { entry.attempted }) "platform_dispatch_refused" else "platform_not_dispatched")
             // If the platform call was attempted but no trustworthy receipt exists, do not
             // unblock a later command on speculation. A late platform callback can drain it.
             GestureSubmission.REJECTED -> unknown(entry, "platform_rejected_or_unknown")
