@@ -99,11 +99,12 @@ internal object DynamicReadingPage {
                 return ReadingSurface(ReadingKind.ORDINARY, close, null)
             }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
-            var matchedScreen: AccessibilityNodeInfo? = null
+            var matchedScreenChildren: List<AccessibilityNodeInfo?>? = null
             var matchedListHolder: AccessibilityNodeInfo? = null
             for (container in root.walk { !it.kind("RecyclerView") }) {
                 if (!container.kind("FrameLayout")) continue
-                val children = container.childSlots().filterNotNull()
+                val slots = container.childSlots()
+                val children = slots.filterNotNull()
                 val listHolders = children.filter { it.kind("ViewGroup") }.map { holder ->
                     holder to holder.childSlots().filterNotNull().filter { it.kind("RecyclerView") }
                 }.filter { it.second.isNotEmpty() }
@@ -113,15 +114,14 @@ internal object DynamicReadingPage {
                     for (candidate in holder.walk { !it.kind("RecyclerView") }.filter(::header)) {
                         if (match != null) return null
                         match = Triple(candidate, holder, list)
-                        matchedScreen = container
+                        matchedScreenChildren = slots
                         matchedListHolder = listHolders.first { list in it.second }.first
                     }
                 }
             }
             val (header, holder, list) = match ?: return null
             val close = try { childOrNull(header, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
-            val screen = matchedScreen ?: return null
-            return readOrdinaryFacts(screen, holder, matchedListHolder ?: return null, list, close, facts)
+            return readOrdinaryFacts(matchedScreenChildren ?: return null, holder, matchedListHolder ?: return null, list, close, facts)
         } catch (_: NodeUnavailable) {
             return null
         } finally { release() }
@@ -131,7 +131,7 @@ internal object DynamicReadingPage {
 
     // Identity is established before optional reading facts are consumed.
     private fun ReadingNodes.readOrdinaryFacts(
-        screen: AccessibilityNodeInfo,
+        screenChildren: List<AccessibilityNodeInfo?>,
         holder: AccessibilityNodeInfo,
         listHolder: AccessibilityNodeInfo,
         list: AccessibilityNodeInfo,
@@ -141,7 +141,7 @@ internal object DynamicReadingPage {
         return try {
             // Unavailable reading geometry cannot invalidate the recognized detail.
             val outside = try {
-                screen.children().filter { it != holder && it != listHolder }
+                if (screenChildren.any { it == null }) null else screenChildren.filterNotNull().filter { it != holder && it != listHolder }
                     .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             } catch (_: NodeUnavailable) { null }
             // Paths are local to the active traversal, not a second node tree.
