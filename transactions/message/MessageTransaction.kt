@@ -113,10 +113,8 @@ internal class MessageTransactionImpl(
         val currentRange: List<MessageEvidence>?
     ) {
         val rows get() = latest.rows
-        val context get() = latest.context
         val existingContact get() = latest.existingContact
         val replyRows get() = latest.replyRows
-        val replyTargets get() = latest.replyTargets
     }
 
     private fun active() = !Thread.currentThread().isInterrupted
@@ -224,7 +222,6 @@ internal class MessageTransactionImpl(
         try {
             result = run execution@{
                 var existing = data.replyFacts(scope, taskId)
-                var continuedTaskId: String? = null
                 val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
                 val native = page?.let(MessageParser::parse)
                 if (page == null || native == null ||
@@ -243,12 +240,6 @@ internal class MessageTransactionImpl(
                 val initial = frame(observed, requested)
                     ?: return@execution MessageOutcome.FAILED
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
-                if (existing != null && existing.state != TaskState.INTERCEPTED &&
-                    initial.replyTargets.isNotEmpty()) {
-                    continuedTaskId = taskId
-                    taskId = UUID.randomUUID().toString()
-                    existing = null
-                }
                 // A proved empty/nontext current range is normal, not missing unread text.
                 if (existing == null &&
                     initial.currentRange?.all { it.nonReplyMedia } == true &&
@@ -265,26 +256,26 @@ internal class MessageTransactionImpl(
                 var context: List<ContextMessage> = emptyList()
                 var replyTargetIndices: Set<Int> = emptySet()
                 if (existing == null || existing.state == TaskState.PENDING && !existing.safetyTerminal && existing.segments.isEmpty()) {
-                    val selectedTargets = initial.replyTargets
-                    if (selectedTargets.isEmpty()) {
-                        val reason = when {
-                            initial.currentRange == null -> "CURRENT_REPLY_RANGE_UNPROVEN"
-                            else -> "NO_REPLY_TARGETS"
+                    if (existing == null) {
+                        val selected = initial.replyRows.filter {
+                            it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
                         }
-                        RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
-                        return@execution MessageOutcome.RETRYABLE
+                        if (selected.isEmpty()) {
+                            val reason = if (initial.currentRange == null) "CURRENT_REPLY_RANGE_UNPROVEN" else "NO_REPLY_TARGETS"
+                            RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation.status}; rows=${initial.observation.rows.size}; replyRows=${initial.replyRows.size}; OCR failures=${initial.observation.rows.mapNotNull { it.ocrEvidence?.failure }}", service)
+                            return@execution MessageOutcome.RETRYABLE
+                        }
+                        existing = data.enqueue(scope, taskId, selected)
                     }
+                    val selectedTargets = checkNotNull(existing).request.replyTargets
                     val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
-                    val stored = initial.context
+                    val stored = data.taskContext(scope, taskId, initial.rows)
                     context = if (request.includeHistory && initial.existingContact) stored
                     else stored.filter { it.stableMessageId in ids }
                     replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
                         val message = context[index]
                         message.stableMessageId in ids
                     }
-                    val enqueued = data.enqueue(ReplyRequest(scope, taskId, selectedTargets), initial.rows, continuedTaskId)
-                    existing = enqueued
-                    taskId = enqueued.request.taskId
                 }
                 val task = checkNotNull(existing)
                 when {

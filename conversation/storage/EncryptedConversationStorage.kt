@@ -16,9 +16,9 @@ import javax.crypto.spec.GCMParameterSpec
 internal class EncryptedConversationStorage(
     context: Context
 ) : ConversationStorage {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "conversation.v1"))
-    private val alias = "freedom.conversation.v1"
-    private val aad = "com.freedom.conversation/v1".toByteArray(Charsets.UTF_8)
+    private val file = AtomicFile(File(context.noBackupFilesDir, "conversation.v2"))
+    private val alias = "freedom.conversation.v2"
+    private val aad = "com.freedom.conversation/v2".toByteArray(Charsets.UTF_8)
 
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(21);
+            d.writeInt(22);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -149,7 +149,6 @@ internal object ConversationCodec {
                     d.writeBoolean(m.projectionConfidence != null)
                     m.projectionConfidence?.let(d::writeFloat)
                 }
-                d.nullable(h.latestChainStart)
             }
             d.writeInt(state.tasks.size)
             state.tasks.forEach { t ->
@@ -192,7 +191,6 @@ internal object ConversationCodec {
                 d.nullable(v.replyTaskId)
                 d.writeBoolean(v.ownsContinuedReply)
             }
-            d.writeInt(0) // Legacy nickname mapping slot; no longer written.
             d.writeInt(state.rounds.size)
             state.rounds.forEach { round ->
                 d.writeUTF(round.owner)
@@ -216,21 +214,8 @@ internal object ConversationCodec {
 
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
-        val version = DataInputStream(ByteArrayInputStream(bytes)).use { it.readInt() }
-        check(version == 21)
-        if (version !in 10..11) return decodeLayout(bytes, messageLayout = version >= 13)
-        // Two independent historical candidates reused these numbers. Accept
-        // only one complete authenticated, validated layout; never guess.
-        val main = try { decodeLayout(bytes, messageLayout = false) } catch (_: Exception) { null }
-        val message = try { decodeLayout(bytes, messageLayout = true) } catch (_: Exception) { null }
-        check((main == null) != (message == null))
-        return main ?: checkNotNull(message)
-    }
-
-    private fun decodeLayout(bytes: ByteArray, messageLayout: Boolean): State =
-        DataInputStream(ByteArrayInputStream(bytes)).use { d ->
-            val version = d.readInt()
-            check(version == 21)
+        return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
+            check(d.readInt() == 22)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -249,93 +234,50 @@ internal object ConversationCodec {
                     val text = d.nullable()
                     val observed = d.readLong();
                     val message = d.readLong().let { if (it == 0L) null else it }
-                    // Old rows retain their original evidence but lack current projection admission.
-                    val coverage = if (version >= 3) ProjectionCoverage.valueOf(d.readUTF()) else ProjectionCoverage.NONE
-                    val confidence = if (version >= 3 && d.readBoolean()) d.readFloat() else null
+                    val coverage = ProjectionCoverage.valueOf(d.readUTF())
+                    val confidence = if (d.readBoolean()) d.readFloat() else null
                     MessageEvidence(
                         observation, index, visual, revision, stable, direction, directionEvidence,
                         kind, quality, raw, text, observed, message, coverage, confidence
                     )
                 }
-                val chainStart = if (version >= 5) d.nullable() else null
-                History(scope, first, messages, chainStart)
+                History(scope, first, messages)
             }
             val tasks = List(d.count(MAX_TASKS)) {
                 val scope = d.scope()
                 val taskId = d.readUTF()
-                val targets = if (messageLayout && version >= 10) List(d.count(30)) {
-                    BaselineRow(d.readUTF(), d.readUTF())
-                } else {
-                    // Older tasks prove only their single recorded trigger.
-                    val id = d.nullable()
-                    val revision = d.nullable()
-                    check((id == null) == (revision == null))
-                    if (id == null) emptyList() else listOf(BaselineRow(id, checkNotNull(revision)))
-                }
+                val targets = List(d.count(30)) { BaselineRow(d.readUTF(), d.readUTF()) }
                 val request = ReplyRequest(scope, taskId, targets)
-                val storedState = d.readUTF()
-                val state = when {
-                    storedState == "FAILED" -> TaskState.PENDING
-                    storedState == "EXECUTING" && version <= 18 -> TaskState.PENDING
-                    else -> TaskState.valueOf(storedState)
-                }
-                if (version <= 17) { d.nullable(); d.readInt() }
-                val created = d.readLong();
-                val updated = d.readLong();
-                if (version <= 17) d.readLong()
+                val state = TaskState.valueOf(d.readUTF())
+                val created = d.readLong()
+                val updated = d.readLong()
                 val segments = List(d.count(d.available() / 4)) {
                     val index = d.readInt();
                     val hash = d.readUTF();
                     val status = SegmentState.valueOf(d.readUTF())
                     val dispatch = d.nullable();
                     val receipt = d.nullable();
-                    if (version <= 16) {
-                        d.nullable()
-                        d.nullable()
-                        if (version >= 2 && d.readBoolean()) repeat(d.count(MAX_MESSAGES)) {
-                            d.readUTF(); d.readUTF()
-                        }
-                    }
-                    val original = when {
-                        version >= 19 -> if (d.readBoolean()) {
-                            val length = d.count(d.available() / 2)
-                            String(CharArray(length) { d.readChar() })
-                        } else null
-                        version >= 4 -> d.nullable()
-                        else -> null
-                    }
-                    // Consume the retired seed only in historical layouts.
-                    if (version in 4..15 && d.readBoolean()) d.readLong()
-                    // Consume retired input progress in historical layouts only.
-                    if (version in 4..19) d.readInt()
+                    val original = if (d.readBoolean()) {
+                        val length = d.count(d.available() / 2)
+                        String(CharArray(length) { d.readChar() })
+                    } else null
                     ReplySegment(index, hash, status, dispatch, receipt, original)
                 }
-                if (version in 4..16) {
-                    if (d.readBoolean()) repeat(d.count(MAX_MESSAGES)) {
-                        d.readUTF(); d.readUTF()
-                    }
-                    d.nullable()
-                }
-                val generation = if (messageLayout && version >= 11) d.nullable()?.let { ReplyTask.Generation.valueOf(it) } else null
-                val rejected = if (messageLayout && version >= 11) List(d.count(30)) { d.readUTF() } else emptyList()
+                val generation = d.nullable()?.let { ReplyTask.Generation.valueOf(it) }
+                val rejected = List(d.count(30)) { d.readUTF() }
                 ReplyTask(request, state, created, updated, segments, generation, rejected)
             }
-            val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
+            val visits = List(d.count(MAX_VISITS)) {
                 val owner = d.readUTF()
                 val platform = d.readUTF()
                 val taskId = d.readUTF()
                 val nameKey = d.readUTF()
                 val rowKey = d.readUTF()
-                // Consume retired count only in historical layouts; it never enters the model.
-                if (version < 15 && (version < 7 || d.readBoolean())) check(d.readInt() > 0)
                 VisitCheckpoint(
                     owner, platform, taskId, nameKey, rowKey,
                     d.nullable(), d.nullable(),
-                    if (version >= 14) d.readBoolean() else false
+                    d.readBoolean()
                 )
-            } else emptyList()
-            fun identities() = List(d.count(MAX_IDENTITIES)) {
-                ContactIdentity(d.readUTF(), d.readUTF(), d.readUTF())
             }
             fun rounds() = List(d.count(MAX_ROUNDS)) {
                 val owner = d.readUTF()
@@ -347,48 +289,16 @@ internal object ConversationCodec {
                 check(text.toByteArray(Charsets.UTF_8).contentEquals(payload))
                 VisitRoundCheckpoint(owner, platform, id, text)
             }
-            fun privateReplies(): List<PrivateReplyLedger> {
-                var total = 0
-                return List(d.count(MAX_IDENTITIES)) {
-                    val scope = d.scope()
-                    val count = if (version >= 12) d.count(Int.MAX_VALUE) else {
-                        // v10/v11 candidate snapshots contained permanent receipt hashes.
-                        // Validate the historical layout once and preserve the exact count.
-                        val legacyCount = d.count(65536 - total)
-                        total += legacyCount
-                        val hashes = HashSet<String>()
-                        repeat(legacyCount) { check(hashes.add(d.readUTF().also(::requireHash))) }
-                        legacyCount
-                    }
-                    if (version >= 11) PrivateReplyLedger(scope, count,
-                        PrivateReplyFollowUps.Status.valueOf(d.readUTF()),
-                        PrivateReplyFollowUps.Status.valueOf(d.readUTF()), d.nullable())
-                    else PrivateReplyLedger(scope, count)
-                }
+            val roundRecords = rounds()
+            val privateReplies = List(d.count(MAX_IDENTITIES)) {
+                PrivateReplyLedger(d.scope(), d.count(Int.MAX_VALUE),
+                    PrivateReplyFollowUps.Status.valueOf(d.readUTF()),
+                    PrivateReplyFollowUps.Status.valueOf(d.readUTF()), d.nullable())
             }
-            fun finish(identities: List<ContactIdentity>, rounds: List<VisitRoundCheckpoint>,
-                       privateReplies: List<PrivateReplyLedger> = emptyList()): State {
-                check(d.read() == -1)
-                return State(histories, tasks, visits, identities, rounds, privateReplies).also(::validate)
-            }
-            when {
-                version >= 12 || version >= 10 && !messageLayout -> finish(identities(), rounds(), privateReplies())
-                version >= 9 -> finish(identities(), rounds())
-                version == 8 -> {
-                    // Main v8 stored identities; the isolated RG candidate v8 stored rounds.
-                    // Accept only a complete, unambiguous authenticated layout.
-                    d.mark(MAX_BYTES)
-                    val identityState = try { finish(identities(), emptyList()) } catch (_: Exception) { null }
-                    d.reset()
-                    val roundState = try { finish(emptyList(), rounds()) } catch (_: Exception) { null }
-                    check(identityState != null || roundState != null)
-                    check(identityState == null || roundState == null ||
-                        identityState.identities.isEmpty() && roundState.rounds.isEmpty())
-                    identityState ?: checkNotNull(roundState)
-                }
-                else -> finish(emptyList(), emptyList())
-            }
+            check(d.read() == -1)
+            State(histories, tasks, visits, emptyList(), roundRecords, privateReplies).also(::validate)
         }
+    }
 
     private fun validate(s: State) {
         check(s.privateReplies.size <= MAX_IDENTITIES)
@@ -441,10 +351,6 @@ internal object ConversationCodec {
             )
             val stable = h.rows.mapNotNull { it.stableMessageId }
             check(stable.distinct().size == stable.size)
-            h.latestChainStart?.let { start ->
-                val index = h.rows.indexOfFirst { it.stableMessageId == start }
-                check(index >= 0 && h.rows.drop(index).all { it.stableMessageId != null })
-            }
         }
         s.tasks.forEach { t ->
             check(

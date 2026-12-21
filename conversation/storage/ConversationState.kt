@@ -14,9 +14,7 @@ internal const val MAX_BYTES = 8 * 1024 * 1024
 internal data class History(
     val scope: ConversationScope,
     val firstRecordedAtMillis: Long,
-    val rows: List<MessageEvidence>,
-    // First row of the most recent sequence connected by proven overlap.
-    val latestChainStart: String? = null
+    val rows: List<MessageEvidence>
 )
 
 internal data class ContactIdentity(

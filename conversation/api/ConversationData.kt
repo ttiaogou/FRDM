@@ -46,7 +46,9 @@ interface ConversationReplies {
     /** Preserve observed appended facts without declaring a cross-session identity match. */
     fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>)
 
-    fun enqueue(request: ReplyRequest, evidence: List<MessageEvidence>, continuedTaskId: String? = null): ReplyTask
+    fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>): ReplyTask
+
+    fun taskContext(scope: ConversationScope, taskId: String, current: List<MessageEvidence>): List<ContextMessage>
 
     fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask?
 
@@ -298,17 +300,7 @@ class ConversationData internal constructor(
             val requested = current.filter { it.rowIndex in replyRowIndices.orEmpty() }
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
-            if (current.isEmpty())
-                return@synchronized LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty())
-
-            val mapped = requested.filter {
-                it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
-            }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-            val targets = mapped.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
-            val targetIds = targets.mapTo(HashSet()) { it.messageId }
-            val currentFacts = current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
-            LatestObservation(currentFacts, lazy { contextOf(history, currentFacts, targetIds) },
-                history.isNotEmpty(), requested, replyTargets = targets)
+            LatestObservation(current, history.isNotEmpty(), requested)
         }
 
     // Appended observations have actual row facts, but not an independently proven historical identity.
@@ -321,11 +313,7 @@ class ConversationData internal constructor(
 
     private fun saveUnbound(s: State, scope: ConversationScope, rows: List<MessageEvidence>, at: Long) {
         val saved = s.histories.singleOrNull { it.scope == scope }
-        val retained = saved?.rows.orEmpty()
-        val chainStart = saved?.latestChainStart
-        val split = chainStart?.let { id -> retained.indexOfFirst { it.stableMessageId == id } } ?: retained.size
-        val next = History(scope, saved?.firstRecordedAtMillis ?: at,
-            retained.take(split) + rows + retained.drop(split), chainStart)
+        val next = History(scope, saved?.firstRecordedAtMillis ?: at, saved?.rows.orEmpty() + rows)
         persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
     }
 
@@ -355,66 +343,44 @@ class ConversationData internal constructor(
                 it.contactId == scope.contactId && (it.replyTaskId ?: it.taskId) == taskId
         }
 
-    /** Transfer unclaimed obligations and their batch association atomically. */
-    override fun enqueue(request: ReplyRequest, evidence: List<MessageEvidence>, continuedTaskId: String?): ReplyTask =
+    /** Save the actual task and its selected message facts in one write. */
+    override fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>): ReplyTask =
         synchronized(lock) {
             val at = now()
             val s = state(at)
-            val targetIds = request.replyTargets.mapTo(HashSet()) { it.messageId }
-            val history = s.histories.singleOrNull { it.scope == request.scope }
-            val visit = if (continuedTaskId != null) {
-                find(s, request.scope, continuedTaskId)
-                if (targetIds.isEmpty())
-                    fail(DataError.INVALID_EVIDENCE)
-                boundVisits(s, request.scope, continuedTaskId).singleOrNull() ?: fail(DataError.CONFLICT)
-            } else null
-            val matches = s.tasks.filter { t ->
-                t.request.scope == request.scope &&
-                    (t.request.taskId == request.taskId || t.reservedTargets.any { it.messageId in targetIds })
-            }
-            if (matches.size > 1) fail(DataError.CONFLICT)
-            matches.singleOrNull()?.let { existing ->
-                if (existing.reservedTargets.mapTo(HashSet()) { it.messageId } != targetIds)
-                    fail(DataError.CONFLICT)
-                val updated = if (existing.state == TaskState.PENDING && !existing.safetyTerminal &&
-                    existing.request.replyTargets.toSet() != request.replyTargets.toSet()) {
-                    if (existing.segments.isNotEmpty()) fail(DataError.CONFLICT)
-                    verifyTargets(s, request)
-                    ReplyTask(ReplyRequest(request.scope, existing.request.taskId, request.replyTargets),
-                        existing.state, existing.createdAtMillis, maxOf(at, existing.updatedAtMillis),
-                        existing.segments, existing.generation, existing.rejectedTargetIds)
-                } else existing
-                var visits = s.visits
-                if (existing.request.taskId != request.taskId) {
-                    val pending = visit?.let { listOf(it) } ?: boundVisits(s, request.scope, request.taskId)
-                    if (pending.size > 1) fail(DataError.CONFLICT)
-                    pending.singleOrNull()?.let { actual ->
-                        if (continuedTaskId == null && actual.replyTaskId != null &&
-                            actual.replyTaskId != existing.request.taskId) fail(DataError.CONFLICT)
-                        if (actual.replyTaskId != existing.request.taskId)
-                            visits = s.visits.map { if (it === actual) it.copy(replyTaskId = existing.request.taskId, ownsContinuedReply = false) else it }
-                    }
-                }
-                if (updated !== existing || visits !== s.visits)
-                    persist(s.copy(tasks = s.tasks.map { if (it === existing) updated else it }, visits = visits))
-                return@synchronized updated
-            }
-            val rows = evidence.filter { it.stableMessageId in targetIds }
-            if (rows.size != targetIds.size || rows.any { row ->
-                    row.direction != Direction.INCOMING || row.qualifiedText() == null ||
-                        request.replyTargets.none { it.messageId == row.stableMessageId && it.revision == row.contentRevision }
-                }) fail(DataError.INVALID_EVIDENCE)
-            val nextHistory = History(request.scope, history?.firstRecordedAtMillis ?: at,
-                history?.rows.orEmpty() + rows, rows.firstOrNull()?.stableMessageId)
+            s.tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
+                ?.let { return@synchronized it }
+            val rows = evidence.filter {
+                it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
+            }.take(30).map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+            if (rows.isEmpty()) fail(DataError.INVALID_EVIDENCE)
+            val history = s.histories.singleOrNull { it.scope == scope }
+            val request = ReplyRequest(scope, taskId,
+                rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
             val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
-            persist(s.copy(
-                tasks = s.tasks + task,
-                histories = s.histories.filterNot { it.scope == request.scope } + nextHistory,
-                visits = s.visits.map {
-                    if (it === visit) it.copy(replyTaskId = request.taskId, ownsContinuedReply = true) else it
-                }
-            ))
+            val nextHistory = History(scope, history?.firstRecordedAtMillis ?: at, history?.rows.orEmpty() + rows)
+            persist(s.copy(tasks = s.tasks + task,
+                histories = s.histories.filterNot { it.scope == scope } + nextHistory))
             task
+        }
+
+    override fun taskContext(scope: ConversationScope, taskId: String, current: List<MessageEvidence>): List<ContextMessage> =
+        synchronized(lock) {
+            val s = state(now())
+            val task = find(s, scope, taskId)
+            val ids = task.request.replyTargets.mapTo(HashSet()) { it.messageId }
+            val history = s.histories.singleOrNull { it.scope == scope }?.rows.orEmpty()
+            val targets = history.filter { it.stableMessageId in ids }
+            if (targets.size != ids.size) fail(DataError.INVALID_EVIDENCE)
+            val past = history.takeWhile { it.stableMessageId !in ids }
+            // Only the original observation may supply adjacent current rows.
+            // A later observation is not proof of the saved target's identity.
+            val original = targets.firstOrNull()?.observationId
+            val rows = if (original != null && current.isNotEmpty() &&
+                current.all { it.observationId == original }) {
+                current.map { row -> targets.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
+            } else targets
+            contextOf(past, rows, ids)
         }
 
     override fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask? =
@@ -687,20 +653,6 @@ class ConversationData internal constructor(
             // Publish count and authoritative send receipt in the same encrypted atomic write.
             persist(s.copy(tasks = s.tasks.map { if (it === t) next else it }, privateReplies = ledgers))
         }
-
-    private fun verifyTargets(
-        s: State,
-        request: ReplyRequest
-    ) {
-        if (request.replyTargets.isEmpty()) return
-        val history = s.histories.singleOrNull { it.scope == request.scope }?.rows
-            ?: fail(DataError.INVALID_EVIDENCE)
-        for (target in request.replyTargets) {
-            val row = history.singleOrNull { it.stableMessageId == target.messageId }
-                ?: fail(DataError.INVALID_EVIDENCE)
-            if (row.contentRevision != target.revision) fail(DataError.INVALID_EVIDENCE)
-        }
-    }
 
     private fun find(
         s: State,

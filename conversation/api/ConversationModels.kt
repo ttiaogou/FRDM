@@ -175,21 +175,14 @@ class MessageEvidence(
 
 }
 
-/** One actual latest-window reconciliation. A current-only read may
- * return unbound rows and empty reply/context evidence when a durable merge is unproved.
- * Unbound rows are not a send baseline or newly saved identities. */
+/** Current observed facts and the caller-selected reply range. */
 class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
-    contextProjection: Lazy<List<ContextMessage>>,
     val existingContact: Boolean,
-    replyRows: List<MessageEvidence> = emptyList(),
-    replyTargets: List<BaselineRow> = emptyList()
+    replyRows: List<MessageEvidence>
 ) {
     val rows = immutable(rows)
-    val context: List<ContextMessage> by contextProjection
-    /** The data owner's identified incoming candidates, not a guessed contiguous suffix. */
     val replyRows = immutable(replyRows)
-    val replyTargets = immutable(replyTargets)
 }
 
 class ContextMessage internal constructor(
