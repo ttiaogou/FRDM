@@ -35,7 +35,7 @@ internal object MessageVisualOcr {
         )
         run {
             val completed = ArrayList<MessageRow>()
-            // In a first contact, older text is needed only until the nearest readable predecessor.
+            // Older text is needed only until the nearest readable predecessor.
             // The caller supplies that boundary; this loop only consumes actual text results.
             var precedingFound = false
             for (index in native.rows.indices.reversed()) {

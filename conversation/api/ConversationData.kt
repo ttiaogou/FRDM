@@ -48,8 +48,7 @@ interface ConversationReplies {
 
     fun enqueue(request: ReplyRequest, continuedTaskId: String? = null): ReplyTask
 
-    /** Existing task and whether this contact already has recorded history or tasks. */
-    fun replyFacts(scope: ConversationScope, taskId: String): Pair<ReplyTask?, Boolean>
+    fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask?
 
     fun prepare(
         scope: ConversationScope,
@@ -569,12 +568,9 @@ class ConversationData internal constructor(
             task
         }
 
-    override fun replyFacts(scope: ConversationScope, taskId: String): Pair<ReplyTask?, Boolean> =
+    override fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask? =
         synchronized(lock) {
-            val s = state(now())
-            val tasks = s.tasks.filter { it.request.scope == scope }
-            tasks.singleOrNull { it.request.taskId == taskId } to
-                (tasks.isNotEmpty() || s.histories.any { it.scope == scope && it.rows.isNotEmpty() })
+            state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
         }
 
     /** A durable count and independent completion facts, not a second reply-task owner. */
