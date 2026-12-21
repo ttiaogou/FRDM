@@ -20,11 +20,7 @@ interface ConversationVisits {
 
     fun clearVisit(visit: VisitCheckpoint, completed: Boolean = false): Boolean
 
-    /** Exact nickname lookup; missing or multiple IDs do not identify a contact. */
-    fun lookupContactId(platform: String, nickname: String): String?
 
-    /** Record only a newly captured platform ID, not an inferred nickname match. */
-    fun rememberIdentity(platform: String, nickname: String, contactId: String)
 }
 
 /** Optional durable round progress for a caller of the existing visit data owner.
@@ -257,27 +253,6 @@ class ConversationData internal constructor(
             persist(s.copy(visits = s.visits.filterNot { it === old }))
             true
         }
-
-    override fun lookupContactId(platform: String, nickname: String): String? =
-        synchronized(lock) {
-            requireId(platform)
-            requireId(nickname)
-            state(now()).identities.singleOrNull {
-                it.platform == platform && it.nickname == nickname
-            }?.contactId
-        }
-
-    override fun rememberIdentity(platform: String, nickname: String, contactId: String) {
-        synchronized(lock) {
-            val identity = ContactIdentity(platform, contactId, nickname)
-            val s = state(now())
-            val old = s.identities.singleOrNull { it.platform == platform && it.contactId == contactId }
-            if (old == identity) return
-            // One current nickname per verified ID; distinct IDs may share a nickname.
-            // This record is independent of history expiry and visit cleanup.
-            persist(s.copy(identities = s.identities.filterNot { it === old } + identity))
-        }
-    }
 
     override fun roundCheckpoint(owner: String, platform: String): VisitRoundCheckpoint? =
         synchronized(lock) {
