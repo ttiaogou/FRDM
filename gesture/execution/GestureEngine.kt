@@ -163,10 +163,6 @@ internal class GestureEngine(
         entry: Entry,
         command: GestureCommand
     ) {
-        if (!current(entry)) {
-            finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
-            return
-        }
         val trajectoryBounds = command.gesture.trajectoryBounds()
         var nextSegment = 0
         val guard = GestureDispatchGuard { segmentIndex, action ->
