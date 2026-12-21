@@ -378,7 +378,9 @@ internal object ContentSeparation {
             val original = tokenize(line.text)
             var independent: List<OcrRegionRead> = emptyList()
             var readFailed = false
-            val edge = if (original.none { it.kind == TokenKind.EMOJI }) edgeRegion(line.box, regions) else null
+            // An admitted text projection needs no second OCR pass.
+            val edge = if (textOf(original).isBlank() && original.none { it.kind == TokenKind.EMOJI })
+                edgeRegion(line.box, regions) else null
             if (edge != null) {
                 independent = isolate(pixels, line, edge) { bounds ->
                     try {
@@ -393,12 +395,8 @@ internal object ContentSeparation {
                     }
                 }
             }
-            val plainReads = independent.filter { region ->
-                edge != null && if (edge.leading) region.area.left >= edge.bounds.right
-                else region.area.right <= edge.bounds.left
-            }
-            val useRegional = textOf(original).isBlank() && plainReads.isNotEmpty()
-            val lineTokens = if (useRegional) plainReads.flatMap { region ->
+            val useRegional = independent.isNotEmpty()
+            val lineTokens = if (useRegional) independent.flatMap { region ->
                 tokenize(region.text).map { token ->
                     MessageToken(token.kind, token.value, index, region.observed,
                         TokenSource.OCR_REGION, token.kind == TokenKind.TEXT)
@@ -409,7 +407,7 @@ internal object ContentSeparation {
             }
             val projection = textOf(lineTokens).takeIf { it.isNotBlank() }
             val confidence = if (projection == null) null else
-                (if (!useRegional) listOf(line.confidence) else plainReads.map { it.confidence })
+                (if (!useRegional) listOf(line.confidence) else independent.map { it.confidence })
                     .filter { it.isFinite() && it in 0f..1f }.minOrNull()
             val status = when {
                 projection == null -> ProjectionStatus.NONE
@@ -503,17 +501,11 @@ internal object ContentSeparation {
         val cut = if (edge.leading) region.right + ISOLATION_GAP else region.left - ISOLATION_GAP
         val plain = if (edge.leading) Rect(cut, line.box.top, line.box.right, line.box.bottom)
             else Rect(line.box.left, line.box.top, cut, line.box.bottom)
-        val visual = if (edge.leading) Rect(line.box.left, line.box.top, cut, line.box.bottom)
-            else Rect(cut, line.box.top, line.box.right, line.box.bottom)
-        val full = Rect(0, 0, p.width, p.height)
-        if (!contains(full, plain) || !contains(full, visual)) return emptyList()
-        fun recognized(box: Rect): List<OcrRegionRead> =
-            lines(read(box).orEmpty(), box.width(), box.height()).map { result ->
-                val observed = Rect(result.box).apply { offset(box.left, box.top) }
-                OcrRegionRead(box, observed, result.confidence, result.text)
-            }
-        val plainReads = recognized(plain)
-        val visualReads = recognized(visual)
-        return if (edge.leading) visualReads + plainReads else plainReads + visualReads
+        if (!contains(Rect(0, 0, p.width, p.height), plain)) return emptyList()
+        // Pixel detection already supplies the graphic region; only the remaining text needs OCR.
+        return lines(read(plain).orEmpty(), plain.width(), plain.height()).map { result ->
+            val observed = Rect(result.box).apply { offset(plain.left, plain.top) }
+            OcrRegionRead(plain, observed, result.confidence, result.text)
+        }
     }
 }
