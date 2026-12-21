@@ -18,7 +18,7 @@ import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 
-internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO }
+internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO, LOCATION }
 
 internal data class ReadingSurface(
     val kind: ReadingKind,
@@ -48,6 +48,19 @@ internal object DynamicReadingPage {
         try {
             // A selected feed is not a detail. Find only the required page anchors.
             if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
+
+            if (entered == null || entered == ReadingKind.LOCATION) {
+                val toolbar = root.walk { !it.kind("RecyclerView") }.firstOrNull { node ->
+                    node.kind("ViewGroup") && childOrNull(node, 1)?.let {
+                        it.kind("TextView") && it.text?.toString() == "地点打卡" && it.isVisibleToUser
+                    } == true
+                }
+                if (toolbar != null) {
+                    val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
+                    return ReadingSurface(ReadingKind.LOCATION, close, null)
+                }
+                if (entered == ReadingKind.LOCATION) return null
+            }
 
             val media = if (entered == null) named("lua_global_media_view", "RelativeLayout") else null
             if (entered == ReadingKind.VIDEO || (media != null && media.children().any { it.kind("View") } &&
