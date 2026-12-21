@@ -413,7 +413,20 @@ class ReceivedGreetingsBusiness(
             val result = try {
                 val (target, failure) = child.enter(admittedPage)
                 if (target == null) return@visitWork (failure ?: MessageOutcome.FAILED) to false
-                createMessage(target).execute(MessageRequest(visit.taskId, false), admittedPage)
+                val message = createMessage(target)
+                var request = MessageRequest(visit.taskId, false)
+                var receipt = message.execute(request, admittedPage)
+                var sent = false
+                while (receipt.outcome == MessageOutcome.SENT) {
+                    sent = true
+                    if (receipt.appended.none {
+                            it.direction == com.freedom.conversation.api.Direction.INCOMING && !it.nonReplyMedia
+                        }) break
+                    if (Thread.currentThread().isInterrupted) return@visitWork MessageOutcome.CANCELLED to false
+                    request = MessageRequest(UUID.randomUUID().toString(), false, visit.taskId, receipt.appended)
+                    receipt = message.execute(request)
+                }
+                if (sent && receipt.outcome == MessageOutcome.NO_REPLY) MessageOutcome.SENT else receipt.outcome
             } finally { admittedPage.recycle() }
             val returned = result !in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN) &&
                 !Thread.currentThread().isInterrupted && child.returnToList() == true

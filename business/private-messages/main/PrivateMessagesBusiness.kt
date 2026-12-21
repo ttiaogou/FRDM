@@ -359,17 +359,29 @@ class PrivateMessagesBusiness(
                 }
                 PrivateReplyFollowUps.Status.PENDING, PrivateReplyFollowUps.Status.NOT_DUE -> Unit
             }
-            val result = createMessage(target).execute(initialRequest, intakePage)
-            intakePage?.recycle()
-            intakePage = null
-            if (result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN))
-                return result to false
-            if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
-                val latest = configuration.read()
-                if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE", service)
-                executeFollowUps(target, latest)?.let { return it }
+            val message = createMessage(target)
+            var request = initialRequest
+            var sent = false
+            while (true) {
+                val receipt = message.execute(request, intakePage)
+                intakePage?.recycle()
+                intakePage = null
+                val result = receipt.outcome
+                if (result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN))
+                    return result to false
+                if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
+                    sent = true
+                    val latest = configuration.read()
+                    if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE", service)
+                    executeFollowUps(target, latest)?.let { return it }
+                }
+                if (result != MessageOutcome.SENT || receipt.appended.none {
+                        it.direction == com.freedom.conversation.api.Direction.INCOMING && !it.nonReplyMedia
+                    }) return returnToList(if (sent && result == MessageOutcome.NO_REPLY) MessageOutcome.SENT else result)
+                if (Thread.currentThread().isInterrupted) return MessageOutcome.CANCELLED to false
+                request = MessageRequest(UUID.randomUUID().toString(), initialRequest.includeHistory,
+                    initialRequest.taskId, receipt.appended)
             }
-            return returnToList(result)
         } finally { intakePage?.recycle() }
     }
 

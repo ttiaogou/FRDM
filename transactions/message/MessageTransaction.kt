@@ -30,7 +30,9 @@ interface MessageTarget {
 
 class MessageRequest(
     val taskId: String,
-    val includeHistory: Boolean
+    val includeHistory: Boolean,
+    val visitId: String = taskId,
+    val incomingFacts: List<MessageEvidence>? = null
 )
 
 enum class MessageOutcome {
@@ -79,8 +81,10 @@ internal fun currentReplyRange(rows: List<MessageRow>): List<Int>? {
 }
 
 /** Same-page visit. The direct caller supplies a task and its actual stop condition. */
+class MessageResult(val outcome: MessageOutcome, val appended: List<MessageEvidence> = emptyList())
+
 interface MessageTransaction {
-    fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo? = null): MessageOutcome
+    fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo? = null): MessageResult
 }
 
 fun createMessageTransaction(
@@ -190,16 +194,16 @@ internal class MessageTransactionImpl(
         return Frame(raw, observed, currentRange)
     }
 
-    override fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo?): MessageOutcome {
+    override fun execute(request: MessageRequest, admittedPage: AccessibilityNodeInfo?): MessageResult {
         if (!active()) {
             RuntimeLog.normal("消息", "事务结果", "INTERRUPTED")
-            return MessageOutcome.CANCELLED
+            return MessageResult(MessageOutcome.CANCELLED)
         }
-        var taskId = request.taskId
+        val taskId = request.taskId
         var pendingSend = false
         var confirmedCount = 0
         var result: MessageOutcome
-        var continuation: List<MessageEvidence>? = null
+        val appended = mutableListOf<MessageEvidence>()
 
         fun recordNotSent(index: Int, action: String) {
             pendingSend = false
@@ -210,10 +214,8 @@ internal class MessageTransactionImpl(
             }
         }
         try {
-            do {
-            val appended = mutableListOf<MessageEvidence>()
             result = run execution@{
-                val next = continuation
+                val next = request.incomingFacts
                 val initial = if (next != null) {
                     Frame(next, null, next.filter { it.direction == Direction.INCOMING })
                 } else {
@@ -260,7 +262,7 @@ internal class MessageTransactionImpl(
                             RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation?.rows.orEmpty().mapNotNull { it.ocrEvidence?.failure }}", service)
                             return@execution MessageOutcome.RETRYABLE
                         }
-                        val (created, observedContext) = data.enqueue(scope, taskId, selected, initial.rows, request.taskId)
+                        val (created, observedContext) = data.enqueue(scope, taskId, selected, initial.rows, request.visitId)
                         existing = created
                         observedContext
                     } else data.taskContext(scope, taskId)
@@ -432,19 +434,6 @@ internal class MessageTransactionImpl(
                 }
                 MessageOutcome.SENT
             }
-            if (result != MessageOutcome.SENT) {
-                // A normal no-reply conclusion does not erase an earlier actual send.
-                if (continuation != null && result == MessageOutcome.NO_REPLY)
-                    result = MessageOutcome.SENT
-                break
-            }
-            if (appended.none { it.direction == Direction.INCOMING && !it.nonReplyMedia }) break
-            if (data.replyFacts(scope, taskId)?.state != TaskState.COMPLETED) break
-            if (!active()) throw InterruptedException()
-            continuation = appended
-            taskId = UUID.randomUUID().toString()
-            confirmedCount = 0
-            } while (true)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
@@ -462,7 +451,7 @@ internal class MessageTransactionImpl(
             else MessageOutcome.FAILED
         }
         try {
-            return result
+            return MessageResult(result, appended.toList())
         } finally {
             releaseRoot()
         }
