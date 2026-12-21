@@ -191,7 +191,7 @@ interface ProfileVisitTransaction {
 fun createProfileVisitTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
-    createDetail: (List<Rect>) -> DynamicDetailTransaction,
+    createDetail: () -> DynamicDetailTransaction,
     expectedId: String? = null
 ): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, expectedId, createDetail)
 
@@ -200,7 +200,7 @@ internal class ProfileTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val expectedId: String? = null,
-    private val createDetail: (List<Rect>) -> DynamicDetailTransaction
+    private val createDetail: () -> DynamicDetailTransaction
 ) : ProfileVisitTransaction {
 
     private fun interrupted() = Thread.currentThread().isInterrupted
