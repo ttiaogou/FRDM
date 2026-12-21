@@ -206,7 +206,6 @@ class PrivateMessagesBusiness(
 
     private fun unreadState(fields: Sequence<AccessibilityNodeInfo>, list: AccessibilityNodeInfo): Unread? {
         var state = Unread.UNKNOWN
-        var explicitRead = false
         var uncertainBadge = false
         for (node in fields) {
             if (node.id("chatlist_item_iv_face") && nonUser(node)) return null
@@ -223,12 +222,11 @@ class PrivateMessagesBusiness(
                         ?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
                 if (Regex("^[1-9]\\d*\\+$").matches(value) || (exact != null && exact > 0))
                     state = Unread.UNREAD
-                else if (exact == 0 || value in setOf("已读", "无未读", "没有未读")) explicitRead = true
-                else uncertainBadge = true
+                else if (exact != 0 && value !in setOf("已读", "无未读", "没有未读")) uncertainBadge = true
             }
         }
         return if (state == Unread.UNREAD) state
-        else if (explicitRead && !uncertainBadge) Unread.READ else Unread.UNKNOWN
+        else if (uncertainBadge) Unread.UNKNOWN else Unread.READ
     }
 
     private fun nonUser(avatar: AccessibilityNodeInfo?) =
