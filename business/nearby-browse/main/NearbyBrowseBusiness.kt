@@ -5,7 +5,6 @@ import com.freedom.runtimelog.RuntimeLog
 
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.selectedMainTab
-import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -29,9 +28,6 @@ class NearbyBrowseBusiness(
 ) {
     private var roundActive = false
 
-    private fun current(page: AccessibilityNodeInfo) =
-        nativeActive(page)
-
     private fun report(reason: String, nature: String = "NORMAL") {
         if (nature == "FAULT") RuntimeLog.fault("附近", "业务结果", reason)
         else RuntimeLog.normal("附近", "业务结果", reason)
@@ -41,23 +37,12 @@ class NearbyBrowseBusiness(
     private var closeAttempted = false
     private var preferProfile = false
 
-    fun admissionRejection(page: AccessibilityNodeInfo): String? =
-        if (NearbyPage.matches(page)) null else "NEARBY_HOME_UNCONFIRMED"
-
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (roundActive) report(reason, nature)
         roundActive = false
         preferProfile = false
         closeAttempted = false
     }
-
-    /** Positive departure, not absence of an entry or a child-page fingerprint. */
-    internal fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
-        if (!nativeActive(page)) return false
-        if (NearbyPage.dynamicSelected(page)) return true
-        return selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true || NearbyPage.otherCategorySelected(page)
-    }
-
 
     @Suppress("DEPRECATION")
     fun execute() {
@@ -66,14 +51,17 @@ class NearbyBrowseBusiness(
             try {
                 val root = service.rootInActiveWindow ?: return
                 owned = root
-                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true ||
-                    roundActive && departureConfirmed(root)) {
+                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
                     if (roundActive) stopRound("ROUND_DEFERRED")
                     return
                 }
-                if (!nativeActive(root)) return
+                val category = NearbyPage.selectedCategory(root)
+                if (category != "附近") {
+                    if (roundActive && (category == "动态" || category == "AI小陌" ||
+                            selectedMainTab(root)?.let { it != "maintab_layout_nearby" } == true)) stopRound("ROUND_DEFERRED")
+                    return
+                }
                 if (!roundActive) {
-                    if (admissionRejection(root) != null) return
                     roundActive = true
                     report("ROUND_STARTED")
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
@@ -93,15 +81,8 @@ class NearbyBrowseBusiness(
         }
     }
 
-    private fun drive(first: AccessibilityNodeInfo?): Boolean {
-        val supplied = first?.takeIf { current(it) }
-        val page = supplied ?: return false
-        val scope = NearbyPage.listScope(page) ?: run {
-            if (departureConfirmed(page)) {
-                stopRound("ROUND_DEFERRED")
-            }
-            return false
-        }
+    private fun drive(page: AccessibilityNodeInfo): Boolean {
+        val scope = NearbyPage.listScope(page) ?: return false
         scope.use {
             val ad = scope.advertisement()
             if (ad == null) closeAttempted = false
@@ -109,7 +90,7 @@ class NearbyBrowseBusiness(
             // Only an unresolved physical action or an active child delays the original deadline.
             if (clock() >= deadline) {
                 preferProfile = false
-                finish(page)
+                finish(page, scope.dynamicControl(page, ad) ?: return false)
                 return false
             }
 
@@ -128,7 +109,7 @@ class NearbyBrowseBusiness(
 
             val region = scope.scrollRegion(ad)
             val target = if (preferProfile || region == null)
-                scope.read(ad)?.people?.randomOrNull(random)
+                scope.read(ad)?.randomOrNull(random)
             else null
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
@@ -163,14 +144,7 @@ class NearbyBrowseBusiness(
         }
     }
 
-    private fun finish(supplied: AccessibilityNodeInfo?) {
-        val current = supplied?.takeIf { current(it) }
-        val page = current ?: return
-        if (departureConfirmed(page)) {
-            stopRound("ROUND_DEFERRED")
-            return
-        }
-        val target = NearbyPage.dynamicControl(page) ?: return
+    private fun finish(page: AccessibilityNodeInfo, target: Rect) {
         RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
         val coordinate = gesture.coordinates() ?: return
         val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
