@@ -88,7 +88,7 @@ internal fun executeImageDetail(
     navigationPause: (Long) -> Unit
 ): Result {
     fun fault(reason: String): Result {
-        RuntimeLog.fault("动态详情", "事务结果", reason, service)
+        RuntimeLog.fault("动态详情", "事务结果", reason)
         return Result(Status.FAILED, false, reason)
     }
 

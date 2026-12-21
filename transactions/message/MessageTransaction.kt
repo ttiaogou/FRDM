@@ -211,7 +211,7 @@ internal class MessageTransactionImpl(
             try {
                 data.recordNotSent(scope, taskId, index, action)
             } catch (e: Exception) {
-                RuntimeLog.fault("数据", "未发送事实保存", "STORAGE_UNCONFIRMED", service)
+                RuntimeLog.fault("数据", "未发送事实保存", "STORAGE_UNCONFIRMED")
             }
         }
         try {
@@ -225,12 +225,12 @@ internal class MessageTransactionImpl(
                 if (page == null || native == null ||
                     native.status !in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)) {
                     if (!active()) throw InterruptedException()
-                    RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE", service)
+                    RuntimeLog.fault("消息", "采集未完成", "MESSAGE_INTAKE_UNAVAILABLE")
                     return@execution MessageOutcome.FAILED
                 }
                 // Older rows remain readable facts, but cannot become current reply targets.
                 if (native.atLatest != true) {
-                    RuntimeLog.fault("消息", "回复范围", "LATEST_RANGE_UNCONFIRMED; rows=${native.rows.size}; latest=${native.atLatest}", service)
+                    RuntimeLog.fault("消息", "回复范围", "LATEST_RANGE_UNCONFIRMED; rows=${native.rows.size}; latest=${native.atLatest}")
                     return@execution MessageOutcome.RETRYABLE
                 }
                 val requested = currentReplyRange(native.rows)
@@ -263,7 +263,7 @@ internal class MessageTransactionImpl(
                         }
                         if (selected.isEmpty()) {
                             val reason = if (initial.currentRange == null) "CURRENT_REPLY_RANGE_UNPROVEN" else "NO_REPLY_TARGETS"
-                            RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation?.rows.orEmpty().mapNotNull { it.ocrEvidence?.failure }}", service)
+                            RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation?.rows.orEmpty().mapNotNull { it.ocrEvidence?.failure }}")
                             return@execution MessageOutcome.RETRYABLE
                         }
                         val (created, observedContext) = data.enqueue(scope, taskId, selected, initial.rows, request.visitId)
@@ -334,11 +334,11 @@ internal class MessageTransactionImpl(
                         return@execution MessageOutcome.NO_REPLY
                     }
                     if (decision.code == AiError.CANCELLED) RuntimeLog.normal("AI", "生成结果", "CANCELLED")
-                    else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}", service)
+                    else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}")
                     return@execution (if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
                 }
                 decision as AiResult.Decision
-                if (decision.localFallback) RuntimeLog.faultAsync("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}", service)
+                if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}")
                 else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")
                 val generation = if (decision.localFallback) ReplyTask.Generation.LOCAL_FALLBACK
                     else ReplyTask.Generation.REMOTE
@@ -352,7 +352,7 @@ internal class MessageTransactionImpl(
                         ?.let(MomoComposer::resolveEditor)
                     if (editor == null) {
                         if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE", service)
+                        RuntimeLog.fault("消息", "输入目标", "INPUT_CONTROL_UNAVAILABLE")
                         return@execution MessageOutcome.FAILED
                     }
                     val entered = try {
@@ -362,7 +362,7 @@ internal class MessageTransactionImpl(
                                 (result.detail?.let { "; detail=$it" } ?: "")
                             if (result.status == InputStatus.COMPLETE || result.status == InputStatus.CANCELLED)
                                 RuntimeLog.normal("文本输入", "输入结果", inputFact)
-                            else RuntimeLog.fault("文本输入", "输入结果", inputFact, service)
+                            else RuntimeLog.fault("文本输入", "输入结果", inputFact)
                         }
                     } finally { editor.recycle() }
                     if (entered.status != InputStatus.COMPLETE)
@@ -372,7 +372,7 @@ internal class MessageTransactionImpl(
                         ?.let(MomoComposer::resolveSend)
                     if (ready == null || button == null) {
                         if (!active()) throw InterruptedException()
-                        RuntimeLog.fault("消息", "发送目标", "SEND_CONTROL_UNAVAILABLE", service)
+                        RuntimeLog.fault("消息", "发送目标", "SEND_CONTROL_UNAVAILABLE")
                         return@execution MessageOutcome.FAILED
                     }
                     // Missing collection evidence must not prevent the actual send.
@@ -383,7 +383,7 @@ internal class MessageTransactionImpl(
                     try {
                         data.recordSendUnknown(scope, taskId, index, action)
                     } catch (e: Exception) {
-                        RuntimeLog.fault("数据", "发送前事实保存", "STORAGE_UNCONFIRMED", service)
+                        RuntimeLog.fault("数据", "发送前事实保存", "STORAGE_UNCONFIRMED")
                         return@execution MessageOutcome.FAILED
                     }
                     pendingSend = true
@@ -409,7 +409,7 @@ internal class MessageTransactionImpl(
                         data.recordSent(scope, taskId, index, action)
                         true
                     } catch (e: Exception) {
-                        RuntimeLog.faultAsync("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED", service)
+                        RuntimeLog.fault("数据", "发送回执保存", "SEND_CONFIRMED; STORAGE_UNCONFIRMED")
                         false
                     }
                     if (!saved) receiptsSaved = false
@@ -420,7 +420,7 @@ internal class MessageTransactionImpl(
                     try {
                         val rows = sent.rows
                         if (rows == null)
-                            RuntimeLog.faultAsync("消息", "历史采集", "HISTORY_INTAKE_UNAVAILABLE", service)
+                            RuntimeLog.fault("消息", "历史采集", "HISTORY_INTAKE_UNAVAILABLE")
                         else {
                             val page = currentRoot
                             val recognized = if (page != null) {
@@ -439,7 +439,7 @@ internal class MessageTransactionImpl(
                     } catch (e: java.util.concurrent.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        RuntimeLog.faultAsync("消息", "历史保存", "HISTORY_INTAKE_FAILED", service)
+                        RuntimeLog.fault("消息", "历史保存", "HISTORY_INTAKE_FAILED")
                     }
                 }
                 MessageOutcome.SENT
@@ -455,8 +455,8 @@ internal class MessageTransactionImpl(
             else MessageOutcome.CANCELLED
         } catch (e: Exception) {
             if (e is ConversationDataException)
-                RuntimeLog.fault("数据", "消息事务", e.code.name, service)
-            else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION", service)
+                RuntimeLog.fault("数据", "消息事务", e.code.name)
+            else RuntimeLog.fault("消息", "事务结果", "MESSAGE_EXECUTION_EXCEPTION")
             result = if (pendingSend) MessageOutcome.SEND_UNKNOWN
             else MessageOutcome.FAILED
         }
@@ -483,9 +483,9 @@ internal class MessageTransactionImpl(
         else MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
         when (evidence.status) {
             MessageParser.SendStatus.FAILED ->
-                RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE", service)
+                RuntimeLog.fault("消息", "发送确认", "SEND_EXPLICIT_FAILURE")
             MessageParser.SendStatus.UNKNOWN ->
-                RuntimeLog.fault("消息", "发送确认", "SEND_UNCONFIRMED", service)
+                RuntimeLog.fault("消息", "发送确认", "SEND_UNCONFIRMED")
             MessageParser.SendStatus.SUCCESS -> Unit
         }
         return evidence

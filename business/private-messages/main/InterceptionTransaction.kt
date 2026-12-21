@@ -46,7 +46,7 @@ internal class InterceptionTransaction(
 
     private fun click(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?): Boolean {
         val target = locate(page) ?: run {
-            if (active()) RuntimeLog.fault("拦截", "点击目标", "TARGET_UNAVAILABLE", service)
+            if (active()) RuntimeLog.fault("拦截", "点击目标", "TARGET_UNAVAILABLE")
             return false
         }
         return gestureTool.tap(service, page, target) == GestureStatus.COMPLETED
@@ -57,7 +57,7 @@ internal class InterceptionTransaction(
         if (!click(page, locate)) return null
         releaseRoots()
         return readRoot(arrived) ?: run {
-            if (active()) RuntimeLog.fault("拦截", "节点识别", "NEXT_CONTROL_UNAVAILABLE", service)
+            if (active()) RuntimeLog.fault("拦截", "节点识别", "NEXT_CONTROL_UNAVAILABLE")
             null
         }
     }
@@ -68,7 +68,7 @@ internal class InterceptionTransaction(
     }
 
     private fun finishUnavailable(reason: String): PrivateFollowUpResult {
-        if (active()) RuntimeLog.fault("拦截", "事务故障", reason, service)
+        if (active()) RuntimeLog.fault("拦截", "事务故障", reason)
         return returnUnavailable(reason)
     }
 
@@ -81,11 +81,11 @@ internal class InterceptionTransaction(
         try {
             if (!active()) return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
             val chat = readRoot(parentMatches) ?: run {
-                if (active()) RuntimeLog.fault("拦截", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED", service)
+                if (active()) RuntimeLog.fault("拦截", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED")
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
             }
             if (InterceptionPage.avatar(chat) == null) {
-                if (active()) RuntimeLog.fault("拦截", "入口目标", "INTERCEPTION_ENTRY_UNAVAILABLE", service)
+                if (active()) RuntimeLog.fault("拦截", "入口目标", "INTERCEPTION_ENTRY_UNAVAILABLE")
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")

@@ -63,11 +63,11 @@ internal class GestureEngine(
             enqueue(entry)
         } catch (failure: RuntimeException) {
             cancelEntry(entry)
-            RuntimeLog.fault("手势", request.description, "提交异常: ${failure.javaClass.simpleName}", service)
+            RuntimeLog.fault("手势", request.description, "提交异常: ${failure.javaClass.simpleName}")
             return delayedResult(entry, completion.getNow(GestureStatus.UNKNOWN))
         }
         if (!accepted) {
-            RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected", service)
+            RuntimeLog.fault("手势", request.description, "NOT_DISPATCHED: enqueue rejected")
             return delayedResult(entry, GestureStatus.NOT_DISPATCHED)
         }
         val status = try {
@@ -77,7 +77,7 @@ internal class GestureEngine(
             // Serialize delivery for this request, not physical engine ownership.
             synchronized(completion) {
                 if (!completion.isDone) {
-                    RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认", service)
+                    RuntimeLog.fault("手势", request.description, "调用等待超时; 物理结果未确认")
                     // Caller result only; physical ownership and late receipts stay in the engine.
                     completion.complete(GestureStatus.UNKNOWN)
                 }
@@ -149,7 +149,7 @@ internal class GestureEngine(
                 GestureVisualizationResult.SHOWN -> error("Shown visualization is not a rejection")
             }
             runCatching { visualizer.onFailed(command, reason) }
-            RuntimeLog.faultAsync("手势", entry.request.description, reason, service)
+            RuntimeLog.fault("手势", entry.request.description, reason)
         }
         dispatch(entry, command)
     }
@@ -291,7 +291,7 @@ internal class GestureEngine(
             }
         } else if (status == GestureStatus.COMPLETED || status == GestureStatus.CANCELLED) {
             val fact = "${entry.request.intent.javaClass.simpleName}: 迟到平台回执=$actualReason; 业务结果不变"
-            if (actualReason == "CANCELLED") RuntimeLog.faultAsync("手势", entry.request.description, fact, service)
+            if (actualReason == "CANCELLED") RuntimeLog.fault("手势", entry.request.description, fact)
             else RuntimeLog.normal("手势", entry.request.description, fact)
         }
         pump()
@@ -302,7 +302,6 @@ internal class GestureEngine(
         status: GestureStatus,
         reason: String
     ) {
-        // Fault saving may wait for IO; never hold the physical engine lock here.
         synchronized(entry.completion) {
             val alreadyDelivered = entry.completion.isDone
             val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
@@ -312,10 +311,8 @@ internal class GestureEngine(
                 (reason == "closed" && status == GestureStatus.NOT_DISPATCHED) ||
                 (alreadyDelivered && status == GestureStatus.UNKNOWN)) {
                 RuntimeLog.normal("手势", entry.request.description, fact)
-            } else if (alreadyDelivered) {
-                RuntimeLog.faultAsync("手势", entry.request.description, fact, service)
             } else {
-                RuntimeLog.fault("手势", entry.request.description, fact, service)
+                RuntimeLog.fault("手势", entry.request.description, fact)
             }
             entry.completion.complete(status)
         }
