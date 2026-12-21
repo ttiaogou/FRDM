@@ -92,6 +92,12 @@ internal object DynamicReadingPage {
                     children.drop(1).any { it?.kind("FrameLayout") == true } &&
                     children.drop(1).any { it?.kind("ViewGroup") == true }
             }
+            if (returnOnly && entered == ReadingKind.ORDINARY) {
+                val toolbar = root.walk { !it.kind("RecyclerView") }.filter(::header).singleOrNull()
+                    ?: return null
+                val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
+                return ReadingSurface(ReadingKind.ORDINARY, close, null)
+            }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
             var matchedScreen: AccessibilityNodeInfo? = null
             for (container in root.walk { !it.kind("RecyclerView") }) {
@@ -112,7 +118,6 @@ internal object DynamicReadingPage {
             }
             val (header, holder, list) = match ?: return null
             val close = try { childOrNull(header, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
-            if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, close, null)
             val screen = matchedScreen ?: return null
             return readOrdinaryFacts(screen, holder, list, close, facts)
         } catch (_: NodeUnavailable) {
