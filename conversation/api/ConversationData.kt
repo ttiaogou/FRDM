@@ -317,12 +317,8 @@ class ConversationData internal constructor(
         if (evidence.isEmpty()) return@synchronized
         val at = now()
         val s = state(at)
-        saveUnbound(s, scope, evidence, at)
-    }
-
-    private fun saveUnbound(s: State, scope: ConversationScope, rows: List<MessageEvidence>, at: Long) {
         val saved = s.histories.singleOrNull { it.scope == scope }
-        val next = History(scope, saved?.firstRecordedAtMillis ?: at, saved?.rows.orEmpty() + rows)
+        val next = History(scope, saved?.firstRecordedAtMillis ?: at, saved?.rows.orEmpty() + evidence)
         persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
     }
 
