@@ -98,24 +98,35 @@ internal object DynamicReadingPage {
                 }
             }
             val (header, holder, list) = match ?: return null
-            if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, childOrNull(header, 0)?.safe(w), null)
+            val close = try { childOrNull(header, 0)?.safe(w) } catch (_: NodeUnavailable) { null }
+            if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, close, null)
             val screen = matchedScreen ?: return null
-            val outside = screen.childSlots().filterNotNull().filter { it != holder && it.childSlots().none { child -> child == list } }
-                .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
-            // End markers, post counts and text consume this list.
-            // The surrounding header's unrelated text is not part of that proof.
-            val listNodes = if (facts) list.walk().toList() else emptyList()
+            // Unavailable reading geometry cannot invalidate the recognized detail.
+            val outside = try {
+                screen.childSlots().filterNotNull().filter { it != holder && it.childSlots().none { child -> child == list } }
+                    .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
+            } catch (_: NodeUnavailable) { null }
+            val listNodes = mutableListOf<AccessibilityNodeInfo>()
+            var terminal: AccessibilityNodeInfo? = null
+            try {
+                for (node in list.walk()) {
+                    if (facts) listNodes.add(node)
+                    if (terminal == null && node.visibleRegion() &&
+                        node.label() in setOf("没有更多评论了", "暂无评论", "相似动态")) {
+                        terminal = node
+                        if (!facts) break
+                    }
+                }
+            } catch (_: NodeUnavailable) { /* Keep facts already read from this list. */ }
             val relevant = listNodes.filter { it.visibleRegion() }
-            val terminal = (if (facts) relevant.asSequence() else list.walk().filter { it.visibleRegion() }).firstOrNull { it.label() in setOf("没有更多评论了", "暂无评论", "相似动态") }
             val limit = terminal?.bounds?.top ?: list.bounds.bottom
             val readingArea = list.takeIf { it.visibleRegion() }?.bounds?.intersection(w)?.let {
                 Rect(it.left, maxOf(it.top, holder.takeIf { h -> h.visibleRegion() }?.bounds?.bottom ?: it.top),
                     it.right, minOf(it.bottom, limit))
                     .takeIf(Rect::valid)
             }
-            val viewport = safeViewport(readingArea.takeIf { list.isEnabled }, outside)
-            if (!facts) return ReadingSurface(ReadingKind.ORDINARY, childOrNull(header, 0)?.safe(w), viewport,
-                terminal != null)
+            val viewport = outside?.let { safeViewport(readingArea.takeIf { list.isEnabled }, it) }
+            if (!facts) return ReadingSurface(ReadingKind.ORDINARY, close, viewport, terminal != null)
             val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
                 ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
             val post = listNodes.asSequence().drop(1).firstOrNull { n ->
@@ -128,10 +139,10 @@ internal object DynamicReadingPage {
                 }
                 } catch (_: NodeUnavailable) { false }
             }
-            val content = post?.let { childOrNull(it, 0) }
+            val content = try { post?.let { childOrNull(it, 0) } } catch (_: NodeUnavailable) { null }
             val body = try {
                 val bodyNodes = content?.childSlots()?.filterNotNull()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
-                textSamples(bodyNodes, readingArea, outside)
+                if (outside == null) emptyList() else textSamples(bodyNodes, readingArea, outside)
             } catch (_: NodeUnavailable) { emptyList() }
             val imageCount = try { content?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::child) }?.count { n ->
                 n.kind("FrameLayout") && n.isClickable && n.children().any { it.kind("ImageView") }
@@ -156,11 +167,11 @@ internal object DynamicReadingPage {
                 }
                 } catch (_: NodeUnavailable) { emptyList() }
             }
-            return ReadingSurface(ReadingKind.ORDINARY, childOrNull(header, 0)?.safe(w), viewport,
+            return ReadingSurface(ReadingKind.ORDINARY, close, viewport,
                 terminal != null,
                 body = body,
                 comments = commentBodies.flatMap { node ->
-                    try { textSamples(listOf(node), readingArea, outside) }
+                    try { if (outside == null) emptyList() else textSamples(listOf(node), readingArea, outside) }
                     catch (_: NodeUnavailable) { emptyList() }
                 }.distinctBy { it.bounds },
                 images = imageCount, commentCount = commentCount, likes = likes)
