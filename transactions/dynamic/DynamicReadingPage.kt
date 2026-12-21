@@ -75,16 +75,20 @@ internal object DynamicReadingPage {
             fun header(n: AccessibilityNodeInfo): Boolean {
                 if (!n.kind("ViewGroup")) return false
                 val children = n.childSlots()
-                return children.firstOrNull()?.kind("ImageView") == true &&
+                return ((entered == ReadingKind.ORDINARY && children.firstOrNull() == null) || children.firstOrNull()?.kind("ImageView") == true) &&
                     children.drop(1).any { it?.kind("FrameLayout") == true } &&
                     children.drop(1).any { it?.kind("ViewGroup") == true }
             }
             // Once ordinary detail has been entered, returning consumes only its
             // existing header structure, not the reading list or its contents.
             if (entered == ReadingKind.ORDINARY && returnOnly) {
-                val headers = root.walk { !it.kind("RecyclerView") }.filter(::header)
+                val headers = root.walk { !it.kind("RecyclerView") }.filter(::header).filter { candidate ->
+                    val ancestors = path(candidate).dropLast(1)
+                    ancestors.size >= 2 && ancestors.last().kind("FrameLayout") &&
+                        ancestors.dropLast(1).any { it.kind("FrameLayout") }
+                }
                 val target = headers.singleOrNull() ?: return null
-                val close = try { childOrNull(target, 0)?.safe(w) } catch (_: NodeUnavailable) { null }
+                val close = try { childOrNull(target, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
                 return ReadingSurface(ReadingKind.ORDINARY, close, null)
             }
             var match: Triple<AccessibilityNodeInfo, AccessibilityNodeInfo, AccessibilityNodeInfo>? = null
@@ -106,11 +110,11 @@ internal object DynamicReadingPage {
                 }
             }
             val (header, holder, list) = match ?: return null
-            val close = try { childOrNull(header, 0)?.safe(w) } catch (_: NodeUnavailable) { null }
+            val close = try { childOrNull(header, 0)?.takeIf { it.kind("ImageView") }?.safe(w) } catch (_: NodeUnavailable) { null }
             val screen = matchedScreen ?: return null
             // Unavailable reading geometry cannot invalidate the recognized detail.
             val outside = try {
-                screen.childSlots().filterNotNull().filter { it != holder && it.childSlots().none { child -> child == list } }
+                screen.children().filter { it != holder && it.children().none { child -> child == list } }
                     .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             } catch (_: NodeUnavailable) { null }
             val listNodes = mutableListOf<AccessibilityNodeInfo>()
@@ -204,7 +208,7 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
     fun child(parent: AccessibilityNodeInfo, index: Int) = childOrNull(parent, index) ?: throw NodeUnavailable()
     // Preserve native indices even when an individual child is unavailable.
     fun AccessibilityNodeInfo.childSlots() = (0 until childCount).map { childOrNull(this, it) }
-    fun AccessibilityNodeInfo.children() = (0 until childCount).map { child(this, it) }
+    fun AccessibilityNodeInfo.children() = childSlots().map { it ?: throw NodeUnavailable() }
     fun AccessibilityNodeInfo.walk(descend: (AccessibilityNodeInfo) -> Boolean = { true }) =
         walkNodes(this, { it }, descend, { it.childCount }, child = ::childOrNull)
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {

@@ -166,6 +166,7 @@ internal class DynamicReadingTransaction(
         var planned = 0
         var completed = 0
         var facts: ReadingContent? = null
+        var returnReason: String? = null
         try {
             val entry = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE")
             try {
@@ -188,7 +189,7 @@ internal class DynamicReadingTransaction(
                 try {
                     if (page.packageName?.toString() != MOMO) return detailScopeLeft(false)
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null,
-                        returnOnly = facts != null && (completed >= planned || clock() >= deadline))
+                        returnOnly = facts != null && (returnReason != null || completed >= planned || clock() >= deadline))
                         ?: return failed("DETAIL_SURFACE_UNCONFIRMED")
                     if (entered == null) {
                         entered = surface.kind
@@ -230,7 +231,7 @@ internal class DynamicReadingTransaction(
                     if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
                     val actualNow = clock()
                     val remaining = minOf(interval - (actualNow - since), deadline - actualNow)
-                    val readingEnded = actualNow >= deadline || (completed < planned && surface.viewport == null)
+                    val readingEnded = returnReason != null || actualNow >= deadline || (completed < planned && surface.viewport == null)
                     if (surface.kind != ReadingKind.VIDEO && !readingEnded && remaining > 0L) {
                         RuntimeLog.normal("动态详情", "阅读停留", "kind=$entered; completed=$completed; planned=$planned; elapsedMs=${actualNow - started}; remainingMs=$remaining")
                         release()
@@ -238,6 +239,13 @@ internal class DynamicReadingTransaction(
                         continue
                     }
                     if (surface.kind == ReadingKind.VIDEO || surface.bottom || completed >= planned || readingEnded) {
+                        if (returnReason == null) returnReason = when {
+                            surface.kind == ReadingKind.VIDEO -> "VIDEO"
+                            actualNow >= deadline -> "BUDGET_ENDED"
+                            surface.bottom -> "BOTTOM"
+                            completed >= planned -> "PLAN_COMPLETED"
+                            else -> "VIEWPORT_UNAVAILABLE"
+                        }
                         val close = surface.close
                         if (close == null) {
                             release()
@@ -245,7 +253,7 @@ internal class DynamicReadingTransaction(
                             continue
                         }
                         if (surface.kind != ReadingKind.VIDEO)
-                            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${if (completed >= planned || actualNow >= deadline) "NOT_READ" else surface.bottom.toString()}; reason=${when { actualNow >= deadline -> "BUDGET_ENDED"; surface.bottom -> "BOTTOM"; completed >= planned -> "PLAN_COMPLETED"; else -> "VIEWPORT_UNAVAILABLE" }}; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
+                            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; bottom=${if (completed >= planned || actualNow >= deadline) "NOT_READ" else surface.bottom.toString()}; reason=$returnReason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         val status = gestureTool.tap(service, page, close)
                         if (status != GestureStatus.COMPLETED)
