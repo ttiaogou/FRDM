@@ -328,7 +328,7 @@ class FloatingWindowService : Service() {
 
     private fun scheduleIdle() {
         main.removeCallbacks(idle)
-        main.postDelayed(idle, IDLE_MS)
+        if (!pressed && !tucked && launcher != null) main.postDelayed(idle, IDLE_MS)
     }
 
     private fun removeWindow(view: View) {
@@ -339,6 +339,7 @@ class FloatingWindowService : Service() {
         view.isClickable = false
         view.isFocusable = false
         view.visibility = View.GONE
+        val failure = floatingPlatformFailure { windows.removeViewImmediate(view) }
         if (failure != null) {
             Toast.makeText(this, "悬浮窗移除未确认", Toast.LENGTH_SHORT).show()
         } else {
