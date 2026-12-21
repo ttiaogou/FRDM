@@ -35,12 +35,11 @@ class NearbyBrowseBusiness(
 
     private var deadline = 0L
     private var closeAttempted = false
-    private var preferProfile = false
+
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (roundActive) report(reason, nature)
         roundActive = false
-        preferProfile = false
         closeAttempted = false
     }
 
@@ -83,7 +82,6 @@ class NearbyBrowseBusiness(
 
     private fun drive(page: AccessibilityNodeInfo): Boolean {
         if (clock() >= deadline) {
-            preferProfile = false
             val ad = NearbyPage.exitAdvertisement(page)
             if (ad == null) closeAttempted = false
             val target = NearbyPage.dynamicControl(page, ad)
@@ -102,6 +100,7 @@ class NearbyBrowseBusiness(
             if (ad?.close != null && !closeAttempted) return closeAdvertisement(page, ad.close)
 
             val region = scope.scrollRegion(ad)
+            val preferProfile = random.nextInt(100) >= 70
             val target = if (preferProfile || region == null)
                 scope.read(ad)?.randomOrNull(random)
             else null
@@ -112,7 +111,6 @@ class NearbyBrowseBusiness(
                     child.browsePersonalDynamics(10) else null
                 val returnResult = if (visit?.status == ProfileVisitTransaction.Status.COMPLETED) child.returnFromProfile() else null
                 val returned = returnResult == ProfileVisitTransaction.Status.COMPLETED
-                preferProfile = false
                 if (!returned) {
                     if (visit?.status == ProfileVisitTransaction.Status.CANCELLED)
                         RuntimeLog.normal("附近", "资料查阅结束", visit?.reason ?: "CANCELLED")
@@ -133,7 +131,6 @@ class NearbyBrowseBusiness(
                 GestureExecutionContext(coordinates), "nearby-list-scroll"
             )
             val submitted = gesture.submitDirect(service, page, request)
-            preferProfile = true
             return submitted == GestureStatus.COMPLETED
         }
     }
