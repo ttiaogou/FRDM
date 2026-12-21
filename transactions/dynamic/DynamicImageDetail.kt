@@ -101,7 +101,8 @@ internal fun executeImageDetail(
     var readComments = false
     var deadline = 0L
     var next = 0L
-    var completed = 0
+    var viewed = 1
+    var lastSwipePosition: ImagePosition? = null
     while (!Thread.currentThread().isInterrupted) {
         val pause = minOf(next, deadline) - clock()
         if (imagePlan != null && pause > 0L) { navigationPause(pause); continue }
@@ -118,7 +119,7 @@ internal fun executeImageDetail(
                 if (index != null || close != null || comment != null) {
                     val (position, total) = imagePosition(index?.label().orEmpty())
                     val unknown = total == null || total <= 0
-                    if (!unknown && imagePlan == null) {
+                    if (!unknown && position != null && imagePlan == null) {
                         val body = tree.imageBody()
                         val native = DynamicText.nativeCounts(body, emptyList())
                         val facts = ReadingContent(native.first, native.second, total, tree.commentTotal(),
@@ -145,8 +146,15 @@ internal fun executeImageDetail(
                     } else {
                         val plan = imagePlan
                         if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
-                        if (unknown || plan == null || completed >= plan.targetImages - 1 || total == 1 ||
-                            position?.let { it.current == if (plan.direction == ImageDirection.LEFT) it.total else 1 } == true) {
+                        val previous = lastSwipePosition
+                        val advanced = previous == null || (position != null && position.total == previous.total &&
+                            if (plan?.direction == ImageDirection.LEFT) position.current > previous.current else position.current < previous.current)
+                        if (previous != null) {
+                            if (advanced) viewed++
+                            RuntimeLog.normal("动态详情", "动作推进", "from=$previous; position=$position; viewed=$viewed; targetImages=${plan?.targetImages}")
+                        }
+                        if (unknown || position == null || plan == null || !advanced || viewed >= plan.targetImages ||
+                            position.current == if (plan.direction == ImageDirection.LEFT) position.total else 1) {
                             if (!unknown && readComments && comment != null) {
                                 val status = gestureTool.tap(service, page, comment)
                                 if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_COMMENT_ENTRY_" + status.name)
@@ -167,11 +175,10 @@ internal fun executeImageDetail(
                             val viewport = safeViewport(pager, obstacles)
                             if (viewport != null) {
                                 val now = clock()
-                                next = now + (deadline - now).coerceAtLeast(0L) / (plan.targetImages - 1 - completed)
+                                next = now + (deadline - now).coerceAtLeast(0L) / (plan.targetImages - viewed)
                                 val status = swipeImage(service, gestureTool, page, viewport, plan.direction) ?: return fault("DYNAMIC_IMAGE_COORDINATES_UNAVAILABLE")
                                 if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_HORIZONTAL_" + status.name)
-                                completed++
-                                RuntimeLog.normal("动态详情", "动作推进", "direction=${plan.direction}; completed=$completed; planned=${plan.targetImages - 1}")
+                                lastSwipePosition = position
                                 continue
                             }
                         }
