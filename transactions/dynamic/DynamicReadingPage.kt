@@ -145,14 +145,28 @@ internal object DynamicReadingPage {
                     .filter { it.visibleRegion() && (it.isClickable || it.isLongClickable || it.isEditable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }.map { it.bounds }
             } catch (_: NodeUnavailable) { null }
             val listNodes = mutableListOf<AccessibilityNodeInfo>()
+            val children = mutableMapOf<AccessibilityNodeInfo, MutableMap<Int, AccessibilityNodeInfo>>()
+            val textAllowed = mutableSetOf<AccessibilityNodeInfo>()
+            val listTextAllowed = try { path(list).none { it.protectedText() } } catch (_: NodeUnavailable) { false }
+            if (listTextAllowed) textAllowed.add(list)
+            fun slots(node: AccessibilityNodeInfo) =
+                (0 until node.childCount).map { children[node]?.get(it) }
+            fun label(node: AccessibilityNodeInfo) =
+                if (node in textAllowed) node.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                    ?: node.contentDescription?.toString()?.trim().orEmpty() else ""
             var terminal: AccessibilityNodeInfo? = null
             var observedCommentCount: Int? = null
             var noComments = false
             try {
-                for (node in list.walk()) {
+                for (node in walkNodes(list, { it }, { true }, { it.childCount }, child = { parent, index ->
+                    childOrNull(parent, index)?.also { child ->
+                        if (facts) children.getOrPut(parent) { mutableMapOf() }[index] = child
+                        if (parent in textAllowed && !child.protectedText()) textAllowed.add(child)
+                    }
+                })) {
                     if (facts) listNodes.add(node)
                     if (node.visibleRegion() && (facts || terminal == null)) {
-                        val label = node.label()
+                        val label = label(node)
                         if (facts) {
                             if (observedCommentCount == null) observedCommentCount = commentCount(label)
                             if (label == "暂无评论") noComments = true
@@ -178,13 +192,13 @@ internal object DynamicReadingPage {
                 try {
                     if (!n.kind("ViewGroup") || n.childCount < 3) null
                     else {
-                        val content = childOrNull(n, 0)
-                        val interaction = childOrNull(n, 2)
+                        val content = children[n]?.get(0)
+                        val interaction = children[n]?.get(2)
                         if (content?.kind("ViewGroup") != true ||
-                            childOrNull(n, 1)?.kind("View") != true ||
+                            children[n]?.get(1)?.kind("View") != true ||
                             interaction?.kind("ViewGroup") != true) null
                         else {
-                            val children = content.childSlots()
+                            val children = slots(content)
                             if (children.any { it?.kind("View") == true || it?.kind("ViewGroup") == true })
                                 Triple(content, interaction, children)
                             else null
@@ -195,23 +209,24 @@ internal object DynamicReadingPage {
             val content = post?.first
             val body = try {
                 val bodyNodes = post?.third?.filterNotNull()?.filter { (it.kind("View") || it.kind("TextView")) && it.visibleRegion() }.orEmpty()
-                if (outside == null) emptyList() else textSamples(bodyNodes, readingArea, outside)
+                if (outside == null) emptyList() else textSamples(bodyNodes.filter { it in textAllowed }, readingArea, outside)
             } catch (_: NodeUnavailable) { emptyList() }
-            val imageCount = try { content?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::childOrNull) }?.count { n ->
-                n.kind("FrameLayout") && n.isClickable && n.childSlots().any { it?.kind("ImageView") == true }
-            } } catch (_: NodeUnavailable) { null }
+            val imageCount = content?.let { scope ->
+                walkNodes(scope, { it }, { true }, { it.childCount }, child = { parent, index -> children[parent]?.get(index) })
+                    .count { n -> n.kind("FrameLayout") && n.isClickable && slots(n).any { it?.kind("ImageView") == true } }
+            }
             // First interaction branch is the like counter in the observed post row.
-            val likes = try { post?.second?.let { childOrNull(it, 0) }?.let { childOrNull(it, 0) }
-                ?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = ::childOrNull) }
-                ?.filter { it.kind("TextView") }?.map { it.labelStrict() }?.filter { digits.matches(it) }
-                ?.joinToString("")?.toIntOrNull() } catch (_: NodeUnavailable) { null }
+            val likes = post?.second?.let { children[it]?.get(0) }?.let { children[it]?.get(0) }
+                ?.let { scope -> walkNodes(scope, { it }, { true }, { it.childCount }, child = { parent, index -> children[parent]?.get(index) }) }
+                ?.filter { it.kind("TextView") }?.map { label(it) }?.filter { digits.matches(it) }
+                ?.joinToString("")?.toIntOrNull()
             val commentBodies = relevant.flatMap { row ->
                 try {
                 if (!row.kind("FrameLayout") || row.childCount < 3) emptyList()
-                else row.childSlots().let { parts ->
+                else slots(row).let { parts ->
                     if (parts[0]?.kind("FrameLayout") != true || parts[1]?.kind("ViewGroup") != true ||
                         parts[2]?.kind("ViewGroup") != true) emptyList()
-                    else parts[1]?.childSlots()?.let { children ->
+                    else parts[1]?.let(::slots)?.let { children ->
                         if (children.size >= 3 && children.first()?.kind("ViewGroup") == true &&
                             children.last()?.kind("ViewGroup") == true)
                             listOfNotNull(children[1]).filter { it.kind("View") || it.kind("TextView") }
@@ -224,7 +239,7 @@ internal object DynamicReadingPage {
                 terminal != null,
                 body = body,
                 comments = commentBodies.flatMap { node ->
-                    try { if (outside == null) emptyList() else textSamples(listOf(node), readingArea, outside) }
+                    try { if (outside == null) emptyList() else textSamples(listOf(node).filter { it in textAllowed }, readingArea, outside) }
                     catch (_: NodeUnavailable) { emptyList() }
                 }.distinctBy { it.bounds },
                 images = imageCount, commentCount = commentCount, likes = likes)
@@ -267,15 +282,6 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
         result.add(root)
         return result.asReversed()
     }
-    fun textAllowed(node: AccessibilityNodeInfo) = path(node).none { it.protectedText() }
-    fun AccessibilityNodeInfo.labelStrict(): String {
-        if (text.isNullOrBlank() && contentDescription.isNullOrBlank()) return ""
-        if (!textAllowed(this)) return ""
-        return text?.toString()?.trim()?.takeIf(String::isNotEmpty)
-            ?: contentDescription?.toString()?.trim().orEmpty()
-    }
-    fun AccessibilityNodeInfo.label(): String =
-        try { labelStrict() } catch (_: NodeUnavailable) { "" }
     fun textSamples(nodes: List<AccessibilityNodeInfo>, viewport: Rect?, excluded: List<Rect> = emptyList()) =
     nodes.filter { it.visibleRegion() && !it.isEditable && !it.isPassword }
         .mapNotNull { n ->
@@ -283,7 +289,6 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
             // Never OCR a crop containing floating controls or author/action metadata.
             if (excluded.any { it.intersection(b) != null }) return@mapNotNull null
             try {
-                if (!textAllowed(n)) return@mapNotNull null
                 ReadingTextSample(b, n.text?.toString()?.takeIf { it.isNotBlank() })
             } catch (_: NodeUnavailable) { null }
         }.distinctBy { it.bounds }
