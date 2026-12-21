@@ -301,95 +301,22 @@ class ConversationData internal constructor(
             val scopedTasks = s.tasks.filter { it.request.scope == scope }
             val reserved = scopedTasks.flatMap { it.reservedTargets }
             val reservedIds = reserved.mapTo(HashSet()) { it.messageId }
-            val pending = saved?.pendingReplyIds.orEmpty()
-            val liveTask = scopedTasks.any {
-                !it.safetyTerminal && it.state in setOf(TaskState.PENDING, TaskState.SEND_UNKNOWN)
-            }
             if (current.isEmpty())
                 return@synchronized LatestObservation(emptyList(), lazyOf(emptyList()), history.isNotEmpty())
-
-            val chain = saved
-                ?.latestChainStart
-                ?.let { id ->
-                    history.drop(history.indexOfFirst { it.stableMessageId == id }.also { check(it >= 0) })
-                }.orEmpty()
-            // Legacy snapshots have no chain: only the latest independently ordered batch is usable.
-            // Observation time selects a legacy batch, never a message's send order.
-            val batch = chain.lastOrNull()?.observationId ?: history.filter { it.stableMessageId != null }.let { bound ->
-                val newest = bound.maxOfOrNull { it.observedAtMillis }
-                bound
-                    .filter { it.observedAtMillis == newest }
-                    .map { it.observationId }
-                    .distinct()
-                    .singleOrNull()
-            }
-            val previous = (chain.ifEmpty { history })
-                .filter { it.observationId == batch && it.stableMessageId != null }
-                .sortedBy { it.rowIndex }
-            val orderedHistory = chain.ifEmpty { previous }
 
             fun exact(
                 a: MessageEvidence,
                 b: MessageEvidence
             ) = a.direction == b.direction && a.kind == b.kind && a.contentRevision == b.contentRevision
 
-            fun anchor(
-                a: MessageEvidence,
-                b: MessageEvidence
-            ) = exact(a, b) && a.direction != Direction.UNKNOWN &&
-                a.rawText?.isNotBlank() == true &&
-                a.kind in setOf(Kind.TEXT, Kind.EMOJI) &&
-                (a.kind == Kind.EMOJI && a.rawText == b.rawText ||
-                    a.qualifiedText()?.let { it == b.qualifiedText() } == true)
-
-            // The caller selects the fresh range from the current authorized snapshot.
+            // The caller selects the fresh range from the current snapshot.
             val rangeStart = current.indexOfFirst { it in requested }
                 .takeIf { it >= 0 } ?: current.size
-            // Each offset represents one alignment, not a separate match per pair of rows.
-            // The previous latest tail must be present in the fresh latest view.
-            val matches = mutableListOf<Triple<Int, Int, Int>>()
-            for (offset in -previous.lastIndex..current.lastIndex) {
-                val old = maxOf(0, -offset);
-                val fresh = maxOf(0, offset)
-                val count = previous.size - old
-                if (count <= 0 || count > current.size - fresh) continue
-
-                fun anchored(i: Int) = anchor(previous[old + i], current[fresh + i])
-                if ((0 until count).any(::anchored) &&
-                    (0 until count).all { i ->
-                        val a = previous[old + i];
-                        val b = current[fresh + i]
-                        exact(a, b) ||
-                            (a.direction == Direction.UNKNOWN || b.direction == Direction.UNKNOWN) &&
-                                a.kind == b.kind && a.rawText?.isNotBlank() == true &&
-                                a.rawText == b.rawText
-                    }
-                ) matches += Triple(old, fresh, count)
-            }
-            // Alignment reuses identities; it never selects the fresh reply range.
-            val overlap = matches.filter { (_, fresh, _) -> fresh <= rangeStart }.singleOrNull()?.takeUnless { (old, fresh, _) ->
-                // Pure memory may have missed an insertion before the matched tail.
-                // When no task owns these identities, the visible order takes precedence.
-                reserved.isEmpty() && pending.isEmpty() && !liveTask && fresh > 0 &&
-                    orderedHistory.takeWhile { it.stableMessageId != previous[old].stableMessageId }
-                        .takeLast(fresh).let { prefix ->
-                            prefix.size != fresh || !prefix.zip(current.take(fresh)).all { (a, b) -> exact(a, b) }
-                        }
-            }
             val mapped = when {
-                overlap != null -> {
-                    val (old, fresh, count) = overlap
-                    current.drop(fresh).mapIndexed { i, row ->
-                        row.withLocalIdentity(
-                            if (i < count) checkNotNull(previous[old + i].stableMessageId)
-                            else "local-" + UUID.randomUUID()
-                        )
-                    }
-                }
                 history.isEmpty() && scopedTasks.isEmpty() ->
                     current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 else -> {
-                    // Reuse the detached-chain path when chat memory cannot align.
+                    // Current observations do not prove historical occurrence identity.
                     // Matching a reserved revision is ambiguity, not proof of the same occurrence.
                     // Do not create a new identity while that actual task association is unproved.
                     val conflict = current.indexOfLast { row ->
@@ -409,9 +336,7 @@ class ConversationData internal constructor(
                     detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
             }
-            val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
-            else emptyList()
-            val linked = past + mapped
+            val linked = mapped
             val selectedIndices = replyRowIndices.orEmpty()
             val selectedRows = mapped.filter { it.rowIndex in selectedIndices }
             val mediaIds = linked.filter { it.nonReplyMedia }.mapNotNullTo(HashSet()) { it.stableMessageId }
@@ -437,30 +362,16 @@ class ConversationData internal constructor(
                 // Only a caller consuming context needs this projection, never a
                 // pre-input, pre-send or receipt frame merely aligning identities.
                 val currentFacts = current.map { row -> mapped.firstOrNull { it.rowIndex == row.rowIndex } ?: row }
-                val context = lazy { contextOf(past, currentFacts, targetIds) }
+                val context = lazy { contextOf(emptyList(), currentFacts, targetIds) }
                 LatestObservation(currentFacts,
                     context, history.isNotEmpty(), replyRows, replySettled = settled, replyTargets = targets)
             }
 
-            val unchanged = chain.isNotEmpty() &&
-                previous.size == mapped.size &&
-                previous.zip(mapped).all { (a, b) ->
-                    a.stableMessageId == b.stableMessageId &&
-                        a.direction == b.direction && a.kind == b.kind &&
-                        a.contentRevision == b.contentRevision &&
-                        a.qualifiedText() == b.qualifiedText() &&
-                        a.projectionCoverage == b.projectionCoverage &&
-                        a.quality == b.quality
-                }
             val mappedIndices = mapped.mapTo(HashSet()) { it.rowIndex }
             val unbound = current.filterNot { it.rowIndex in mappedIndices }
-            if (!unchanged || unbound.isNotEmpty() || pendingIds != saved?.pendingReplyIds.orEmpty()) {
-                // A new association does not erase earlier independently observed facts.
-                val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
-                val rows = history.filter { it.stableMessageId !in linkedIds } + unbound + linked
-                val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId, pendingIds)
-                persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
-            }
+            val next = History(scope, saved?.firstRecordedAtMillis ?: at,
+                history + unbound + linked, linked.first().stableMessageId, pendingIds)
+            persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
             result
         }
 
