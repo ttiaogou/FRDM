@@ -425,7 +425,7 @@ class ConversationData internal constructor(
                 }
                 history.isEmpty() && (!replyRequested || scopedTasks.isEmpty()) ->
                     current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-                replyRequested && pending.isEmpty() && !liveTask -> {
+                replyRequested -> {
                     // Reuse the detached-chain path when chat memory cannot align.
                     // Matching a reserved revision is ambiguity, not proof of the same occurrence.
                     // Do not create a new identity while that actual task association is unproved.
@@ -470,16 +470,8 @@ class ConversationData internal constructor(
             val result = project {
                 val candidates = if (!replyRequested) emptyList() else {
                     val pendingSet = pendingIds.toHashSet()
-                    val selectedIds = selectedRows.mapNotNullTo(HashSet()) { it.stableMessageId }
-                    val own = scopedTasks.singleOrNull { it.request.taskId == replyTaskId && it.state == TaskState.PENDING && !it.safetyTerminal }
-                    val alias = scopedTasks.filter { task -> task.reservedTargets.any { it.messageId in selectedIds } }
-                        .singleOrNull()
-                    val ownedTargets = (own ?: alias?.takeIf { task ->
-                        task.reservedTargets.all { it.messageId in selectedIds }
-                    })?.request?.replyTargets.orEmpty()
                     selectedRows.filter { row ->
-                        row.nonReplyMedia || row.stableMessageId in pendingSet ||
-                            ownedTargets.any { it.messageId == row.stableMessageId }
+                        row.nonReplyMedia || row.stableMessageId in pendingSet
                     }
                 }
                 val targets = candidates.filter {
@@ -487,7 +479,7 @@ class ConversationData internal constructor(
                 }.take(30).map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }
                 val targetIds = targets.mapTo(HashSet()) { it.messageId }
                 val replyRows = candidates.filter { it.qualifiedText() == null || it.stableMessageId in targetIds }
-                val settled = if (!replyRequested || pendingIds.isNotEmpty()) false else {
+                val settled = if (!replyRequested || selectedRows.any { it.stableMessageId in pendingIds }) false else {
                     val settledIds = scopedTasks.filter { it.state == TaskState.COMPLETED || it.safetyTerminal }
                         .flatMap { it.reservedTargets }.mapTo(HashSet()) { it.messageId }
                     selectedRows.any { it.stableMessageId in settledIds } &&

@@ -211,14 +211,6 @@ internal class MessageTransactionImpl(
             result = run execution@{
                 var existing = data.task(scope, taskId)
                 var continuedTaskId: String? = null
-                if (existing != null && existing.state != TaskState.INTERCEPTED &&
-                    existing.state != TaskState.SEND_UNKNOWN &&
-                    (existing.state == TaskState.COMPLETED || existing.safetyTerminal) &&
-                    data.hasPendingReply(scope, taskId)) {
-                    continuedTaskId = taskId
-                    taskId = UUID.randomUUID().toString()
-                    existing = null
-                }
                 val page = admittedPage ?: readRoot()?.takeIf { target.matches(it) }
                 val observed = page?.let(::observeMessages)?.takeIf {
                     it.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
@@ -231,12 +223,17 @@ internal class MessageTransactionImpl(
                 val initial = frame(taskId, observed)
                     ?: return@execution MessageOutcome.FAILED
                 RuntimeLog.normal("消息", "消息采集", "status=${initial.observation.status}; OCR=${initial.observation.ocrStatus}; rows=${initial.rows.size}; replyRows=${initial.replyRows.size}")
+                if (existing != null && existing.state != TaskState.INTERCEPTED &&
+                    initial.replyTargets.isNotEmpty()) {
+                    continuedTaskId = taskId
+                    taskId = UUID.randomUUID().toString()
+                    existing = null
+                }
                 // A proved empty/nontext current range is normal, not missing unread text.
-                // Existing obligations keep their original recovery/settlement path.
                 if (existing == null &&
                     (initial.replySettled && initial.replyTargets.isEmpty() ||
                         initial.currentRange?.all { it.nonReplyMedia } == true &&
-                        initial.replyRows.all { it.nonReplyMedia } && !data.hasPendingReply(scope, taskId))
+                        initial.replyRows.all { it.nonReplyMedia })
                 ) {
                     if (!active()) {
                         RuntimeLog.normal("消息", "事务中断", "INTERRUPTED")
