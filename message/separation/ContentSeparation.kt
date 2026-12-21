@@ -346,7 +346,7 @@ internal object ContentSeparation {
             overlap(region, line).toDouble() / minOf(area(region), area(line)) >= 0.18
     }
 
-    /** The only extra reads are at most two disjoint regions of the same immutable crop. */
+    /** Read at most one remaining text region per line, only when the initial OCR has no usable text. */
     internal fun project(
         pixels: Pixels,
         recognized: List<OcrLineResult>,
