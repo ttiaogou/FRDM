@@ -34,18 +34,6 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         return out
     }
 
-    fun findText(text: String, scope: AccessibilityNodeInfo = tree.root): List<Entry> {
-        val matches = scope.findAccessibilityNodeInfosByText(text)
-        matches.forEach(::own)
-        val out = ArrayList<Entry>()
-        for (node in matches) {
-            if (!node.isVisibleToUser || node.protectedText()) continue
-            val parents = tree.ancestry(node) ?: continue
-            if (parents.none { it.protectedText() }) out += Entry(node, parents)
-        }
-        return out
-    }
-
     // One native title lookup per surface; only the title ancestry is needed.
     val tabTitles: List<Entry>? by lazy {
         tree.find("tv_tab_title")?.filter { it.kind == "TextView" && it.visible() }
@@ -70,58 +58,25 @@ internal class IdRead(
     val conflict: Boolean
 )
 
-private val labelled =
-    Regex("(?:陌陌号|陌陌ID|用户ID|用户号|MOMO\\s*ID|ACCOUNT\\s*ID|USER\\s*ID)\\s*[:：#]?\\s*([A-Za-z0-9_-]{4,32})(?![A-Za-z0-9_-])", RegexOption.IGNORE_CASE)
-private val idValue = Regex("^[A-Za-z0-9_-]{4,32}$")
 private val numeric = Regex("^\\d{6,12}$")
-private val explicitIds = setOf("user_id", "tv_user_id", "momo_id", "tv_momo_id", "profile_user_id", "tv_uid", "uid")
-private val labels = setOf("陌陌号", "陌陌ID", "用户ID", "用户号", "MOMO ID", "USER ID", "ACCOUNT ID")
 
-/** All original ID evidence routes remain; missing unrelated text is not a gate. */
+/** The observed identity row owns its numeric name and sibling icon. */
 internal fun profileId(surface: ProfileSurface): IdRead {
-    val candidates = linkedSetOf<String>()
-    val tree = surface.tree
-    val entries = sequence {
-        for (id in explicitIds + "name") yieldAll(tree.find(id).orEmpty())
-        for (label in listOf("陌陌", "用户", "MOMO", "ACCOUNT", "USER"))
-            yieldAll(surface.findText(label))
-    }
-
-    fun eligible(entry: Entry) = entry.node.isVisibleToUser &&
-        !entry.node.protectedText() && entry.parents.none { it.protectedText() }
-    fun values(entry: Entry): List<String> {
-        if (!eligible(entry)) return emptyList()
-        return listOfNotNull(entry.node.text?.toString(), entry.node.contentDescription?.toString())
-            .map(String::trim).distinct()
-    }
-    for (entry in entries.distinctBy { it.node }) {
-        if (!eligible(entry)) continue
+    for (entry in surface.tree.find("name").orEmpty()) {
         val node = entry.node
-        val actual = values(entry)
-        for (value in actual) {
-            labelled.findAll(value).forEach { candidates += it.groupValues[1] }
-            if (entry.id in explicitIds && idValue.matches(value)) candidates += value
-        }
-        if (candidates.isNotEmpty()) return IdRead(candidates.singleOrNull(), candidates.size > 1)
+        if (entry.kind != "TextView" || !node.isVisibleToUser || node.protectedText() ||
+            entry.parents.any { it.protectedText() }) continue
+        val candidates = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+            .map(String::trim).filter(numeric::matches).distinct()
+        if (candidates.isEmpty()) continue
+
         val parent = entry.parents.lastOrNull() ?: continue
+        if (!parent.kind("LinearLayout") || !parent.isClickable || !parent.isLongClickable) continue
         val parentEntry = Entry(parent, entry.parents.dropLast(1))
-        if (actual.any {
-                it.uppercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ").trimEnd(':', '：', '#', ' ') in labels
-            }) {
-            val siblings = surface.children(parentEntry)
-            val index = siblings.indexOfFirst { it.node == node }
-            if (index >= 0) for (sibling in siblings.drop(index + 1).take(2))
-                candidates += values(sibling).filter(idValue::matches)
-        }
-        if (entry.id == "name" && entry.kind == "TextView" &&
-            parent.className?.toString()?.substringAfterLast('.') == "LinearLayout" &&
-            parent.isClickable && parent.isLongClickable && actual.any(numeric::matches)) {
-            val siblings = surface.children(parentEntry)
-            if (siblings.any { it.node != node && it.node.isVisibleToUser &&
-                    it.node.viewIdResourceName == "$MOMO:id/icon" && it.node.className == "android.widget.ImageView" })
-                candidates += actual.filter(numeric::matches)
-        }
-        if (candidates.isNotEmpty()) return IdRead(candidates.singleOrNull(), candidates.size > 1)
+        if (surface.children(parentEntry).any {
+                it.node != node && it.node.isVisibleToUser &&
+                    it.node.viewIdResourceName == "$MOMO:id/icon" && it.node.className == "android.widget.ImageView"
+            }) return IdRead(candidates.singleOrNull(), candidates.size > 1)
     }
     return IdRead(null, false)
 }
