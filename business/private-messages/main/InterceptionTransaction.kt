@@ -111,8 +111,6 @@ internal class InterceptionTransaction(
                     { parentMatches(it) || InterceptionPage.settings(it) != null })
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(settings)) return handBack()
-                if (InterceptionPage.settingsOn(settings) == false)
-                    return finishUnavailable("INTERCEPTION_DISMISS_NO_PROGRESS")
             }
             if (!click(settings, InterceptionPage::back))
                 return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
