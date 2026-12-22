@@ -266,8 +266,9 @@ class PrivateMessagesBusiness(
                 RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_DATA_${failure.code}")
                 return MessageOutcome.SENT to false
             }
-            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent)
-                return MessageOutcome.SENT to false
+            if (!receipt.returnedToParent) return MessageOutcome.SENT to false
+            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED)
+                return returnToList(MessageOutcome.SENT)
             if (!image) return null
             val recorded = try {
                 followUps.completePrivateFollowUp(target.scope, true, (child as? ImageSendTransaction)?.checkpoint)
