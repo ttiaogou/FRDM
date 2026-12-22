@@ -207,7 +207,7 @@ class OcrPreviewScreens(
                     LinearLayout.LayoutParams(-1, context.dp(28))
                 )
                 addView(
-                    label(context, "真实记录展示尚未接入。", 11f, UiColors.panelMuted),
+                    label(context, "查看本地运行日志中的实际图片与识别结果。", 11f, UiColors.panelMuted),
                     LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
                 )
                 setOnClickListener {
@@ -267,18 +267,111 @@ class OcrPreviewScreens(
     private fun showReview() {
         if (disposed) return
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14)) }
-        root.addView(
-            header("OCR 人工核验") { reviewDialog?.dismiss() },
-            LinearLayout.LayoutParams(-1, context.dp(48))
-        )
+        root.addView(header("OCR 人工核验") { reviewDialog?.dismiss() },
+            LinearLayout.LayoutParams(-1, context.dp(48)))
         root.addView(line(context))
-        root.addView(
-            label(context, "真实记录展示尚未接入。", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
-        )
+        val content = vertical(context)
+        val image = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+        }
+        content.addView(image, LinearLayout.LayoutParams(-1, context.dp(320)))
+        val status = label(context, "正在读取本地记录…", 12f, UiColors.secondary)
+        content.addView(status, LinearLayout.LayoutParams(-1, -2))
+        root.addView(ScrollView(context).apply { addView(content) },
+            LinearLayout.LayoutParams(-1, context.dp(420)))
         val review = showUiDialog(context, root, 0.92f)
         reviewDialog = review
-        review.setOnDismissListener { if (reviewDialog === review) reviewDialog = null }
+        var records = emptyList<org.json.JSONObject>()
+        var index = 0
+        var displayed: Bitmap? = null
+        var loading = false
+        val directory = java.io.File(appContext.filesDir, "runtime-log")
+        fun render() {
+            if (loading || records.isEmpty()) return
+            loading = true
+            val record = records[index]
+            val position = index + 1
+            worker.submit {
+                val attachment = record.optString("attachment")
+                val bitmap = runCatching {
+                    if (!attachment.startsWith("ocr/")) null else {
+                        val file = java.io.File(directory, attachment)
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(file.path, bounds)
+                        val options = BitmapFactory.Options()
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / options.inSampleSize.coerceAtLeast(1) > 1600) {
+                            options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+                        }
+                        BitmapFactory.decodeFile(file.path, options)
+                    }
+                }.getOrNull()
+                val result = record.optString("result")
+                val facts = runCatching { org.json.JSONObject(result) }.getOrNull()
+                val lines = facts?.optJSONArray("lines")
+                val description = buildString {
+                    append("$position / ${records.size}  ")
+                    append(if (record.optBoolean("fault")) "故障" else "识别结果")
+                    append("\n")
+                    append(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.optLong("timestamp"))))
+                    append("\n")
+                    if (bitmap == null) append("图片不可用或已被清理\n")
+                    if (lines != null) {
+                        append("识别行数：${lines.length()}\n")
+                        for (n in 0 until lines.length()) {
+                            val line = lines.optJSONObject(n) ?: continue
+                            append(line.optString("text")).append("\n")
+                            append("置信度：").append(line.optString("confidence"))
+                            append("  坐标：").append(line.optJSONArray("points")).append("\n")
+                        }
+                    } else append(result)
+                }
+                mainHandler.post {
+                    loading = false
+                    if (disposed || reviewDialog !== review || !review.isShowing) {
+                        bitmap?.recycle()
+                    } else {
+                        image.setImageDrawable(null)
+                        displayed?.recycle()
+                        displayed = bitmap
+                        image.setImageBitmap(bitmap)
+                        status.text = description
+                    }
+                }
+            }
+        }
+        val controls = horizontal(context)
+        controls.addView(filledAction(context, "上一条", pale = true) {
+            if (!loading && index > 0) { index--; render() }
+        }, LinearLayout.LayoutParams(0, context.dp(44), 1f))
+        controls.addView(filledAction(context, "下一条", pale = true) {
+            if (!loading && index + 1 < records.size) { index++; render() }
+        }, LinearLayout.LayoutParams(0, context.dp(44), 1f))
+        root.addView(controls)
+        review.setOnDismissListener {
+            image.setImageDrawable(null)
+            displayed?.recycle()
+            displayed = null
+            if (reviewDialog === review) reviewDialog = null
+        }
+        worker.submit {
+            val loaded = runCatching {
+                java.io.File(directory, "runtime.jsonl").useLines { lines ->
+                    lines.mapNotNull { runCatching { org.json.JSONObject(it) }.getOrNull() }
+                        .filter { it.optString("source") == "OCR" &&
+                            it.optString("action") in setOf("识别结果", "裁剪故障") }
+                        .toList().asReversed()
+                }
+            }
+            mainHandler.post {
+                if (!disposed && reviewDialog === review && review.isShowing) {
+                    records = loaded.getOrDefault(emptyList())
+                    if (loaded.isFailure) status.text = "本地记录读取失败或尚未生成。"
+                    else if (records.isEmpty()) status.text = "暂无OCR记录。"
+                    else render()
+                }
+            }
+        }
     }
 
     private fun showTest() {
