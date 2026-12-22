@@ -258,6 +258,7 @@ internal object ConversationCodec {
                 History(scope, first, messages)
             }
             val historicalReceipts = mutableListOf<HistoricalSendReceipts>()
+            val retiredVisits = mutableSetOf<Pair<ConversationScope, String>>()
             val tasks = List(d.count(MAX_TASKS)) {
                 val scope = d.scope()
                 val taskId = d.readUTF()
@@ -291,6 +292,7 @@ internal object ConversationCodec {
                     if (confirmed.isNotEmpty()) historicalReceipts += HistoricalSendReceipts(
                         scope, taskId, visitId, updated, confirmed
                     )
+                    retiredVisits += scope to visitId
                     null
                 } else ReplyTask(request, TaskState.valueOf(storedState), created, updated, segments, generation, rejected)
             }.filterNotNull()
@@ -304,6 +306,14 @@ internal object ConversationCodec {
                     owner, platform, taskId, nameKey, rowKey,
                     d.nullable()
                 )
+            }
+            val retainedVisits = visits.filterNot { visit ->
+                visit.owner == "private-messages" && visit.contactId?.let { contact ->
+                    val scope = ConversationScope(visit.platform, contact)
+                    (scope to visit.taskId) in retiredVisits && tasks.none {
+                        it.request.scope == scope && it.request.visitId == visit.taskId
+                    }
+                } == true
             }
             fun rounds() = List(d.count(MAX_ROUNDS)) {
                 val owner = d.readUTF()
@@ -342,7 +352,7 @@ internal object ConversationCodec {
                 historicalReceipts += HistoricalSendReceipts(scope, taskId, visitId, updated, segments)
             }
             check(d.read() == -1)
-            State(histories, tasks, visits, emptyList(), roundRecords, privateReplies, historicalReceipts).also(::validate)
+            State(histories, tasks, retainedVisits, emptyList(), roundRecords, privateReplies, historicalReceipts).also(::validate)
         }
     }
 

@@ -185,7 +185,7 @@ class ConversationData internal constructor(
                 boundVisits(existing, t.request.scope, t.request.visitId).isEmpty()
         }
         val historicalReceipts = existing.historicalReceipts.filterNot {
-            elapsed(at, it.updatedAtMillis) && boundVisits(existing, it.scope, it.visitId).isEmpty()
+            elapsed(at, it.updatedAtMillis)
         }
         // Keep only the actual pending generation targets when background history expires.
         val histories = existing.histories.mapNotNull { history ->
