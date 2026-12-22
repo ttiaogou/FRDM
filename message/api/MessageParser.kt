@@ -28,6 +28,7 @@ enum class OcrFailure {
     CAPTURE_UNAVAILABLE,
     STALE,
     BUDGET,
+    INVALID_CROP_REGION,
     RECOGNITION_FAILED,
     INVALID_RESULT,
     NO_TEXT,
@@ -146,8 +147,9 @@ object MessageParser {
     /** Source bounds describe the supplied bitmap in screen coordinates. */
     fun complete(
         native: MessageObservation, candidates: List<MessageRow>, image: Bitmap?, sourceBounds: Rect,
-        ocr: OcrRecognition, precedingTextBefore: Int?
-    ): MessageObservation = MessageVisualOcr.complete(native, candidates, image, sourceBounds, ocr, precedingTextBefore)
+        ocr: OcrRecognition, precedingTextBefore: Int?,
+        cropFailure: (OcrFailure, Rect, Rect?) -> Unit = { _, _, _ -> }
+    ): MessageObservation = MessageVisualOcr.complete(native, candidates, image, sourceBounds, ocr, precedingTextBefore, cropFailure)
 
     enum class ImageStatus { SUCCESS, FAILED, UNKNOWN }
     fun imageStatus(image: Bitmap, sourceBounds: Rect, region: Rect, clickable: Boolean): ImageStatus =

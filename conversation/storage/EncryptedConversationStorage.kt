@@ -190,15 +190,7 @@ internal object ConversationCodec {
                 d.writeUTF(v.rowKey);
                 d.nullable(v.contactId)
             }
-            d.writeInt(state.rounds.size)
-            state.rounds.forEach { round ->
-                d.writeUTF(round.owner)
-                d.writeUTF(round.platform)
-                d.writeUTF(round.roundId)
-                val bytes = round.payload.toByteArray(Charsets.UTF_8)
-                d.writeInt(bytes.size)
-                d.write(bytes)
-            }
+            d.writeInt(0) // Retired round slot in the existing storage format.
             d.writeInt(state.privateReplies.size)
             state.privateReplies.forEach { ledger ->
                 d.scope(ledger.scope)
@@ -315,17 +307,11 @@ internal object ConversationCodec {
                     }
                 } == true
             }
-            fun rounds() = List(d.count(MAX_ROUNDS)) {
-                val owner = d.readUTF()
-                val platform = d.readUTF()
-                val id = d.readUTF()
-                val payload = ByteArray(d.count(512 * 1024))
-                d.readFully(payload)
-                val text = payload.toString(Charsets.UTF_8)
-                check(text.toByteArray(Charsets.UTF_8).contentEquals(payload))
-                VisitRoundCheckpoint(owner, platform, id, text)
+            // Consume the retired slot without restoring business state.
+            repeat(d.count(32)) {
+                repeat(3) { d.readUTF() }
+                d.readFully(ByteArray(d.count(512 * 1024)))
             }
-            val roundRecords = rounds()
             val privateReplies = List(d.count(MAX_IDENTITIES)) {
                 val scope = d.scope()
                 val count = d.count(Int.MAX_VALUE)
@@ -350,7 +336,7 @@ internal object ConversationCodec {
                 historicalReceipts += HistoricalSendReceipts(scope, taskId, visitId, updated, segments)
             }
             check(d.read() == -1)
-            State(histories, tasks, retainedVisits, emptyList(), roundRecords, privateReplies, historicalReceipts).also(::validate)
+            State(histories, tasks, retainedVisits, emptyList(), privateReplies, historicalReceipts).also(::validate)
         }
     }
 
@@ -374,7 +360,6 @@ internal object ConversationCodec {
         check(s.visits.size <= MAX_VISITS)
         check(s.identities.size <= MAX_IDENTITIES)
         check(s.identities.map { it.platform to it.contactId }.distinct().size == s.identities.size)
-        check(s.rounds.size <= MAX_ROUNDS && s.rounds.map { it.owner to it.platform }.distinct().size == s.rounds.size)
         check(
             s.visits
                 .map { listOf(it.owner, it.platform, it.taskId) }

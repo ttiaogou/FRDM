@@ -178,8 +178,24 @@ internal class MessageTransactionImpl(
             val pixels = if (bitmap.config == Bitmap.Config.HARDWARE)
                 bitmap.copy(Bitmap.Config.ARGB_8888, false)
                     ?: return@captureNative complete(null, source) else bitmap
-            try { complete(pixels, source) }
-            finally { if (pixels !== bitmap) pixels.recycle() }
+            val failures = ArrayList<String>()
+            var transferred = false
+            try {
+                MessageParser.complete(native, candidates, pixels, source, ocr, first) { failure, area, box ->
+                    failures.add("${failure.name}; target=${area.toShortString()}; crop=${box?.toShortString()}")
+                }
+            } finally {
+                if (failures.isNotEmpty()) {
+                    val result = "source=${source.toShortString()}; image=${pixels.width}x${pixels.height}; " +
+                        failures.joinToString(" | ")
+                    if (pixels !== bitmap) {
+                        transferred = RuntimeLog.ownedImage("OCR", "裁剪故障", result, pixels)
+                    } else {
+                        RuntimeLog.fault("OCR", "裁剪故障", result + "; attachment unavailable")
+                    }
+                }
+                if (pixels !== bitmap && !transferred) pixels.recycle()
+            }
         }
     }
 
@@ -262,7 +278,7 @@ internal class MessageTransactionImpl(
                             it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
                         }
                         if (selected.isEmpty()) {
-                            val reason = if (initial.currentRange == null) "CURRENT_REPLY_RANGE_UNPROVEN" else "NO_REPLY_TARGETS"
+                            val reason = if (initial.currentRange == null) "CURRENT_REPLY_RANGE_UNPROVEN" else "REPLY_TEXT_UNAVAILABLE"
                             RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation?.rows.orEmpty().mapNotNull { it.ocrEvidence?.failure }}")
                             return@execution MessageOutcome.RETRYABLE
                         }
