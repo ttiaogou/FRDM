@@ -73,6 +73,7 @@ class PrivateMessagesBusiness(
         try {
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
+                if (Thread.currentThread().isInterrupted) return null
                 val page = service.rootInActiveWindow ?: return null
                 try {
                     return PageTree.read(page)?.use { tree ->
@@ -287,6 +288,7 @@ class PrivateMessagesBusiness(
         }
         if (settings == null) return null
         repeat(2) {
+            if (Thread.currentThread().isInterrupted) return MessageOutcome.CANCELLED to false
             val progress = reconcileFollowUps(target.scope, settings)
             val imagePending = progress.image == PrivateReplyFollowUps.Status.PENDING
             if (!imagePending && progress.interception != PrivateReplyFollowUps.Status.PENDING) return null
@@ -329,7 +331,7 @@ class PrivateMessagesBusiness(
         var intakePage: AccessibilityNodeInfo? = admittedPage
         try {
             fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
-                return outcome to (child.returnToList() == true)
+                return outcome to (!Thread.currentThread().isInterrupted && child.returnToList() == true)
             }
             val settings = configuration.read()
             executeFollowUps(target, settings) {
@@ -356,6 +358,7 @@ class PrivateMessagesBusiness(
                     return result to false
                 if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
                     sent = true
+                    if (Thread.currentThread().isInterrupted) return result to false
                     val latest = configuration.read()
                     if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE")
                     executeFollowUps(target, latest)?.let { return it }

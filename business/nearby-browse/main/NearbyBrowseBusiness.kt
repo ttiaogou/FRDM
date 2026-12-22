@@ -45,7 +45,7 @@ class NearbyBrowseBusiness(
 
     @Suppress("DEPRECATION")
     fun execute() {
-        while (true) {
+        while (!Thread.currentThread().isInterrupted) {
             var owned: AccessibilityNodeInfo? = null
             try {
                 val root = service.rootInActiveWindow ?: return

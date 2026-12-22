@@ -302,7 +302,7 @@ class ReceivedGreetingsBusiness(
 
     @Suppress("DEPRECATION")
     fun execute() {
-        while (true) {
+        while (!Thread.currentThread().isInterrupted) {
             var page: AccessibilityNodeInfo? = null
             try {
                 val root = service.rootInActiveWindow ?: return
