@@ -176,28 +176,16 @@ internal fun runButtonBackground(context: Context, radius: Float) = StateListDra
     addState(intArrayOf(), context.roundedBackground(context.color(UiColors.darkPanel), radius))
 }
 
-internal enum class RunVisual(val iconRes: Int) {
-    DISCONNECTED(R.drawable.ic_run_start),
-    CONNECTED(R.drawable.ic_run_start),
-    NORMAL(R.drawable.ic_run_stop),
-    ATTENTION(R.drawable.ic_run_stop)
-}
-
-internal fun ImageView.renderConnectionIndicator(bound: Boolean) =
-    renderRunVisual(if (bound) RunVisual.CONNECTED else RunVisual.DISCONNECTED)
-
-internal fun ImageView.renderRunVisual(visual: RunVisual) {
-    setImageResource(visual.iconRes)
-    imageTintList = ColorStateList.valueOf(context.color(when (visual) {
-        RunVisual.DISCONNECTED -> UiColors.panelMuted
-        RunVisual.CONNECTED -> UiColors.runWaiting
-        RunVisual.NORMAL -> UiColors.lime
-        RunVisual.ATTENTION -> UiColors.runAttention
+internal fun ImageView.renderRunControl(connected: Boolean, running: Boolean) {
+    setImageResource(if (running) R.drawable.ic_run_stop else R.drawable.ic_run_start)
+    imageTintList = ColorStateList.valueOf(context.color(when {
+        running -> UiColors.lime
+        connected -> UiColors.runWaiting
+        else -> UiColors.panelMuted
     }))
-    contentDescription = when (visual) {
-        RunVisual.DISCONNECTED -> "无障碍服务未连接"
-        RunVisual.CONNECTED -> "无障碍服务已连接"
-        RunVisual.NORMAL -> "本次运行已产生正常业务事实"
-        RunVisual.ATTENTION -> "本次运行存在待关注事件"
+    contentDescription = when {
+        running -> "停止业务"
+        connected -> "启动业务"
+        else -> "无障碍服务未连接"
     }
 }
