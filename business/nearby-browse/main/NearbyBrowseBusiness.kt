@@ -152,12 +152,7 @@ class NearbyBrowseBusiness(
 
     private fun finish(page: AccessibilityNodeInfo, target: Rect) {
         RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
-        val coordinate = gesture.coordinates() ?: return
-        val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
-        val actionId = UUID.randomUUID().toString()
-        val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
-            GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        val status = gesture.submitDirect(service, page, request)
+        val status = gesture.tap(service, page, target, description = "nearby-close-dynamic")
         if (status != GestureStatus.COMPLETED) {
             stopRound("NEARBY_RETURN_" + status.name)
             return
