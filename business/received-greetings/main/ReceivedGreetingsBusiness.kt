@@ -3,7 +3,7 @@ package com.freedom.business.receivedgreetings
 import com.freedom.runtimelog.RuntimeLog
 
 
-import com.freedom.conversation.api.VisitRounds
+import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.Unread
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.core.accessibility.api.ScreenRect
@@ -86,7 +86,7 @@ internal class GreetingRound(val settings: GreetingSettings) {
 class ReceivedGreetingsBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val visits: VisitRounds,
+    private val visits: ConversationVisits,
     private val configuration: () -> GreetingSettings?,
     private val createProfile: (String?) -> ProfileVisitTransaction,
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
@@ -104,12 +104,13 @@ class ReceivedGreetingsBusiness(
     /** The greeting business owns inbox evidence and decides when its round has returned. */
     @Suppress("DEPRECATION")
     private fun returnToInbox(): AccessibilityNodeInfo? {
+        var departed = false
         fun readSide(): Pair<AccessibilityNodeInfo, android.graphics.Rect?>? {
             val page = service.rootInActiveWindow ?: return null
             var delivered = false
             try {
                 if (page.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
-                    report("ROUND_DEFERRED")
+                    departed = true
                     return null
                 }
                 var excluded = false
@@ -128,7 +129,7 @@ class ReceivedGreetingsBusiness(
                     return page to null
                 }
                 if (selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true)
-                    report("ROUND_DEFERRED")
+                    departed = true
                 return null
             } catch (_: RuntimeException) {
                 return null
@@ -153,6 +154,7 @@ class ReceivedGreetingsBusiness(
         while (!Thread.currentThread().isInterrupted) {
             val observed = currentChange()
             val side = readSide()
+            if (departed) return null
             if (side != null) {
                 if (side.second == null) return side.first
                 side.first.recycle()

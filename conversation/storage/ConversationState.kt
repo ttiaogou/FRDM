@@ -8,7 +8,6 @@ internal const val MAX_CONVERSATIONS = 512
 internal const val MAX_TASKS = 1024
 internal const val MAX_VISITS = 512
 internal const val MAX_IDENTITIES = 8192
-internal const val MAX_ROUNDS = 32
 internal const val MAX_BYTES = 8 * 1024 * 1024
 
 internal data class History(
@@ -55,7 +54,6 @@ internal data class State(
     val tasks: List<ReplyTask> = emptyList(),
     val visits: List<VisitCheckpoint> = emptyList(),
     val identities: List<ContactIdentity> = emptyList(),
-    val rounds: List<VisitRoundCheckpoint> = emptyList(),
     val privateReplies: List<PrivateReplyLedger> = emptyList(),
     val historicalReceipts: List<HistoricalSendReceipts> = emptyList()
 )
