@@ -13,6 +13,7 @@ import com.freedom.transactions.page.*
 internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
+    private val recordEnabled: () -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean
 
 
@@ -107,15 +108,16 @@ internal class InterceptionTransaction(
                 if (InterceptionPage.checked(control) != true)
                     return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 RuntimeLog.normal("拦截", "开关结果", "已开启")
+                if (!recordEnabled()) RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
                 settings = move(control, InterceptionPage::dismiss,
                     { parentMatches(it) || InterceptionPage.settings(it) != null })
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(settings)) return handBack()
-                if (InterceptionPage.settingsOn(settings) == false)
-                    return finishUnavailable("INTERCEPTION_DISMISS_NO_PROGRESS")
+            } else if (!recordEnabled()) {
+                RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
             }
-            if (!click(settings, InterceptionPage::back))
-                return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
+            move(settings, InterceptionPage::back, parentMatches)
+                ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
             return handBack()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

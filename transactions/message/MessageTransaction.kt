@@ -281,10 +281,6 @@ internal class MessageTransactionImpl(
                 }
                 val task = checkNotNull(existing)
                 when {
-                    task.state == TaskState.INTERCEPTED -> {
-                        RuntimeLog.normal("消息", "任务状态", "DURABLE_INTERCEPTION_TERMINATION")
-                        return@execution MessageOutcome.NO_REPLY
-                    }
                     task.state == TaskState.SEND_UNKNOWN -> {
                         RuntimeLog.normal("消息", "任务状态", "HISTORICAL_SEND_UNKNOWN")
                         return@execution MessageOutcome.HISTORICAL_SEND_UNKNOWN

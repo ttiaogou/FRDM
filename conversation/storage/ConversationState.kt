@@ -34,12 +34,21 @@ internal data class ContactIdentity(
 internal data class PrivateReplyLedger(
     val scope: ConversationScope,
     val count: Int,
-    val image: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
-    val interception: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
+    val imageSent: Boolean = false,
+    val interceptionEnabled: Boolean = false,
     val imageAttempt: String? = null
 ) {
-    fun progress() = PrivateReplyFollowUps.Progress(count, image, interception, imageAttempt)
+    fun progress() = PrivateReplyFollowUps.Progress(count, imageSent, interceptionEnabled, imageAttempt)
 }
+
+/** Confirmed segments of retired incomplete replies, never available as reply tasks. */
+internal data class HistoricalSendReceipts(
+    val scope: ConversationScope,
+    val taskId: String,
+    val visitId: String,
+    val updatedAtMillis: Long,
+    val segments: List<ReplySegment>
+)
 
 internal data class State(
     val histories: List<History> = emptyList(),
@@ -47,7 +56,8 @@ internal data class State(
     val visits: List<VisitCheckpoint> = emptyList(),
     val identities: List<ContactIdentity> = emptyList(),
     val rounds: List<VisitRoundCheckpoint> = emptyList(),
-    val privateReplies: List<PrivateReplyLedger> = emptyList()
+    val privateReplies: List<PrivateReplyLedger> = emptyList(),
+    val historicalReceipts: List<HistoricalSendReceipts> = emptyList()
 )
 
 internal interface ConversationStorage {

@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(24);
+            d.writeInt(26);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -203,9 +203,23 @@ internal object ConversationCodec {
             state.privateReplies.forEach { ledger ->
                 d.scope(ledger.scope)
                 d.writeInt(ledger.count)
-                d.writeUTF(ledger.image.name)
-                d.writeUTF(ledger.interception.name)
+                d.writeBoolean(ledger.imageSent)
+                d.writeBoolean(ledger.interceptionEnabled)
                 d.nullable(ledger.imageAttempt)
+            }
+            d.writeInt(state.historicalReceipts.size)
+            state.historicalReceipts.forEach { history ->
+                d.scope(history.scope)
+                d.writeUTF(history.taskId)
+                d.writeUTF(history.visitId)
+                d.writeLong(history.updatedAtMillis)
+                d.writeInt(history.segments.size)
+                history.segments.forEach { segment ->
+                    d.writeInt(segment.index)
+                    d.writeUTF(segment.textHash)
+                    d.writeUTF(checkNotNull(segment.dispatchId))
+                    d.writeUTF(checkNotNull(segment.receiptId))
+                }
             }
         }
         return out.toByteArray()
@@ -214,7 +228,8 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
-            check(d.readInt() == 24)
+            val version = d.readInt()
+            check(version in 24..26)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -242,13 +257,15 @@ internal object ConversationCodec {
                 }
                 History(scope, first, messages)
             }
+            val historicalReceipts = mutableListOf<HistoricalSendReceipts>()
+            val retiredVisits = mutableSetOf<Pair<ConversationScope, String>>()
             val tasks = List(d.count(MAX_TASKS)) {
                 val scope = d.scope()
                 val taskId = d.readUTF()
                 val visitId = d.readUTF()
                 val targets = List(d.count(30)) { BaselineRow(d.readUTF(), d.readUTF()) }
                 val request = ReplyRequest(scope, taskId, targets, visitId)
-                val state = TaskState.valueOf(d.readUTF())
+                val storedState = d.readUTF()
                 val created = d.readLong()
                 val updated = d.readLong()
                 val segments = List(d.count(d.available() / 4)) {
@@ -265,8 +282,20 @@ internal object ConversationCodec {
                 }
                 val generation = d.nullable()?.let { ReplyTask.Generation.valueOf(it) }
                 val rejected = List(d.count(30)) { d.readUTF() }
-                ReplyTask(request, state, created, updated, segments, generation, rejected)
-            }
+                if (version < 26 && storedState == "INTERCEPTED") {
+                    // Old terminal tasks are not executable work or completed replies.
+                    check(created > 0 && updated >= created)
+                    // A valid old terminal task never contained an unresolved dispatch.
+                    // Reject contradictory input instead of silently discarding unknown send evidence.
+                    check(segments.none { it.state == SegmentState.SEND_UNKNOWN })
+                    val confirmed = segments.filter { it.state == SegmentState.CONFIRMED }
+                    if (confirmed.isNotEmpty()) historicalReceipts += HistoricalSendReceipts(
+                        scope, taskId, visitId, updated, confirmed
+                    )
+                    retiredVisits += scope to visitId
+                    null
+                } else ReplyTask(request, TaskState.valueOf(storedState), created, updated, segments, generation, rejected)
+            }.filterNotNull()
             val visits = List(d.count(MAX_VISITS)) {
                 val owner = d.readUTF()
                 val platform = d.readUTF()
@@ -277,6 +306,14 @@ internal object ConversationCodec {
                     owner, platform, taskId, nameKey, rowKey,
                     d.nullable()
                 )
+            }
+            val retainedVisits = visits.filterNot { visit ->
+                visit.owner == "private-messages" && visit.contactId?.let { contact ->
+                    val scope = ConversationScope(visit.platform, contact)
+                    (scope to visit.taskId) in retiredVisits && tasks.none {
+                        it.request.scope == scope && it.request.visitId == visit.taskId
+                    }
+                } == true
             }
             fun rounds() = List(d.count(MAX_ROUNDS)) {
                 val owner = d.readUTF()
@@ -290,24 +327,49 @@ internal object ConversationCodec {
             }
             val roundRecords = rounds()
             val privateReplies = List(d.count(MAX_IDENTITIES)) {
-                PrivateReplyLedger(d.scope(), d.count(Int.MAX_VALUE),
-                    PrivateReplyFollowUps.Status.valueOf(d.readUTF()),
-                    PrivateReplyFollowUps.Status.valueOf(d.readUTF()), d.nullable())
+                val scope = d.scope()
+                val count = d.count(Int.MAX_VALUE)
+                if (version == 24) {
+                    // Decode existing v2 facts only; legacy intentions never become executable work.
+                    val image = d.readUTF()
+                    val interception = d.readUTF()
+                    val attempt = d.nullable()
+                    val statuses = setOf("NOT_DUE", "PENDING", "COMPLETED")
+                    check(image in statuses && interception in statuses)
+                    PrivateReplyLedger(scope, count, image == "COMPLETED", interception == "COMPLETED", attempt)
+                } else PrivateReplyLedger(scope, count, d.readBoolean(), d.readBoolean(), d.nullable())
+            }
+            if (version == 26) repeat(d.count(MAX_TASKS)) {
+                val scope = d.scope()
+                val taskId = d.readUTF()
+                val visitId = d.readUTF()
+                val updated = d.readLong()
+                val segments = List(d.count(d.available() / 4)) {
+                    ReplySegment(d.readInt(), d.readUTF(), SegmentState.CONFIRMED, d.readUTF(), d.readUTF())
+                }
+                historicalReceipts += HistoricalSendReceipts(scope, taskId, visitId, updated, segments)
             }
             check(d.read() == -1)
-            State(histories, tasks, visits, emptyList(), roundRecords, privateReplies).also(::validate)
+            State(histories, tasks, retainedVisits, emptyList(), roundRecords, privateReplies, historicalReceipts).also(::validate)
         }
     }
 
     private fun validate(s: State) {
+        check(s.historicalReceipts.size <= MAX_TASKS)
+        s.historicalReceipts.forEach { history ->
+            requireId(history.taskId)
+            requireId(history.visitId)
+            check(history.updatedAtMillis > 0 && history.segments.isNotEmpty())
+            check(history.segments.all { it.index >= 0 && it.state == SegmentState.CONFIRMED })
+            check(history.segments.map { it.index }.distinct().size == history.segments.size)
+            history.segments.forEach(::validateSegment)
+        }
         check(s.privateReplies.size <= MAX_IDENTITIES)
         check(s.privateReplies.map { it.scope }.distinct().size == s.privateReplies.size)
         s.privateReplies.forEach { ledger ->
             check(ledger.scope.accountId == ConversationScope.LOCAL_PARTITION && ledger.count > 0)
-            check(ledger.imageAttempt == null || (ledger.image == PrivateReplyFollowUps.Status.PENDING &&
+            check(ledger.imageAttempt == null || (!ledger.imageSent &&
                 ledger.imageAttempt.isNotBlank() && ledger.imageAttempt.length <= 512))
-            check(ledger.interception != PrivateReplyFollowUps.Status.COMPLETED ||
-                ledger.image != PrivateReplyFollowUps.Status.PENDING)
         }
         check(s.visits.size <= MAX_VISITS)
         check(s.identities.size <= MAX_IDENTITIES)
@@ -366,29 +428,27 @@ internal object ConversationCodec {
                 ReplyTask.Generation.INPUT_REJECTED, ReplyTask.Generation.SAFETY_REJECTED ->
                     check(t.state == TaskState.PENDING && t.segments.isEmpty() && t.rejectedTargetIds.isNotEmpty())
             }
-            if (t.state == TaskState.INTERCEPTED) {
-                check(t.segments.none { it.state == SegmentState.SEND_UNKNOWN || it.originalText != null })
-                check(t.segments.isEmpty() || t.segments.any { it.state == SegmentState.PREPARED })
-            }
             check(t.segments.map { it.index } == t.segments.indices.toList())
-            t.segments.forEach { seg ->
-                requireHash(seg.textHash);
-                seg.dispatchId?.let(::requireId);
-                seg.receiptId?.let(::requireId)
-                seg.originalText?.let { text ->
-                    check(
-                        seg.state != SegmentState.CONFIRMED &&
-                            hashText(text) == seg.textHash
-                    )
-                }
-                when (seg.state) {
-                    SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null)
-                    SegmentState.SEND_UNKNOWN -> check(seg.dispatchId != null && seg.receiptId == null)
-                    SegmentState.CONFIRMED -> check(seg.dispatchId != null && seg.receiptId != null)
-                }
-            }
+            t.segments.forEach(::validateSegment)
             check((t.state == TaskState.SEND_UNKNOWN) == t.segments.any { it.state == SegmentState.SEND_UNKNOWN })
             check(t.state != TaskState.COMPLETED || t.segments.all { it.state == SegmentState.CONFIRMED })
+        }
+    }
+
+    private fun validateSegment(seg: ReplySegment) {
+        requireHash(seg.textHash);
+        seg.dispatchId?.let(::requireId);
+        seg.receiptId?.let(::requireId)
+        seg.originalText?.let { text ->
+            check(
+                seg.state != SegmentState.CONFIRMED &&
+                    hashText(text) == seg.textHash
+            )
+        }
+        when (seg.state) {
+            SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null)
+            SegmentState.SEND_UNKNOWN -> check(seg.dispatchId != null && seg.receiptId == null)
+            SegmentState.CONFIRMED -> check(seg.dispatchId != null && seg.receiptId != null)
         }
     }
 
