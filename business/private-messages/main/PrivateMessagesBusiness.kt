@@ -130,6 +130,57 @@ class PrivateMessagesBusiness(
                 false
             } ?: return)) { }
             complete = limitReached() || visits().isEmpty()
+            if (!complete) return
+
+            var direction = VerticalSwipeDirection.DOWN
+            var entered = false
+            while (step { page, tree, entry, owned ->
+                val list = entry.node
+                val target = conversationNodes(list, owned).firstOrNull { row ->
+                    rowNodes(row, owned).any {
+                        it.id("chatlist_item_tv_name") && it.isVisibleToUser && label(it) == "收到的招呼"
+                    }
+                }
+                if (target != null) {
+                    val area = target.bounds.intersection(list.bounds) ?: return@step null
+                    entered = gesture.tap(service, page, area) == GestureStatus.COMPLETED
+                    return@step false
+                }
+                if (direction == VerticalSwipeDirection.DOWN &&
+                    list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD })
+                    direction = VerticalSwipeDirection.UP
+                val action = if (direction == VerticalSwipeDirection.DOWN)
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                if (list.actionList.none { it.id == action }) false
+                else if (submitScroll(page, tree, entry, direction)) true else null
+            } ?: return) { }
+            if (!entered) {
+                RuntimeLog.fault("私聊", "招呼入口", "GREETING_ENTRY_UNCONFIRMED")
+                return
+            }
+            while (!Thread.currentThread().isInterrupted) {
+                val boundary = currentChange()
+                val page = service.rootInActiveWindow
+                if (page != null) {
+                    try {
+                        if (page.packageName?.toString() != "com.immomo.momo") return
+                        val clicked = PageTree.read(page)?.use { tree ->
+                            val target = tree.find("close_container")?.firstOrNull {
+                                it.node.isClickable && tree.usable(it) &&
+                                    gesture.hasTapRegion(it.node.bounds) &&
+                                    tree.walk(it).any { child -> child.label() == "列表" }
+                            } ?: return@use null
+                            gesture.tap(service, page, target.node.bounds) == GestureStatus.COMPLETED
+                        }
+                        if (clicked != null) {
+                            if (clicked) RuntimeLog.normal("私聊", "招呼入口", "GREETING_LIST_CLICK_COMPLETED")
+                            else RuntimeLog.fault("私聊", "招呼入口", "GREETING_LIST_CLICK_FAILED")
+                            return
+                        }
+                    } finally { page.recycle() }
+                }
+                if (!awaitChange(boundary, null)) return
+            }
         } catch (_: RuntimeException) {
             RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED")
         } finally {
