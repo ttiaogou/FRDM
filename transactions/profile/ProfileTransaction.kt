@@ -122,7 +122,7 @@ interface ProfileVisitTransaction {
     enum class Outcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
     enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     /** Reading completion does not imply a page return; returnFromProfile owns that action. */
-    data class VisitResult(val status: Status, val reason: String? = null)
+    data class VisitResult(val status: Status, val reason: String? = null, val returnStatus: Status? = null)
     data class Result(
         val outcome: Outcome,
         val contactId: String? = null
@@ -243,7 +243,11 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
-                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason) }) { run {
+                val (page, label) = readControl({ reason ->
+                    return@withRoots if (reason == "CONTROL_UNAVAILABLE")
+                        ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason, returnFromProfile())
+                    else ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, reason)
+                }) { run {
                     val titles = it.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
                     try {
                         val visible = titles.filter { node ->
