@@ -7,9 +7,9 @@ import android.content.SharedPreferences
 class PrivateReplyConfiguration(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("private-reply-follow-ups", Context.MODE_PRIVATE)
 
-    data class Settings(val image: Int, val interception: Int, val resources: Set<String>) {
+    data class Settings(val image: Int, val interception: Int, val resources: Set<String>, val replyUsers: Int = 0) {
         fun validationError(): String? = when {
-            image < 0 || interception < 0 -> "请输入大于或等于 0 的数字"
+            image < 0 || interception < 0 || replyUsers < 0 -> "请输入大于或等于 0 的数字"
             image > 0 && interception > 0 && image > interception ->
                 "图片发送阈值大于消息拦截阈值；拦截会先阻断后续回复"
             image > 0 && resources.isEmpty() -> "请先导入至少一张图片"
@@ -24,7 +24,7 @@ class PrivateReplyConfiguration(context: Context) {
         fun number(key: String): Int = if (!all.containsKey(key)) 0 else all[key] as Int
         val resources = if (!all.containsKey(RESOURCES)) emptySet() else
             (all[RESOURCES] as Set<*>).map { it as String }.toSet()
-        Settings(number(IMAGE), number(INTERCEPTION), resources).takeIf { it.validationError() == null }
+        Settings(number(IMAGE), number(INTERCEPTION), resources, number(REPLY_USERS)).takeIf { it.validationError() == null }
     } catch (_: RuntimeException) {
         null
     }
@@ -40,6 +40,11 @@ class PrivateReplyConfiguration(context: Context) {
         } catch (_: RuntimeException) {
             "配置保存失败"
         }
+    }
+
+    fun saveReplyUsers(value: Int): Boolean = synchronized(lock) {
+        if (value < 0) return@synchronized false
+        preferences.edit().putInt(REPLY_USERS, value).commit()
     }
 
     /** Called by the explicit resource worker after verified MediaStore publication. */
@@ -59,6 +64,7 @@ class PrivateReplyConfiguration(context: Context) {
 
     private companion object {
         val lock = Any()
+        const val REPLY_USERS = "reply_users"
         const val IMAGE = "image_send_threshold"
         const val INTERCEPTION = "message_interception_threshold"
         const val RESOURCES = "image_resources"
