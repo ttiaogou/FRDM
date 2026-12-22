@@ -525,12 +525,15 @@ class PrivateMessagesBusiness(
                     return@visitWork (failure ?: MessageOutcome.FAILED) to false
                 }
                 val result = executeVisit(child, request, target, admittedPage) { repliedUsers.add(contact) }
-                if (result.second && result.first in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)) {
-                    runCatching {
+                if ((result.second && result.first in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)) ||
+                    (historical && result.first != MessageOutcome.CANCELLED && !Thread.currentThread().isInterrupted)) {
+                    val cleared = runCatching {
                         val actual = visits().filter { it.taskId == matchedVisit.taskId }
                         actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single()))
-                    }.getOrDefault(false).also {
-                        if (!it) RuntimeLog.fault("私聊", "业务结果", "VISIT_CLEAR_UNCONFIRMED")
+                    }.getOrDefault(false)
+                    if (!cleared) {
+                        RuntimeLog.fault("私聊", "业务结果", "VISIT_CLEAR_UNCONFIRMED")
+                        return null
                     }
                 }
                 result
