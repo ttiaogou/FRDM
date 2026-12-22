@@ -51,7 +51,13 @@ class PrivateMessagesBusiness(
     fun execute() {
         var admitted = false
         var complete = false
+        val repliedUsers = mutableSetOf<String>()
         try {
+            val limit = configuration.read()?.replyUsers ?: run {
+                RuntimeLog.fault("私聊", "业务结果", "PRIVATE_CONFIGURATION_UNAVAILABLE")
+                return
+            }
+            fun limitReached() = limit > 0 && repliedUsers.size >= limit
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
                 if (Thread.currentThread().isInterrupted) return null
@@ -80,7 +86,7 @@ class PrivateMessagesBusiness(
                 if (readBoundary || list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) false
                 else if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
             } ?: return) { }
-            while (step { page, tree, entry, owned ->
+            while (!limitReached() && (step { page, tree, entry, owned ->
                 val list = entry.node
                 val rows = conversationNodes(list, owned).sortedByDescending { it.bounds.top }.toList()
                 for (row in rows) {
@@ -92,12 +98,12 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "UNREAD_TARGET_UNAVAILABLE")
                         return@step null
                     }
-                    return@step processVisit(page, list, row, name, fields)
+                    return@step processVisit(page, list, row, name, fields, repliedUsers)
                 }
                 if (list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) false
                 else if (submitScroll(page, tree, entry, VerticalSwipeDirection.DOWN)) true else null
-            } ?: return) { }
-            while (step { page, tree, entry, owned ->
+            } ?: return)) { }
+            while (!limitReached() && (step { page, tree, entry, owned ->
                 val history = visits()
                 if (history.isEmpty()) return@step false
                 val list = entry.node
@@ -120,17 +126,79 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "HISTORY_IDENTITY_UNCONFIRMED")
                         return@step null
                     }
-                    return@step processVisit(page, list, row, name, fields, historical = true)
+                    return@step processVisit(page, list, row, name, fields, repliedUsers, historical = true)
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
                     return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
                 false
+            } ?: return)) { }
+            complete = limitReached() || visits().isEmpty()
+            if (!complete) return
+            RuntimeLog.normal("私聊", "业务结果", "ROUND_COMPLETE; repliedUsers=${repliedUsers.size}")
+
+            var direction = VerticalSwipeDirection.DOWN
+            while (step { page, tree, entry, owned ->
+                val list = entry.node
+                val target = conversationNodes(list, owned).firstOrNull { row ->
+                    rowNodes(row, owned).any {
+                        it.id("chatlist_item_tv_name") && it.isVisibleToUser && label(it) == "收到的招呼"
+                    }
+                }
+                if (target != null) {
+                    val area = target.bounds.intersection(list.bounds) ?: return@step null
+                    if (gesture.tap(service, page, area) != GestureStatus.COMPLETED) {
+                        RuntimeLog.fault("私聊", "招呼入口", "GREETING_ENTRY_CLICK_FAILED")
+                        return@step null
+                    }
+                    return@step false
+                }
+                if (direction == VerticalSwipeDirection.DOWN &&
+                    list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD })
+                    direction = VerticalSwipeDirection.UP
+                val action = if (direction == VerticalSwipeDirection.DOWN)
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                if (list.actionList.none { it.id == action }) {
+                    RuntimeLog.fault("私聊", "招呼入口", "GREETING_ENTRY_UNCONFIRMED")
+                    null
+                } else if (submitScroll(page, tree, entry, direction)) true else null
             } ?: return) { }
-            complete = visits().isEmpty()
+            while (!Thread.currentThread().isInterrupted) {
+                val boundary = currentChange()
+                val page = service.rootInActiveWindow
+                if (page != null) {
+                    try {
+                        if (page.packageName?.toString() != "com.immomo.momo") return
+                        val clicked = PageTree.read(page)?.use { tree ->
+                            val target = tree.find("close_container")?.firstNotNullOfOrNull { entry ->
+                                val node = entry.node
+                                if (!node.isClickable || !node.isEnabled || !node.isVisibleToUser)
+                                    return@firstNotNullOfOrNull null
+                                val area = node.bounds.intersection(tree.window)
+                                    ?.takeIf(gesture::hasTapRegion) ?: return@firstNotNullOfOrNull null
+                                for (index in 0 until node.childCount) {
+                                    val child = node.getChild(index) ?: continue
+                                    try {
+                                        if (label(child) == "列表") return@firstNotNullOfOrNull area
+                                    } finally { child.recycle() }
+                                }
+                                null
+                            } ?: return@use null
+                            gesture.tap(service, page, target) == GestureStatus.COMPLETED
+                        }
+                        if (clicked != null) {
+                            if (clicked) RuntimeLog.normal("私聊", "招呼入口", "GREETING_LIST_CLICK_COMPLETED")
+                            else RuntimeLog.fault("私聊", "招呼入口", "GREETING_LIST_CLICK_FAILED")
+                            return
+                        }
+                    } finally { page.recycle() }
+                }
+                if (!awaitChange(boundary, null)) return
+            }
         } catch (_: RuntimeException) {
             RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED")
         } finally {
-            if (admitted) RuntimeLog.normal("私聊", "业务结果", if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
+            if (admitted && !complete) RuntimeLog.normal("私聊", "业务结果",
+                "ROUND_DEFERRED; repliedUsers=${repliedUsers.size}")
         }
     }
 
@@ -300,7 +368,7 @@ class PrivateMessagesBusiness(
     }
 
     private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget,
-                             admittedPage: AccessibilityNodeInfo): Pair<MessageOutcome, Boolean> {
+                             admittedPage: AccessibilityNodeInfo, onSent: () -> Unit): Pair<MessageOutcome, Boolean> {
         var intakePage: AccessibilityNodeInfo? = admittedPage
         try {
             fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
@@ -322,6 +390,7 @@ class PrivateMessagesBusiness(
                     return result to false
                 if (result == MessageOutcome.SENT) {
                     sent = true
+                    onSent()
                     if (Thread.currentThread().isInterrupted) return result to false
                     val latest = configuration.read()
                     if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE")
@@ -363,6 +432,7 @@ class PrivateMessagesBusiness(
     private fun processVisit(page: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
                              row: AccessibilityNodeInfo, name: String,
                              fields: List<AccessibilityNodeInfo>,
+                             repliedUsers: MutableSet<String>,
                              historical: Boolean = false): Boolean? {
         val rowKey = if (historical) null else rowKey(name, fields.asSequence())
         RuntimeLog.normal("私聊", "会话目标", "historical=$historical; rowKey=$rowKey")
@@ -454,7 +524,7 @@ class PrivateMessagesBusiness(
                     admittedPage.recycle()
                     return@visitWork (failure ?: MessageOutcome.FAILED) to false
                 }
-                val result = executeVisit(child, request, target, admittedPage)
+                val result = executeVisit(child, request, target, admittedPage) { repliedUsers.add(contact) }
                 if (result.second && result.first in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)) {
                     runCatching {
                         val actual = visits().filter { it.taskId == matchedVisit.taskId }

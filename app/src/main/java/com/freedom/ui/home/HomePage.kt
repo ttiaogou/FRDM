@@ -48,12 +48,13 @@ class HomePage(
         val title: String,
         val helper: String,
         val age: Boolean = false,
-        val greeting: GreetingSetting
+        val greeting: GreetingSetting? = null
     ) {
         ACTIVE("活跃时间", "输入分钟；输入 0 表示不限；留空按 0 保存", greeting = GreetingSetting.ACTIVE),
         DISTANCE("最大距离", "输入km；输入 0 表示不限；留空按 0 保存", greeting = GreetingSetting.DISTANCE),
         MIN_AGE("最低年龄", "输入岁；输入 0 表示不限；留空按 0 保存", true, GreetingSetting.MIN_AGE),
         MAX_AGE("最高年龄", "输入岁；输入 0 表示不限；留空按 0 保存", true, GreetingSetting.MAX_AGE),
+        PRIVATE_USERS("私聊回复人数", "输入人数；0 表示不限；留空按 0 保存"),
         ROUND_LIMIT("单轮招呼回复人数", "输入人数；0 表示处理全部符合条件的未读；留空按 0 保存", greeting = GreetingSetting.ROUND_LIMIT)
     }
 
@@ -68,7 +69,9 @@ class HomePage(
     private val trailingWidth = context.dp(64)
     private val metricInset = context.dp(6)
 
-    private fun valueText(field: Field): String = greetingSettings?.get(field.greeting)?.toString() ?: "—"
+    private fun valueText(field: Field): String =
+        (if (field == Field.PRIVATE_USERS) privateReplyConfiguration.read()?.replyUsers
+        else field.greeting?.let { greetingSettings?.get(it) })?.toString() ?: "—"
     private val selectedPackage get() = FreedomAccessibilityService.targetPackage
     private val targetName get() = if (selectedPackage == FreedomAccessibilityService.DEFAULT_TARGET) "陌陌" else selectedPackage
     private var runControl: ImageView? = null
@@ -300,7 +303,8 @@ class HomePage(
                 addAgeRange()
             }
             private val greetingPage = vertical(context).apply {
-                addView(label(context, "招呼设置", 15f, android.R.color.white, true), marginParams(0, context.dp(4), 0, context.dp(4)))
+                addView(label(context, "任务设置", 15f, android.R.color.white, true), marginParams(0, context.dp(4), 0, context.dp(4)))
+                addMetric(Field.PRIVATE_USERS, "人（0为不限）")
                 addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
             }
             private val firstDot = View(context)
@@ -595,7 +599,9 @@ class HomePage(
                 if (message != null) {
                     error.text = message
                 } else {
-                    if (!greetingConfiguration.save(field.greeting, number ?: 0)) {
+                    val saved = if (field == Field.PRIVATE_USERS) privateReplyConfiguration.saveReplyUsers(number ?: 0)
+                        else greetingConfiguration.save(checkNotNull(field.greeting), number ?: 0)
+                    if (!saved) {
                         error.text = "配置不可读取或保存失败"
                         return@dialogActions
                     }
