@@ -53,7 +53,10 @@ class PrivateMessagesBusiness(
         var complete = false
         val repliedUsers = mutableSetOf<String>()
         try {
-            val limit = configuration.read()?.replyUsers ?: 0
+            val limit = configuration.read()?.replyUsers ?: run {
+                RuntimeLog.fault("私聊", "业务结果", "PRIVATE_CONFIGURATION_UNAVAILABLE")
+                return
+            }
             fun limitReached() = limit > 0 && repliedUsers.size >= limit
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
@@ -131,9 +134,9 @@ class PrivateMessagesBusiness(
             } ?: return)) { }
             complete = limitReached() || visits().isEmpty()
             if (!complete) return
+            RuntimeLog.normal("私聊", "业务结果", "ROUND_COMPLETE; repliedUsers=${repliedUsers.size}")
 
             var direction = VerticalSwipeDirection.DOWN
-            var entered = false
             while (step { page, tree, entry, owned ->
                 val list = entry.node
                 val target = conversationNodes(list, owned).firstOrNull { row ->
@@ -143,7 +146,10 @@ class PrivateMessagesBusiness(
                 }
                 if (target != null) {
                     val area = target.bounds.intersection(list.bounds) ?: return@step null
-                    entered = gesture.tap(service, page, area) == GestureStatus.COMPLETED
+                    if (gesture.tap(service, page, area) != GestureStatus.COMPLETED) {
+                        RuntimeLog.fault("私聊", "招呼入口", "GREETING_ENTRY_CLICK_FAILED")
+                        return@step null
+                    }
                     return@step false
                 }
                 if (direction == VerticalSwipeDirection.DOWN &&
@@ -151,13 +157,11 @@ class PrivateMessagesBusiness(
                     direction = VerticalSwipeDirection.UP
                 val action = if (direction == VerticalSwipeDirection.DOWN)
                     AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                if (list.actionList.none { it.id == action }) false
-                else if (submitScroll(page, tree, entry, direction)) true else null
+                if (list.actionList.none { it.id == action }) {
+                    RuntimeLog.fault("私聊", "招呼入口", "GREETING_ENTRY_UNCONFIRMED")
+                    null
+                } else if (submitScroll(page, tree, entry, direction)) true else null
             } ?: return) { }
-            if (!entered) {
-                RuntimeLog.fault("私聊", "招呼入口", "GREETING_ENTRY_UNCONFIRMED")
-                return
-            }
             while (!Thread.currentThread().isInterrupted) {
                 val boundary = currentChange()
                 val page = service.rootInActiveWindow
@@ -165,12 +169,21 @@ class PrivateMessagesBusiness(
                     try {
                         if (page.packageName?.toString() != "com.immomo.momo") return
                         val clicked = PageTree.read(page)?.use { tree ->
-                            val target = tree.find("close_container")?.firstOrNull {
-                                it.node.isClickable && tree.usable(it) &&
-                                    gesture.hasTapRegion(it.node.bounds) &&
-                                    tree.walk(it).any { child -> child.label() == "列表" }
+                            val target = tree.find("close_container")?.firstNotNullOfOrNull { entry ->
+                                val node = entry.node
+                                if (!node.isClickable || !node.isEnabled || !node.isVisibleToUser)
+                                    return@firstNotNullOfOrNull null
+                                val area = node.bounds.intersection(tree.window)
+                                    ?.takeIf(gesture::hasTapRegion) ?: return@firstNotNullOfOrNull null
+                                for (index in 0 until node.childCount) {
+                                    val child = node.getChild(index) ?: continue
+                                    try {
+                                        if (label(child) == "列表") return@firstNotNullOfOrNull area
+                                    } finally { child.recycle() }
+                                }
+                                null
                             } ?: return@use null
-                            gesture.tap(service, page, target.node.bounds) == GestureStatus.COMPLETED
+                            gesture.tap(service, page, target) == GestureStatus.COMPLETED
                         }
                         if (clicked != null) {
                             if (clicked) RuntimeLog.normal("私聊", "招呼入口", "GREETING_LIST_CLICK_COMPLETED")
@@ -184,8 +197,8 @@ class PrivateMessagesBusiness(
         } catch (_: RuntimeException) {
             RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED")
         } finally {
-            if (admitted) RuntimeLog.normal("私聊", "业务结果",
-                "${if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED"}; repliedUsers=${repliedUsers.size}")
+            if (admitted && !complete) RuntimeLog.normal("私聊", "业务结果",
+                "ROUND_DEFERRED; repliedUsers=${repliedUsers.size}")
         }
     }
 
