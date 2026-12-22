@@ -7,7 +7,6 @@ import com.freedom.gesture.api.GestureApi
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.swipeUp
 import com.freedom.gesture.api.tap
-import com.freedom.gesture.api.doubleTap
 import com.freedom.ocr.OcrRecognition
 import com.freedom.runtimelog.RuntimeLog
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
@@ -184,35 +183,6 @@ class DynamicBrowsingBusiness(
             roundDurationMs = null
             if (gesture.tap(service, page, target, description = "dynamic-exit-nearby") != GestureStatus.COMPLETED) return
         } finally { page.recycle() }
-        val fresh = service.rootInActiveWindow
-        if (fresh == null) {
-            RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得")
-            return
-        }
-        try {
-            val target = refreshControl(fresh)
-            if (target == null) {
-                RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得")
-                return
-            }
-            if (gesture.doubleTap(service, fresh, target, description = "dynamic-exit-refresh") == GestureStatus.COMPLETED)
-                RuntimeLog.normal("动态首页", "业务退出", "刷新手势完成")
-        } finally { fresh.recycle() }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun refreshControl(page: AccessibilityNodeInfo): Rect? {
-        val window = activeBounds(page) ?: return null
-        val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/maintab_layout_nearby")
-        return try {
-            val tab = nodes.singleOrNull { it.inHomeWindow(page) && it.usable() } ?: return null
-            val box = tab.bounds
-            if (!window.contains(box)) return null
-            safeControlRegion(page, tab, box)
-        } finally {
-            Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>()).apply { addAll(nodes) }
-                .forEach { if (it !== page) it.recycle() }
-        }
     }
 
     private fun safeControlRegion(page: AccessibilityNodeInfo, target: AccessibilityNodeInfo, box: Rect): Rect? =
