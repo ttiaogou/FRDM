@@ -34,6 +34,10 @@ class FreedomAccessibilityService : AccessibilityService() {
         private var nativeService: FreedomAccessibilityService? = null
 
         val isConnected: Boolean get() = nativeService != null
+        val isRunning: Boolean get() = nativeService?.running == true
+
+        fun startBusiness(): Boolean = nativeService?.setRunning(true) == true
+        fun stopBusiness() { nativeService?.setRunning(false) }
 
         @Volatile
         var targetPackage: String = DEFAULT_TARGET
@@ -49,6 +53,17 @@ class FreedomAccessibilityService : AccessibilityService() {
     private val nativeChange = Object()
     private var changeMarker = 0L
     private var connected = false
+    @Volatile private var running = false
+    private var executingThread: Thread? = null
+
+    private fun setRunning(value: Boolean): Boolean = synchronized(nativeChange) {
+        if (!connected) return false
+        if (running == value) return true
+        running = value
+        if (value) changeMarker++ else executingThread?.interrupt()
+        nativeChange.notifyAll()
+        true
+    }
 
     private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
 
@@ -57,7 +72,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         require(timeoutMs == null || timeoutMs >= 0)
         val start = android.os.SystemClock.elapsedRealtime()
         synchronized(nativeChange) {
-            while (connected && changeMarker == after) {
+            while (connected && running && !Thread.currentThread().isInterrupted && changeMarker == after) {
                 if (timeoutMs == null) {
                     nativeChange.wait()
                 } else {
@@ -66,7 +81,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     nativeChange.wait(remaining)
                 }
             }
-            return connected && changeMarker != after
+            return connected && running && !Thread.currentThread().isInterrupted && changeMarker != after
         }
     }
 
@@ -126,18 +141,34 @@ class FreedomAccessibilityService : AccessibilityService() {
         businessThread = Executors.newSingleThreadExecutor().also { worker ->
             worker.execute {
                 var boundary = initial
-                try {
-                    while (awaitChange(boundary)) {
-                        boundary = currentChange()
-                        privateMessages?.execute()
-                        receivedGreetings?.execute()
-                        nearbyBrowse?.execute()
-                        dynamicBrowsing?.execute()
+                while (true) {
+                    synchronized(nativeChange) {
+                        while (connected && (!running || changeMarker == boundary)) {
+                            try {
+                                nativeChange.wait()
+                            } catch (_: InterruptedException) {
+                                // Stop is a wakeup; the connection and running facts decide admission.
+                            }
+                        }
+                        if (!connected) return@execute
+                        boundary = changeMarker
+                        executingThread = Thread.currentThread()
                     }
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                } catch (failure: RuntimeException) {
-                    RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName)
+                    try {
+                        if (running && !Thread.currentThread().isInterrupted) privateMessages?.execute()
+                        if (running && !Thread.currentThread().isInterrupted) receivedGreetings?.execute()
+                        if (running && !Thread.currentThread().isInterrupted) nearbyBrowse?.execute()
+                        if (running && !Thread.currentThread().isInterrupted) dynamicBrowsing?.execute()
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    } catch (failure: RuntimeException) {
+                        RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName)
+                    } finally {
+                        synchronized(nativeChange) {
+                            executingThread = null
+                            Thread.interrupted()
+                        }
+                    }
                 }
             }
         }
@@ -152,11 +183,12 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (!running) return
         val root = rootInActiveWindow ?: return
         try {
             if (root.packageName?.toString() != targetPackage) return
             synchronized(nativeChange) {
-                if (connected) {
+                if (connected && running) {
                     changeMarker++
                     nativeChange.notifyAll()
                 }
@@ -174,6 +206,8 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun disconnect() {
         synchronized(nativeChange) {
             connected = false
+            running = false
+            executingThread?.interrupt()
             nativeChange.notifyAll()
         }
         if (nativeService === this) {
