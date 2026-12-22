@@ -52,6 +52,7 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     private val nativeChange = Object()
     private var changeMarker = 0L
+    private var boundary = 0L
     private var connected = false
     @Volatile private var running = false
     private var executingThread: Thread? = null
@@ -60,7 +61,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (!connected) return false
         if (running == value) return true
         running = value
-        if (value) changeMarker++ else executingThread?.interrupt()
+        boundary = changeMarker
+        if (!value) executingThread?.interrupt()
         nativeChange.notifyAll()
         true
     }
@@ -134,20 +136,20 @@ class FreedomAccessibilityService : AccessibilityService() {
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = ::awaitChange, ocr = ocr)
-        val initial = synchronized(nativeChange) {
+        synchronized(nativeChange) {
             connected = true
-            changeMarker
+            boundary = changeMarker
         }
         businessThread = Executors.newSingleThreadExecutor().also { worker ->
             worker.execute {
-                var boundary = initial
                 while (true) {
                     synchronized(nativeChange) {
                         while (connected && (!running || changeMarker == boundary)) {
                             try {
-                                nativeChange.wait()
+                                if (!running) nativeChange.wait()
+                                else awaitChange(boundary)
                             } catch (_: InterruptedException) {
-                                // Stop is a wakeup; the connection and running facts decide admission.
+                                if (!connected) return@execute
                             }
                         }
                         if (!connected) return@execute
