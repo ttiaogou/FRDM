@@ -87,7 +87,10 @@ object RuntimeLog {
         val target = storage ?: return false
         val record = LogRecord(System.currentTimeMillis(), source, action, result, true)
         val size = bitmap.allocationByteCount.toLong()
-        if (!reserveImage(size)) return false
+        if (!reserveImage(size)) {
+            isolate { enqueue { target.append(record.copy(attachmentError = "pending image capacity exceeded")) } }
+            return false
+        }
         return try {
             enqueue {
                 try {
@@ -102,6 +105,7 @@ object RuntimeLog {
         } catch (failure: Exception) {
             releaseImage(size)
             Log.e(TAG, "Runtime log image submission failed", failure)
+            isolate { enqueue { target.append(record.copy(attachmentError = failure.javaClass.simpleName)) } }
             false
         }
     }

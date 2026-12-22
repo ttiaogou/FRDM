@@ -292,32 +292,30 @@ class OcrPreviewScreens(
             loading = true
             val requested = index
             worker.submit {
-                // Read records on demand; retain only the selected record.
-                val selected = runCatching {
-                    java.io.File(directory, "runtime.jsonl").useLines { lines ->
-                        var count = 0
-                        // Oldest-first file: count before selecting from the tail.
-                        lines.forEach { raw ->
-                            val item = runCatching { org.json.JSONObject(raw) }.getOrNull()
-                            if (item?.optString("source") == "OCR" &&
-                                item.optString("action") in setOf("识别结果", "裁剪故障")) count++
-                        }
-                        count
-                    }
-                }.getOrDefault(0)
-                val record = runCatching {
-                    java.io.File(directory, "runtime.jsonl").useLines { lines ->
-                        lines.mapNotNull { runCatching { org.json.JSONObject(it) }.getOrNull() }
+                // Both scans use the same open file, even if rolling cleanup replaces its path.
+                val selection = runCatching {
+                    java.io.FileInputStream(java.io.File(directory, "runtime.jsonl")).use { input ->
+                        fun matching(reader: java.io.BufferedReader) = reader.lineSequence()
+                            .mapNotNull { runCatching { org.json.JSONObject(it) }.getOrNull() }
                             .filter { it.optString("source") == "OCR" &&
                                 it.optString("action") in setOf("识别结果", "裁剪故障") }
-                            .drop((selected - 1 - requested).coerceAtLeast(0)).firstOrNull()
+                        val count = matching(input.bufferedReader(Charsets.UTF_8)).count()
+                        input.channel.position(0)
+                        val actual = requested.coerceAtMost((count - 1).coerceAtLeast(0))
+                        val record = if (count == 0) null else
+                            matching(input.bufferedReader(Charsets.UTF_8)).drop(count - 1 - actual).firstOrNull()
+                        Triple(count, actual, record)
                     }
                 }.getOrNull()
+                val selected = selection?.first ?: 0
+                val actual = selection?.second ?: 0
+                val record = selection?.third
                 if (record == null) {
                     mainHandler.post {
                         loading = false
                         if (reviewDialog === review && review.isShowing) {
                             recordCount = 0
+                            index = 0
                             image.setImageDrawable(null)
                             displayed?.recycle()
                             displayed = null
@@ -326,7 +324,7 @@ class OcrPreviewScreens(
                     }
                     return@submit
                 }
-                val position = requested + 1
+                val position = actual + 1
                 val attachment = record.optString("attachment")
                 val bitmap = runCatching {
                     if (!attachment.startsWith("ocr/")) null else {
@@ -369,6 +367,7 @@ class OcrPreviewScreens(
                         image.setImageDrawable(null)
                         displayed?.recycle()
                         recordCount = selected
+                        index = actual
                         displayed = bitmap
                         image.setImageBitmap(bitmap)
                         status.text = description

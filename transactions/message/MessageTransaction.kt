@@ -190,8 +190,9 @@ internal class MessageTransactionImpl(
                         failures.joinToString(" | ")
                     if (pixels !== bitmap) {
                         transferred = RuntimeLog.ownedImage("OCR", "裁剪故障", result, pixels)
+                    } else {
+                        RuntimeLog.fault("OCR", "裁剪故障", result + "; attachment unavailable")
                     }
-                    if (!transferred) RuntimeLog.fault("OCR", "裁剪故障", result + "; attachment unavailable")
                 }
                 if (pixels !== bitmap && !transferred) pixels.recycle()
             }
