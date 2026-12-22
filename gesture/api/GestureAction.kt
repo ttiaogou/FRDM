@@ -59,6 +59,19 @@ private fun GestureApi.perform(
     }
 }
 
+/** Geometry availability only; actual dispatch retains its original safety checks. */
+fun GestureApi.hasTapRegion(target: Rect): Boolean {
+    val context = coordinates() ?: return false
+    val safe = GestureGeometryPolicy.safeDisplayBounds(
+        ScreenRect(0, 0, context.widthPixels, context.heightPixels), context.density
+    ) ?: return false
+    val region = Rect(target)
+    if (!region.intersect(safe.left, safe.top, safe.right, safe.bottom)) return false
+    return GestureGeometryPolicy.tapValidationRegion(
+        ScreenRect(region.left, region.top, region.right, region.bottom)
+    ) != null
+}
+
 fun GestureApi.tap(service: AccessibilityService, page: AccessibilityNodeInfo,
                    target: Rect,
                    requestId: String = java.util.UUID.randomUUID().toString(), durationMs: Long = 90L,

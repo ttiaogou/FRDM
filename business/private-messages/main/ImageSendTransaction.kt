@@ -94,11 +94,8 @@ internal class ImageSendTransaction(
         selectedMainTab(page) != null ||
             (InterceptionPage.avatar(page) != null && !original(page))
 
-    private fun targetRegion(target: Rect?): Rect? {
-        val coordinates = gestureTool.coordinates() ?: return null
-        return target?.takeIf { it.valid() &&
-            Rect.intersects(it, Rect(0, 0, coordinates.widthPixels, coordinates.heightPixels)) }
-    }
+    private fun targetRegion(target: Rect?): Rect? =
+        target?.takeIf(gestureTool::hasTapRegion)
 
     private fun directory(page: AccessibilityNodeInfo) = albumWindow?.let {
         if (page.windowId != it) ImageAlbumPage.directory(page) else null
