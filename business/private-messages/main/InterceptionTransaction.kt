@@ -18,7 +18,6 @@ internal class InterceptionTransaction(
 
 
 ) : PrivateFollowUpTransaction {
-    private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
 
     private fun active() = !Thread.currentThread().isInterrupted
 
@@ -45,17 +44,17 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
-    private fun click(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?): Boolean {
-        val target = locate(page) ?: run {
+    private fun click(page: AccessibilityNodeInfo, target: Rect?): Boolean {
+        if (target == null) {
             if (active()) RuntimeLog.fault("拦截", "点击目标", "TARGET_UNAVAILABLE")
             return false
         }
         return gestureTool.tap(service, page, target) == GestureStatus.COMPLETED
     }
 
-    private fun move(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?,
+    private fun move(page: AccessibilityNodeInfo, target: Rect?,
                      arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        if (!click(page, locate)) return null
+        if (!click(page, target)) return null
         releaseRoots()
         return readRoot(arrived) ?: run {
             if (active()) RuntimeLog.fault("拦截", "节点识别", "NEXT_CONTROL_UNAVAILABLE")
@@ -85,21 +84,20 @@ internal class InterceptionTransaction(
                 if (active()) RuntimeLog.fault("拦截", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED")
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
             }
-            if (InterceptionPage.avatar(chat) == null) {
+            val avatar = InterceptionPage.avatar(chat)
+            if (avatar == null) {
                 if (active()) RuntimeLog.fault("拦截", "入口目标", "INTERCEPTION_ENTRY_UNAVAILABLE")
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
-            var settings = move(chat, InterceptionPage::avatar,
+            var settings = move(chat, avatar,
                 { InterceptionPage.settings(it) != null })
                 ?: return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
             if (InterceptionPage.settingsOn(settings) != true) {
-                var control = move(settings, { p ->
-                    if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
-                }, { InterceptionPage.checked(it) != null })
+                var control = move(settings, InterceptionPage.settings(settings), { InterceptionPage.checked(it) != null })
                     ?: return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
                 if (InterceptionPage.checked(control) == false) {
-                    if (!click(control, InterceptionPage::offSwitch))
+                    if (!click(control, InterceptionPage.offSwitch(control)))
                         return returnUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                     releaseRoots()
                     control = readRoot { InterceptionPage.checked(it) != null }
@@ -109,14 +107,14 @@ internal class InterceptionTransaction(
                     return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 RuntimeLog.normal("拦截", "开关结果", "已开启")
                 if (!recordEnabled()) RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
-                settings = move(control, InterceptionPage::dismiss,
+                settings = move(control, InterceptionPage.dismiss(control),
                     { parentMatches(it) || InterceptionPage.settings(it) != null })
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(settings)) return handBack()
             } else if (!recordEnabled()) {
                 RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
             }
-            move(settings, InterceptionPage::back, parentMatches)
+            move(settings, InterceptionPage.back(settings), parentMatches)
                 ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
             return handBack()
         } catch (_: InterruptedException) {
@@ -132,25 +130,24 @@ internal class InterceptionTransaction(
 /** Existing interception controls, located only when their step needs them. */
 @Suppress("DEPRECATION")
 internal object InterceptionPage {
-    private class BackEvidenceUnavailable : RuntimeException()
-    private fun unique(tree: PageTree, id: String, kind: String): Entry? =
-        tree.find(id)?.singleOrNull { it.kind == kind && tree.usable(it) }
+    private fun unique(tree: PageTree, id: String): Entry? =
+        tree.find(id)?.singleOrNull()?.takeIf { tree.usable(it) }
 
     fun avatar(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use {
-        unique(it, "chat_toolbar_avatar", "ImageView")?.node?.bounds
+        unique(it, "chat_toolbar_avatar")?.node?.bounds
     }
 
-    private fun row(tree: PageTree) = unique(tree, "setting_layout_harass", "LinearLayout")
+    private fun row(tree: PageTree) = unique(tree, "setting_layout_harass")
 
     private fun settings(tree: PageTree): Rect? =
-        if (unique(tree, "tv_title", "TextView")?.label() == "拦截消息") null else row(tree)?.node?.bounds
+        if (unique(tree, "tv_title")?.label() == "拦截消息") null else row(tree)?.node?.bounds
 
     fun settings(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { settings(it) }
 
     fun settingsOn(page: AccessibilityNodeInfo): Boolean? = PageTree.read(page)?.use { tree ->
         val row = row(tree) ?: return@use null
         val status = tree.find("tv_harass_status")?.singleOrNull {
-            it.kind == "TextView" && it.below(row) && tree.usable(it)
+            it.below(row) && tree.usable(it)
         } ?: return@use null
         when (status.text()?.trim().orEmpty()) {
             "已开启" -> true
@@ -160,8 +157,8 @@ internal object InterceptionPage {
     }
 
     private fun switch(tree: PageTree): Entry? {
-        if (unique(tree, "tv_title", "TextView")?.label() != "拦截消息") return null
-        return unique(tree, "btn_switch", "CompoundButton")?.takeIf { it.node.isCheckable }
+        if (unique(tree, "tv_title")?.label() != "拦截消息") return null
+        return unique(tree, "btn_switch")?.takeIf { it.node.isCheckable }
     }
 
     fun checked(page: AccessibilityNodeInfo): Boolean? = PageTree.read(page)?.use { switch(it)?.node?.isChecked }
@@ -171,53 +168,27 @@ internal object InterceptionPage {
     }
 
     fun dismiss(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
-        val control = switch(tree) ?: return@use null
-        if (!control.node.isChecked) return@use null
-        val title = unique(tree, "tv_title", "TextView") ?: return@use null
+        val title = unique(tree, "tv_title")?.takeIf { it.label() == "拦截消息" } ?: return@use null
         val root = page.bounds
         Rect(root.left, root.top, root.right, title.node.bounds.top)
             .takeIf { !it.isEmpty && tree.window.contains(it) && root.contains(it) }
     }
 
-    /** Anonymous return ImageButton has no stable ID. Check the necessary
-     * top-left structural evidence directly and stop on ambiguity. */
+    /** The settings toolbar owns the anonymous return button. */
     fun back(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
-        if (settings(tree) == null) return@use null
-        val root = page.bounds
+        val toolbar = tree.find("toolbar_id")?.singleOrNull() ?: return@use null
         var found: Rect? = null
-        val owned = ArrayList<AccessibilityNodeInfo>()
-        try {
-            for (entry in walkNodes(Entry(page, emptyList()), identity = { it.node },
-                descend = { !it.node.protectedText() }, childCount = { it.node.childCount },
-                child = { parent, index ->
-                    val child = parent.node.getChild(index) ?: throw BackEvidenceUnavailable()
-                    owned += child
-                    if (child.packageName?.toString() != MOMO || child.windowId != page.windowId)
-                        throw BackEvidenceUnavailable()
-                    Entry(child, parent.parents + parent.node)
-                }, failure = { BackEvidenceUnavailable() })) {
-                val node = entry.node
-                if (node.packageName?.toString() != MOMO || node.windowId != page.windowId) return null
-                if (node.protectedText()) continue
-                // Only anonymous ImageButtons can be the return control. Do not read
-                // bounds, parent geometry, enabled or clickability of unrelated nodes.
-                if (node.className?.toString()?.substringAfterLast('.') == "ImageButton" &&
-                    node.viewIdResourceName.isNullOrBlank()) {
-                    val b = node.bounds
-                    if (b.valid() && root.contains(b) &&
-                        b.right <= root.left + (root.right - root.left) / 3 &&
-                        b.bottom <= root.top + (root.bottom - root.top) / 5 &&
-                        node.isClickable && tree.usable(entry)) {
-                        val parent = entry.parents.lastOrNull()
-                        if (parent != null && parent.isVisibleToUser && parent.isEnabled && parent.bounds.contains(b)) {
-                            if (found != null) return null
-                            found = b
-                        }
-                    }
+        for (index in 0 until toolbar.node.childCount) {
+            val child = toolbar.node.getChild(index) ?: return@use null
+            try {
+                if (child.packageName?.toString() != MOMO || child.windowId != page.windowId) return@use null
+                if (child.kind("ImageButton") && child.viewIdResourceName.isNullOrBlank() &&
+                    child.isClickable && tree.usable(Entry(child, toolbar.parents + toolbar.node))) {
+                    if (found != null) return@use null
+                    found = child.bounds
                 }
-            }
-            return found
-        } catch (_: BackEvidenceUnavailable) { return null }
-        finally { owned.asReversed().forEach { it.recycle() } }
+            } finally { child.recycle() }
+        }
+        found
     }
 }
