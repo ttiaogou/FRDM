@@ -118,13 +118,6 @@ internal class ImageSendTransaction(
         }
     }
 
-    private fun releaseKnownNonDispatch(): Boolean {
-        val evidence = checkpoint ?: return true
-        if (!clearImageEvidence(evidence)) return false
-        checkpoint = null
-        return true
-    }
-
     private fun handBack(result: PrivateFollowUpResult): PrivateFollowUpResult {
         RuntimeLog.normal("图片", "事务结果", "status=${result.status}; returned=${result.returnedToParent}; reason=${result.reason}")
         return result
@@ -296,16 +289,16 @@ internal class ImageSendTransaction(
                 RuntimeLog.normal("图片", "发送目标", "发送控件已识别")
                 sendStatus = gestureTool.tap(service, page, target)
                 if (sendStatus == GestureStatus.NOT_DISPATCHED) {
-                    if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_EVIDENCE_STORAGE_FAILED", PrivateFollowUpResult.Status.FAILED)
+                    if (!clearImageEvidence(saved)) return finishUnavailable("IMAGE_EVIDENCE_STORAGE_FAILED", PrivateFollowUpResult.Status.FAILED)
+                    checkpoint = null
                     return returnUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
                 }
                 releaseRoots()
             }
-            var restoredPage = chat.takeIf { restoredCheckpoint != null }
             while (true) {
                 if (!active()) return interruptedResult()
-                val page = restoredPage ?: readRoot(::original) ?: return finishUnavailable("IMAGE_RETURN_UNCONFIRMED")
-                restoredPage = null
+                val page = if (restoredCheckpoint != null) chat else
+                    readRoot(::original) ?: return finishUnavailable("IMAGE_RETURN_UNCONFIRMED")
                 val evidence = proof(page) ?: return handBackUnknown()
                 when (evidence.status) {
                     ImageSendEvidence.Status.SUCCESS -> {
@@ -317,7 +310,7 @@ internal class ImageSendTransaction(
                         if (ImageSendEvidence.offline(page)) return handBackUnknown("IMAGE_OFFLINE")
                         // A write-ahead record is not a completed send-button receipt.
                         // Restore may read evidence, never initiate a resend of an old message.
-                        if (restoredCheckpoint != null || sendStatus != GestureStatus.COMPLETED)
+                        if (sendStatus != GestureStatus.COMPLETED)
                             return handBackUnknown("IMAGE_RETRY_SEND_UNCONFIRMED")
                         if (retryUsed) return handBackUnknown("IMAGE_RETRY_EXHAUSTED")
                         retryUsed = true
