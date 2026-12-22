@@ -8,8 +8,6 @@ import android.graphics.Rect
 import android.graphics.Bitmap
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
-import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.gesture.api.*
@@ -197,12 +195,7 @@ internal class ImageSendTransaction(
 
                 val (directoryPage, freedomTarget) = readRoot(true, ::departed) { targetRegion(directory(it)) }
                     ?: return returnUnavailable("IMAGE_DIRECTORY_UNCONFIRMED")
-                val freedomStatus = try {
-                    gestureTool.tap(service, directoryPage, freedomTarget)
-                } finally {
-                    releaseRoots()
-                }
-                if (freedomStatus != GestureStatus.COMPLETED)
+                if (click(directoryPage, freedomTarget) != GestureStatus.COMPLETED)
                     return returnUnavailable("IMAGE_FREEDOM_NO_PROGRESS")
                 val (freedom, selection) = readRoot(true, ::departed) { targetRegion(ImageAlbumPage.select(it, false)) } ?: return returnUnavailable("IMAGE_FREEDOM_NO_PROGRESS")
                 albumWindow = freedom.windowId
@@ -306,16 +299,6 @@ internal object ImageAlbumPage {
         control.bounds.takeIf { tree.usable(entry) && it.contains(title.node.bounds) }
     }
 
-    fun directoryPresent(page: AccessibilityNodeInfo): Boolean = PageTree.read(page)?.use {
-        unique(it, "recycler_view", "RecyclerView") != null &&
-            it.find("diretory_name")?.any { entry -> entry.kind == "TextView" && it.usable(entry) } == true
-    } == true
-
-    fun cancel(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use {
-        unique(it, "tv_navigation", "TextView")
-            ?.takeIf { entry -> entry.node.isClickable && entry.label() == "取消" }?.node?.bounds
-    }
-
     fun directory(page: AccessibilityNodeInfo): Rect? {
         val matches = page.findAccessibilityNodeInfosByText("Freedom")
         return try {
@@ -325,10 +308,6 @@ internal object ImageAlbumPage {
             }?.bounds
         } finally { matches.forEach { if (it !== page) it.recycle() } }
     }
-
-    fun freedom(page: AccessibilityNodeInfo): Boolean = PageTree.read(page)?.use {
-        unique(it, "tab_title", "TextView")?.label()?.equals("Freedom", true)
-    } == true
 
     private fun count(text: String?): Int? {
         val value = text?.trim()?.replace('（', '(')?.replace('）', ')') ?: return null
