@@ -131,9 +131,12 @@ class DynamicBrowsingBusiness(
                         return
                     }
                     if (roundDurationMs == null) {
+                        val target = refreshControl(page) ?: return
+                        if (gesture.tap(service, page, target, description = "dynamic-entry-refresh") != GestureStatus.COMPLETED) return
                         roundDurationMs = random.nextLong(120_000L, 300_001L)
                         started = clock()
                         RuntimeLog.normal("动态首页", "阅读开始", "ROUND_STARTED")
+                        continue
                     }
                     if (clock() - started >= checkNotNull(roundDurationMs)) {
                         owned = null
@@ -183,6 +186,21 @@ class DynamicBrowsingBusiness(
             roundDurationMs = null
             if (gesture.tap(service, page, target, description = "dynamic-exit-nearby") != GestureStatus.COMPLETED) return
         } finally { page.recycle() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun refreshControl(page: AccessibilityNodeInfo): Rect? {
+        val window = activeBounds(page) ?: return null
+        val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/maintab_layout_nearby")
+        return try {
+            val tab = nodes.singleOrNull { it.inHomeWindow(page) && it.usable() } ?: return null
+            val box = tab.bounds
+            if (!window.contains(box)) return null
+            safeControlRegion(page, tab, box)
+        } finally {
+            Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>()).apply { addAll(nodes) }
+                .forEach { if (it !== page) it.recycle() }
+        }
     }
 
     private fun safeControlRegion(page: AccessibilityNodeInfo, target: AccessibilityNodeInfo, box: Rect): Rect? =
