@@ -35,6 +35,7 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         val isConnected: Boolean get() = nativeService != null
         val isRunning: Boolean get() = nativeService?.running == true
+        val isTargetWindow: Boolean get() = nativeService?.targetWindow == true
 
         fun startBusiness(): Boolean = nativeService?.setRunning(true) == true
         fun stopBusiness() { nativeService?.setRunning(false) }
@@ -45,8 +46,8 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         fun setTargetPackage(packageName: String) {
             if (packageName == targetPackage) return
-            nativeService?.applyTarget(packageName)
             targetPackage = packageName
+            nativeService?.targetWindow = false
         }
     }
 
@@ -55,6 +56,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     private var boundary = 0L
     private var connected = false
     @Volatile private var running = false
+    @Volatile private var targetWindow = false
     private var executingThread: Thread? = null
 
     private fun setRunning(value: Boolean): Boolean = synchronized(nativeChange) {
@@ -96,7 +98,7 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        applyTarget(targetPackage)
+        configureEvents()
         if (nativeService === this) return
         nativeService?.disconnect()
         nativeService = this
@@ -177,27 +179,28 @@ class FreedomAccessibilityService : AccessibilityService() {
         RuntimeLog.normal("原生服务", "连接", "target=$targetPackage")
     }
 
-    private fun applyTarget(packageName: String) {
+    private fun configureEvents() {
         val config = serviceInfo
-        config.packageNames = arrayOf(packageName)
+        config.packageNames = null
         config.eventTypes = EVENTS
         serviceInfo = config
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (!running) return
-        val root = rootInActiveWindow ?: return
-        try {
-            if (root.packageName?.toString() != targetPackage) return
-            synchronized(nativeChange) {
-                if (connected && running) {
-                    changeMarker++
-                    nativeChange.notifyAll()
-                }
-            }
+        val root = rootInActiveWindow
+        val belongsToTarget = try {
+            root?.packageName?.toString() == targetPackage
         } finally {
             @Suppress("DEPRECATION")
-            root.recycle()
+            root?.recycle()
+        }
+        synchronized(nativeChange) {
+            if (!connected) return
+            targetWindow = belongsToTarget
+            if (running && belongsToTarget) {
+                changeMarker++
+                nativeChange.notifyAll()
+            }
         }
     }
 
@@ -209,6 +212,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         synchronized(nativeChange) {
             connected = false
             running = false
+            targetWindow = false
             executingThread?.interrupt()
             nativeChange.notifyAll()
         }
