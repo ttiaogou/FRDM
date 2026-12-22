@@ -27,13 +27,20 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         const val DEFAULT_TARGET = "com.immomo.momo"
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
             AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
 
         @Volatile
         private var nativeService: FreedomAccessibilityService? = null
 
+        var onRunFactsChanged: (() -> Unit)? = null
         val isConnected: Boolean get() = nativeService != null
+        val isRunning: Boolean get() = nativeService?.running == true
+        val isTargetWindow: Boolean get() = nativeService?.targetWindow == true
+
+        fun startBusiness(): Boolean = nativeService?.setRunning(true) == true
+        fun stopBusiness() { nativeService?.setRunning(false) }
 
         @Volatile
         var targetPackage: String = DEFAULT_TARGET
@@ -41,14 +48,29 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         fun setTargetPackage(packageName: String) {
             if (packageName == targetPackage) return
-            nativeService?.applyTarget(packageName)
             targetPackage = packageName
+            nativeService?.targetWindow = false
+            onRunFactsChanged?.invoke()
         }
     }
 
     private val nativeChange = Object()
     private var changeMarker = 0L
+    private var boundary = 0L
     private var connected = false
+    @Volatile private var running = false
+    @Volatile private var targetWindow = false
+    private var executingThread: Thread? = null
+
+    private fun setRunning(value: Boolean): Boolean = synchronized(nativeChange) {
+        if (!connected) return false
+        if (running == value) return true
+        running = value
+        boundary = changeMarker
+        if (!value) executingThread?.interrupt()
+        nativeChange.notifyAll()
+        true
+    }
 
     private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
 
@@ -57,7 +79,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         require(timeoutMs == null || timeoutMs >= 0)
         val start = android.os.SystemClock.elapsedRealtime()
         synchronized(nativeChange) {
-            while (connected && changeMarker == after) {
+            while (connected && running && !Thread.currentThread().isInterrupted && changeMarker == after) {
                 if (timeoutMs == null) {
                     nativeChange.wait()
                 } else {
@@ -66,7 +88,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     nativeChange.wait(remaining)
                 }
             }
-            return connected && changeMarker != after
+            return connected && running && !Thread.currentThread().isInterrupted && changeMarker != after
         }
     }
 
@@ -79,7 +101,7 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        applyTarget(targetPackage)
+        configureEvents()
         if (nativeService === this) return
         nativeService?.disconnect()
         nativeService = this
@@ -93,7 +115,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
-                    createDetail = { regions -> createDynamicDetailTransaction(this, gestures, ocr, regions, ::currentChange, ::awaitChange) },
+                    createDetail = { createDynamicDetailTransaction(this, gestures, ocr, ::currentChange, ::awaitChange) },
                     expectedId = expected)
             },
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
@@ -103,7 +125,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
-                    createDetail = { regions -> createDynamicDetailTransaction(this, gestures, ocr, regions, ::currentChange, ::awaitChange) },
+                    createDetail = { createDynamicDetailTransaction(this, gestures, ocr, ::currentChange, ::awaitChange) },
                     expectedId = expected)
             },
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
@@ -113,60 +135,86 @@ class FreedomAccessibilityService : AccessibilityService() {
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
             createProfile = {
                 createProfileVisitTransaction(this, gestures,
-                    createDetail = { regions ->
-                        createDynamicDetailTransaction(this, gestures, ocr, regions, ::currentChange, ::awaitChange)
+                    createDetail = {
+                        createDynamicDetailTransaction(this, gestures, ocr, ::currentChange, ::awaitChange)
                     })
             })
         dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
             currentChange = ::currentChange, awaitChange = ::awaitChange, ocr = ocr)
-        val initial = synchronized(nativeChange) {
+        synchronized(nativeChange) {
             connected = true
-            changeMarker
+            boundary = changeMarker
         }
         businessThread = Executors.newSingleThreadExecutor().also { worker ->
             worker.execute {
-                var boundary = initial
-                try {
-                    while (awaitChange(boundary)) {
-                        boundary = currentChange()
-                        privateMessages?.execute()
-                        receivedGreetings?.execute()
-                        nearbyBrowse?.execute()
-                        dynamicBrowsing?.execute()
+                while (true) {
+                    synchronized(nativeChange) {
+                        while (connected && (!running || changeMarker == boundary)) {
+                            try {
+                                if (!running) nativeChange.wait()
+                                else awaitChange(boundary)
+                            } catch (_: InterruptedException) {
+                                if (!connected) return@execute
+                            }
+                        }
+                        if (!connected) return@execute
+                        boundary = changeMarker
+                        executingThread = Thread.currentThread()
                     }
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                } catch (failure: RuntimeException) {
-                    RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName)
+                    try {
+                        if (running && !Thread.currentThread().isInterrupted) privateMessages?.execute()
+                        if (running && !Thread.currentThread().isInterrupted) receivedGreetings?.execute()
+                        if (running && !Thread.currentThread().isInterrupted) nearbyBrowse?.execute()
+                        if (running && !Thread.currentThread().isInterrupted) dynamicBrowsing?.execute()
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    } catch (failure: RuntimeException) {
+                        RuntimeLog.fault("原生服务", "业务线程中断", failure.javaClass.simpleName)
+                    } finally {
+                        synchronized(nativeChange) {
+                            executingThread = null
+                            Thread.interrupted()
+                        }
+                    }
                 }
             }
         }
         RuntimeLog.normal("原生服务", "连接", "target=$targetPackage")
+        onRunFactsChanged?.invoke()
     }
 
-    private fun applyTarget(packageName: String) {
+    private fun configureEvents() {
         val config = serviceInfo
-        config.packageNames = arrayOf(packageName)
+        config.packageNames = null
         config.eventTypes = EVENTS
         serviceInfo = config
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val received = android.os.SystemClock.elapsedRealtime()
-        val root = rootInActiveWindow ?: return
-        try {
-            if (root.packageName?.toString() != targetPackage) return
-            synchronized(nativeChange) {
-                if (connected) {
-                    changeMarker++
-                    nativeChange.notifyAll()
-                }
-            }
-            RuntimeLog.snapshot(this, targetPackage, event, received)
+        val windowChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        val eventPackage = event.packageName?.toString()
+        // Event metadata only filters unrelated content; the active root remains authoritative.
+        if (!windowChanged && eventPackage != null && eventPackage != targetPackage) return
+        val root = rootInActiveWindow
+        val belongsToTarget = try {
+            root?.packageName?.toString() == targetPackage
         } finally {
             @Suppress("DEPRECATION")
-            root.recycle()
+            root?.recycle()
         }
+        val changed = targetWindow != belongsToTarget
+        synchronized(nativeChange) {
+            if (!connected) return
+            targetWindow = belongsToTarget
+            if (running && belongsToTarget) {
+                changeMarker++
+                nativeChange.notifyAll()
+            }
+        }
+        if (changed || windowChanged) onRunFactsChanged?.invoke()
+        if (belongsToTarget) RuntimeLog.snapshot(this, targetPackage, event, received)
     }
 
     override fun onInterrupt() {
@@ -176,10 +224,14 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun disconnect() {
         synchronized(nativeChange) {
             connected = false
+            running = false
+            targetWindow = false
+            executingThread?.interrupt()
             nativeChange.notifyAll()
         }
         if (nativeService === this) {
             nativeService = null
+            onRunFactsChanged?.invoke()
             RuntimeLog.normal("原生服务", "断开", "原生服务连接已解除")
         }
         businessThread?.shutdownNow()

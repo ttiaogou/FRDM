@@ -66,13 +66,13 @@ internal class GreetingRound private constructor(
 
     fun select(list: GreetingList, pending: List<VisitCheckpoint>): Selection? {
         if (reachedLimit || capacityReached) return null
-        val multiplicity = list.rows.groupingBy { it.rowKey }.eachCount()
+        val multiplicity = list.rows.groupingBy { it.nameKey }.eachCount()
         for (row in list.rows) {
             if (row.rowKey in attempted || row.target == null || row.targetRegion == null ||
                 row.name.isBlank() || row.name.length > 256 || row.badge.status == Unread.UNKNOWN) continue
             val exact = pending.filter { it.nameKey == row.nameKey && it.rowKey == row.rowKey }
             val related = pending.filter { it.nameKey == row.nameKey }
-            if (multiplicity[row.rowKey] != 1 || exact.size > 1) {
+            if (multiplicity[row.nameKey] != 1 || exact.size > 1) {
                 if (exact.isNotEmpty() || row.rejection(settings) == null) defer()
                 continue
             }
@@ -84,8 +84,7 @@ internal class GreetingRound private constructor(
             if (related.isNotEmpty()) {
                 // A unique same-name row is only a candidate for profile verification, never identity.
                 if (related.size == 1 && related.single().contactId != null &&
-                    related.single().taskId !in attemptedVisits &&
-                    list.rows.count { it.nameKey == row.nameKey } == 1)
+                    related.single().taskId !in attemptedVisits)
                     return Selection(row, related.single())
                 defer()
                 continue
@@ -303,7 +302,7 @@ class ReceivedGreetingsBusiness(
 
     @Suppress("DEPRECATION")
     fun execute() {
-        while (true) {
+        while (!Thread.currentThread().isInterrupted) {
             var page: AccessibilityNodeInfo? = null
             try {
                 val root = service.rootInActiveWindow ?: return
@@ -394,11 +393,22 @@ class ReceivedGreetingsBusiness(
                 return@visitWork MessageOutcome.RETRYABLE to false
             }
             try {
-                val current = GreetingList.read(fresh)
-                val changed = existing != null && existing.rowKey != row.rowKey
-                val selectedRow = current?.rows?.singleOrNull { it.rowKey == row.rowKey }
-                val region = selectedRow?.targetRegion
-                if (region == null || (changed && current?.rows?.count { it.nameKey == row.nameKey } != 1)) {
+                val current = GreetingList.read(fresh) ?: return@visitWork MessageOutcome.RETRYABLE to false
+                val selectedRow = current.rows.singleOrNull { it.name == row.name }
+                if (selectedRow == null) {
+                    if (Thread.currentThread().isInterrupted)
+                        return@visitWork MessageOutcome.CANCELLED to false
+                    RuntimeLog.normal("招呼", "会话目标", "SELECTED_ROW_NO_LONGER_AVAILABLE")
+                    work.defer()
+                    work.attempted(row, visit)
+                    if (current.forward == false) {
+                        finish(work)
+                        return false
+                    }
+                    return submitScroll(fresh, current)
+                }
+                val region = selectedRow.targetRegion
+                if (region == null) {
                     report("SELECTED_ROW_NOT_ACTIONABLE", "FAULT")
                     return@visitWork MessageOutcome.RETRYABLE to false
                 }

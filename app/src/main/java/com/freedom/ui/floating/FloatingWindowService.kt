@@ -15,7 +15,6 @@ import android.graphics.Point
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,10 +27,12 @@ import android.widget.Toast
 import com.freedom.R
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.runButtonBackground
+import com.freedom.ui.components.renderHostRunControl
+import com.freedom.ui.components.toggleRunControl
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** User-enabled floating presentation and explicit return to the home screen. */
+/** User-enabled floating presentation and shared run control. */
 class FloatingWindowService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var windows: WindowManager
@@ -40,7 +41,6 @@ class FloatingWindowService : Service() {
     private var image: ImageView? = null
     private var params: WindowManager.LayoutParams? = null
     private var capsule: View? = null
-    private val clicks = FloatingClickPair()
     private var animation: ValueAnimator? = null
     private var screen = Point()
     private var right = true
@@ -165,8 +165,7 @@ class FloatingWindowService : Service() {
         )
         holder.setOnClickListener {
             if (tucked) dock(false)
-            // Waking from the tucked state is the FIRST effective click, not a separate action.
-            onEffectiveClick(SystemClock.uptimeMillis())
+            toggleRunControl(this)
             scheduleIdle()
         }
         holder.setOnTouchListener { view, event -> handleTouch(view, event) }
@@ -174,19 +173,8 @@ class FloatingWindowService : Service() {
         launcher = holder
         capsule = surface
         image = icon
+        icon.renderHostRunControl()
         params = layout
-    }
-
-    private fun onEffectiveClick(now: Long) {
-        if (!clicks.click(now)) return
-        // Explicit user action only; do not inject a gesture or use the business navigation path.
-        val failure = floatingPlatformFailure {
-            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-        if (failure != null) {
-            Toast.makeText(this, "无法返回桌面", Toast.LENGTH_SHORT).show()
-        }
     }
 
     private fun clampY(y: Int): Int = floatingClampY(y, screen.y, height, dp(28), dp(36))
@@ -220,7 +208,6 @@ class FloatingWindowService : Service() {
                     dragged = true
                     animation?.cancel()
                     capsule?.alpha = EXPANDED_BACKGROUND_ALPHA
-                    clicks.reset()
                     view.isPressed = false
                 }
                 if (dragged) {
@@ -234,7 +221,6 @@ class FloatingWindowService : Service() {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 pressed = false
                 view.isPressed = false
-                if (event.actionMasked == MotionEvent.ACTION_CANCEL) clicks.reset()
                 if (dragged) {
                     right = p.x + width / 2 >= screen.x / 2
                     dock(false)
@@ -317,7 +303,6 @@ class FloatingWindowService : Service() {
         super.onConfigurationChanged(newConfig)
         val p = params ?: return
         animation?.cancel()
-        clicks.reset()
         val fraction = p.y.toFloat() / screen.y.coerceAtLeast(1)
         screen = readScreen()
         val visibleWidth = if (tucked) width - hiddenWidth else width
@@ -332,7 +317,6 @@ class FloatingWindowService : Service() {
         main.removeCallbacksAndMessages(null)
         animation?.cancel()
         animation = null
-        clicks.reset()
         val view = launcher
         launcher = null
         image = null
@@ -368,6 +352,10 @@ class FloatingWindowService : Service() {
         @Volatile private var active: FloatingWindowService? = null
 
         internal var stateChanged: (() -> Unit)? = null
+
+        internal fun refreshRunControl(startFeedback: Boolean) {
+            active?.image?.renderHostRunControl(startFeedback)
+        }
 
         fun isShowing(context: Context): Boolean = active?.launcher != null && Settings.canDrawOverlays(context)
     }
@@ -420,20 +408,3 @@ internal fun floatingClampY(
 }
 
 
-/** The same pair survives wake-up; drag/cancel reset it at the actual touch boundary. */
-internal class FloatingClickPair {
-    private var first: Long? = null
-
-    fun click(now: Long): Boolean {
-        if (isPending(now)) {
-            reset()
-            return true
-        }
-        first = now
-        return false
-    }
-
-    fun isPending(now: Long): Boolean = first?.let { now - it in 0L..600L } == true
-
-    fun reset() { first = null }
-}

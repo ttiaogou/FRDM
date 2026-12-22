@@ -1,7 +1,6 @@
 package com.freedom.ui.home
 
 import android.animation.ValueAnimator
-import android.content.ActivityNotFoundException
 import android.content.res.ColorStateList
 import android.text.InputType
 import android.view.Gravity
@@ -29,7 +28,8 @@ import com.freedom.ui.components.label
 import com.freedom.ui.components.line
 import com.freedom.ui.components.showUiDialog
 import com.freedom.ui.components.runButtonBackground
-import com.freedom.ui.components.renderConnectionIndicator
+import com.freedom.ui.components.renderHostRunControl
+import com.freedom.ui.components.toggleRunControl
 import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
@@ -73,8 +73,8 @@ class HomePage(
     private val targetName get() = if (selectedPackage == FreedomAccessibilityService.DEFAULT_TARGET) "陌陌" else selectedPackage
     private var runControl: ImageView? = null
 
-    fun refreshConnectionState() {
-        runControl?.renderConnectionIndicator(FreedomAccessibilityService.isConnected)
+    fun refreshConnectionState(startFeedback: Boolean = false) {
+        runControl?.renderHostRunControl(startFeedback)
     }
     private var edgeTracking = false
     private var edgeDownX = 0f
@@ -490,31 +490,13 @@ class HomePage(
                 background = runButtonBackground(context, 28f)
                 scaleType = ImageView.ScaleType.CENTER
                 setOnClickListener {
-                    startSelectedTarget()
-                    refreshConnectionState()
+                    toggleRunControl(context)
                 }
             }
             runControl = control
             refreshConnectionState()
             addView(control, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(56)))
         }
-
-    /** Explicit foreground user action only; each business identifies its own actual entry. */
-    private fun startSelectedTarget() {
-        val target = selectedPackage
-        val launch = context.packageManager.getLaunchIntentForPackage(target)
-        if (launch == null) {
-            return
-        }
-
-        try {
-            context.startActivity(launch)
-        } catch (_: ActivityNotFoundException) {
-            return
-        } catch (_: SecurityException) {
-            return
-        }
-    }
 
     private fun chooseTarget() {
         val content = vertical(context).apply {

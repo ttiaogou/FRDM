@@ -45,18 +45,7 @@ fun <T> messageInboxWorkspace(
             val bottom = tree.find("maintab_layout_chat")?.any {
                 it.visibleIn(w) && it.node.isEnabled && it.node.isSelected && it.node.isClickable
             } == true
-            if (!bottom) {
-                val search = tree.find("session_global_search")?.any {
-                    it.visibleIn(w) && it.node.isEnabled && it.node.isClickable &&
-                        !Rect.intersects(it.node.bounds, list.node.bounds)
-                } == true
-                if (!search) return reject("INBOX_ANCHOR_STRUCTURE")
-                val contacts = tree.find("action_jump_contact")?.any {
-                    it.visibleIn(w) && it.node.isEnabled && it.node.isClickable &&
-                        !Rect.intersects(it.node.bounds, list.node.bounds)
-                } == true
-                if (!contacts) return reject("INBOX_ANCHOR_STRUCTURE")
-            }
+            if (!bottom) return reject("INBOX_ANCHOR_STRUCTURE")
         }
 
         if (!requireRows) return consume(list.node, listOf(list.node to list.parents))

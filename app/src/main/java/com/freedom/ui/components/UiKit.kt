@@ -2,6 +2,11 @@ package com.freedom.ui.components
 
 import android.app.Dialog
 import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.widget.Toast
+import com.freedom.accessibility.service.FreedomAccessibilityService
+import com.freedom.ui.floating.FloatingWindowService
 import android.graphics.Typeface
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -176,28 +181,57 @@ internal fun runButtonBackground(context: Context, radius: Float) = StateListDra
     addState(intArrayOf(), context.roundedBackground(context.color(UiColors.darkPanel), radius))
 }
 
-internal enum class RunVisual(val iconRes: Int) {
-    DISCONNECTED(R.drawable.ic_run_start),
-    CONNECTED(R.drawable.ic_run_start),
-    NORMAL(R.drawable.ic_run_stop),
-    ATTENTION(R.drawable.ic_run_stop)
+internal fun ImageView.renderRunControl(connected: Boolean, running: Boolean, targetWindow: Boolean) {
+    setImageResource(if (running) R.drawable.ic_run_stop else R.drawable.ic_run_start)
+    imageTintList = ColorStateList.valueOf(context.color(when {
+        !connected -> UiColors.panelMuted
+        running && targetWindow -> UiColors.lime
+        else -> UiColors.runWaiting
+    }))
+    contentDescription = when {
+        running -> "停止业务"
+        connected -> "启动业务"
+        else -> "无障碍服务未连接"
+    }
 }
 
-internal fun ImageView.renderConnectionIndicator(bound: Boolean) =
-    renderRunVisual(if (bound) RunVisual.CONNECTED else RunVisual.DISCONNECTED)
+internal var homeRunRefresh: ((Boolean) -> Unit)? = null
 
-internal fun ImageView.renderRunVisual(visual: RunVisual) {
-    setImageResource(visual.iconRes)
-    imageTintList = ColorStateList.valueOf(context.color(when (visual) {
-        RunVisual.DISCONNECTED -> UiColors.panelMuted
-        RunVisual.CONNECTED -> UiColors.runWaiting
-        RunVisual.NORMAL -> UiColors.lime
-        RunVisual.ATTENTION -> UiColors.runAttention
-    }))
-    contentDescription = when (visual) {
-        RunVisual.DISCONNECTED -> "无障碍服务未连接"
-        RunVisual.CONNECTED -> "无障碍服务已连接"
-        RunVisual.NORMAL -> "本次运行已产生正常业务事实"
-        RunVisual.ATTENTION -> "本次运行存在待关注事件"
+internal fun refreshRunControls(startFeedback: Boolean = false) {
+    homeRunRefresh?.invoke(startFeedback)
+    FloatingWindowService.refreshRunControl(startFeedback)
+}
+
+internal fun ImageView.renderHostRunControl(startFeedback: Boolean = false) {
+    renderRunControl(FreedomAccessibilityService.isConnected,
+        FreedomAccessibilityService.isRunning,
+        startFeedback || FreedomAccessibilityService.isTargetWindow)
+}
+
+internal fun toggleRunControl(context: Context) {
+    if (FreedomAccessibilityService.isRunning) {
+        FreedomAccessibilityService.stopBusiness()
+        refreshRunControls()
+        return
+    }
+    if (!FreedomAccessibilityService.isConnected) {
+        Toast.makeText(context, "无障碍服务未连接", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val launch = context.packageManager.getLaunchIntentForPackage(FreedomAccessibilityService.targetPackage)
+    if (launch == null) {
+        Toast.makeText(context, "无法打开目标应用", Toast.LENGTH_SHORT).show()
+        return
+    }
+    if (!FreedomAccessibilityService.startBusiness()) return
+    refreshRunControls(true)
+    try {
+        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        FreedomAccessibilityService.stopBusiness()
+        refreshRunControls()
+    } catch (_: SecurityException) {
+        FreedomAccessibilityService.stopBusiness()
+        refreshRunControls()
     }
 }

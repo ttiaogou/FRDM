@@ -34,22 +34,9 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
         return out
     }
 
-    fun findText(text: String, scope: AccessibilityNodeInfo = tree.root): List<Entry> {
-        val matches = scope.findAccessibilityNodeInfosByText(text)
-        matches.forEach(::own)
-        val out = ArrayList<Entry>()
-        for (node in matches) {
-            if (!node.isVisibleToUser || node.protectedText()) continue
-            val parents = tree.ancestry(node) ?: continue
-            if (parents.none { it.protectedText() }) out += Entry(node, parents)
-        }
-        return out
-    }
-
-    // Tab selection/labels refer to one small, explicitly located layout.
-    val tabStructure: Pair<Entry, List<Entry>>? by lazy {
-        val tabs = tree.find("tabs")?.singleOrNull { it.kind == "HorizontalScrollView" && it.visible() }
-        if (tabs == null) null else tree.descendants(tabs)?.filter { it.visible() }?.let { tabs to it }
+    // One native title lookup per surface; only the title ancestry is needed.
+    val tabTitles: List<Entry>? by lazy {
+        tree.find("tv_tab_title")?.filter { it.kind == "TextView" && it.visible() }
     }
 
     override fun close() {
@@ -71,58 +58,25 @@ internal class IdRead(
     val conflict: Boolean
 )
 
-private val labelled =
-    Regex("(?:陌陌号|陌陌ID|用户ID|用户号|MOMO\\s*ID|ACCOUNT\\s*ID|USER\\s*ID)\\s*[:：#]?\\s*([A-Za-z0-9_-]{4,32})(?![A-Za-z0-9_-])", RegexOption.IGNORE_CASE)
-private val idValue = Regex("^[A-Za-z0-9_-]{4,32}$")
 private val numeric = Regex("^\\d{6,12}$")
-private val explicitIds = setOf("user_id", "tv_user_id", "momo_id", "tv_momo_id", "profile_user_id", "tv_uid", "uid")
-private val labels = setOf("陌陌号", "陌陌ID", "用户ID", "用户号", "MOMO ID", "USER ID", "ACCOUNT ID")
 
-/** All original ID evidence routes remain; missing unrelated text is not a gate. */
+/** The observed identity row owns its numeric name and sibling icon. */
 internal fun profileId(surface: ProfileSurface): IdRead {
-    val candidates = linkedSetOf<String>()
-    val tree = surface.tree
-    val entries = sequence {
-        for (id in explicitIds + "name") yieldAll(tree.find(id).orEmpty())
-        for (label in listOf("陌陌", "用户", "MOMO", "ACCOUNT", "USER"))
-            yieldAll(surface.findText(label))
-    }
-
-    fun eligible(entry: Entry) = entry.node.isVisibleToUser &&
-        !entry.node.protectedText() && entry.parents.none { it.protectedText() }
-    fun values(entry: Entry): List<String> {
-        if (!eligible(entry)) return emptyList()
-        return listOfNotNull(entry.node.text?.toString(), entry.node.contentDescription?.toString())
-            .map(String::trim).distinct()
-    }
-    for (entry in entries.distinctBy { it.node }) {
-        if (!eligible(entry)) continue
+    for (entry in surface.tree.find("name").orEmpty()) {
         val node = entry.node
-        val actual = values(entry)
-        for (value in actual) {
-            labelled.findAll(value).forEach { candidates += it.groupValues[1] }
-            if (entry.id in explicitIds && idValue.matches(value)) candidates += value
-        }
-        if (candidates.isNotEmpty()) return IdRead(candidates.singleOrNull(), candidates.size > 1)
+        if (entry.kind != "TextView" || !node.isVisibleToUser || node.protectedText() ||
+            entry.parents.any { it.protectedText() }) continue
+        val candidates = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+            .map(String::trim).filter(numeric::matches).distinct()
+        if (candidates.isEmpty()) continue
+
         val parent = entry.parents.lastOrNull() ?: continue
+        if (!parent.kind("LinearLayout") || !parent.isClickable || !parent.isLongClickable) continue
         val parentEntry = Entry(parent, entry.parents.dropLast(1))
-        if (actual.any {
-                it.uppercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ").trimEnd(':', '：', '#', ' ') in labels
-            }) {
-            val siblings = surface.children(parentEntry)
-            val index = siblings.indexOfFirst { it.node == node }
-            if (index >= 0) for (sibling in siblings.drop(index + 1).take(2))
-                candidates += values(sibling).filter(idValue::matches)
-        }
-        if (entry.id == "name" && entry.kind == "TextView" &&
-            parent.className?.toString()?.substringAfterLast('.') == "LinearLayout" &&
-            parent.isClickable && parent.isLongClickable && actual.any(numeric::matches)) {
-            val siblings = surface.children(parentEntry)
-            if (siblings.any { it.node != node && it.node.isVisibleToUser &&
-                    it.node.viewIdResourceName == "$MOMO:id/icon" && it.node.className == "android.widget.ImageView" })
-                candidates += actual.filter(numeric::matches)
-        }
-        if (candidates.isNotEmpty()) return IdRead(candidates.singleOrNull(), candidates.size > 1)
+        if (surface.children(parentEntry).any {
+                it.node != node && it.node.isVisibleToUser &&
+                    it.node.viewIdResourceName == "$MOMO:id/icon" && it.node.className == "android.widget.ImageView"
+            }) return IdRead(candidates.singleOrNull(), candidates.size > 1)
     }
     return IdRead(null, false)
 }
@@ -131,53 +85,44 @@ internal fun profileId(surface: ProfileSurface): IdRead {
 internal typealias ProfileOutcome = ProfileVisitTransaction.Outcome
 internal typealias ProfileResult = ProfileVisitTransaction.Result
 
-internal data class PersonalTab(val label: String, val bounds: Rect?, val selected: Boolean)
+internal data class PersonalTab(val bounds: Rect?, val selected: Boolean)
 
 private fun dynamicCount(label: String): Int? = Regex("""^动态\s*(\d*)$""").matchEntire(label)?.groupValues?.get(1)
         ?.let { if (it.isEmpty()) 0 else it.toIntOrNull() }
 
-private fun profileTabTitles(surface: ProfileSurface): Triple<Entry, List<Entry>, List<Entry>>? {
-    val (tabs, entries) = surface.tabStructure ?: return null
-    val titles = entries.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
-    return Triple(tabs, titles, entries.filter { it.below(tabs) && it.kind.endsWith("Tab") })
+private fun Entry.tabParent(): Entry? {
+    val index = parents.indexOfLast {
+        it.className?.toString()?.endsWith("Tab") == true && it.visibleRegion()
+    }
+    if (index < 0) return null
+    return Entry(parents[index], parents.take(index))
 }
 
 internal fun profileTabSelection(surface: ProfileSurface): Boolean? {
-    val (_, titles, tabs) = profileTabTitles(surface) ?: return null
-    val selected = titles.firstOrNull { title ->
-        title.node.isSelected || tabs.any { title.below(it) && it.node.isSelected }
+    val selected = surface.tabTitles?.firstOrNull { title ->
+        title.node.isSelected || title.tabParent()?.node?.isSelected == true
     } ?: return null
-        return when {
-        selected.label().startsWith("动态") -> true
-        selected.label() in setOf("关于他", "关于她", "关于TA") -> false
+    val label = selected.label()
+    return when {
+        label.startsWith("动态") -> true
+        label in setOf("关于他", "关于她", "关于TA") -> false
         else -> null
     }
 }
 
 internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
-    val (_, titles, candidates) = profileTabTitles(surface) ?: return null
-    val title = titles.firstOrNull { it.label().startsWith("动态") } ?: return null
-    val tab = candidates.firstOrNull { title.below(it) } ?: return null
+    val title = surface.tabTitles?.firstOrNull { it.label().startsWith("动态") } ?: return null
+    val tab = title.tabParent() ?: return null
     val bounds = tab.node.bounds.takeIf { surface.tree.usable(tab) }
-    return PersonalTab(title.label(), bounds, tab.node.isSelected || title.node.isSelected)
-}
-
-@Suppress("DEPRECATION")
-internal fun profileAboutTab(root: AccessibilityNodeInfo): Rect? {
-    val nodes = root.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
-    return try {
-        nodes.firstOrNull {
-            it.text?.toString()?.trim() in setOf("关于他", "关于她", "关于TA") &&
-                it.isVisibleToUser && it.isEnabled && it.bounds.valid()
-        }?.bounds
-    } finally { nodes.forEach { it.recycle() } }
+    return PersonalTab(bounds, tab.node.isSelected || title.node.isSelected)
 }
 
 /** Profile visit after the parent has performed the entry action. */
 interface ProfileVisitTransaction {
     enum class Outcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
     enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
-    data class VisitResult(val status: Status, val returnedToParent: Boolean, val reason: String? = null)
+    /** Reading completion does not imply a page return; returnFromProfile owns that action. */
+    data class VisitResult(val status: Status, val reason: String? = null)
     data class Result(
         val outcome: Outcome,
         val contactId: String? = null
@@ -191,7 +136,7 @@ interface ProfileVisitTransaction {
 fun createProfileVisitTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
-    createDetail: (List<Rect>) -> DynamicDetailTransaction,
+    createDetail: () -> DynamicDetailTransaction,
     expectedId: String? = null
 ): ProfileVisitTransaction = ProfileTransaction(service, gestureTool, expectedId, createDetail)
 
@@ -200,7 +145,7 @@ internal class ProfileTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val expectedId: String? = null,
-    private val createDetail: (List<Rect>) -> DynamicDetailTransaction
+    private val createDetail: () -> DynamicDetailTransaction
 ) : ProfileVisitTransaction {
 
     private fun interrupted() = Thread.currentThread().isInterrupted
@@ -297,12 +242,12 @@ internal class ProfileTransaction(
     }
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
-        if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
-                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, false, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
-                    val title = surface.tree.find("tv_tab_title")?.firstOrNull { it.visible() && it.label().startsWith("动态") }
-                    title?.label() ?: if (profileTabSelection(surface) != null) "" else null
+        if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
+                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
+                    surface.tabTitles?.firstNotNullOfOrNull { it.label().takeIf { label -> label.startsWith("动态") } }
+                        ?: if (profileTabSelection(surface) != null) "" else null
                 } }
-                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, false, "CONTROL_UNAVAILABLE")
+                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
                 val count = dynamicCount(label)
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count != null && count > threshold) {
@@ -314,7 +259,7 @@ internal class ProfileTransaction(
                 } else {
                     report("PROFILE_DYNAMIC_SKIPPED", "NORMAL")
                 }
-                return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED, true)
+                return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
     }
 
     private inline fun <T> withRoots(block: () -> T): T {

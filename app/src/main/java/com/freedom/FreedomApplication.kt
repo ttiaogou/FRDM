@@ -2,6 +2,8 @@ package com.freedom
 
 import android.app.Activity
 import android.app.Application
+import com.freedom.accessibility.service.FreedomAccessibilityService
+import com.freedom.ui.components.refreshRunControls
 import com.freedom.runtimelog.RuntimeLog
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
@@ -13,6 +15,7 @@ class FreedomApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         RuntimeLog.initialize(this)
+        FreedomAccessibilityService.onRunFactsChanged = { refreshRunControls() }
     }
 
     /** Process-owned OCR manager; no Activity lifetime coupling. */
