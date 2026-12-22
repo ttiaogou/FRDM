@@ -104,7 +104,7 @@ internal class ImageSendTransaction(
         (originalWindow == null || page.windowId == originalWindow) && parentMatches(page)
 
     private fun proof(page: AccessibilityNodeInfo): ImageSendEvidence.Proof? =
-        if (original(page)) baseline?.let { ImageSendEvidence.appended(page, it) } else null
+        if (original(page)) baseline?.let { ImageSendEvidence.appended(page, it, restoredCheckpoint != null) } else null
 
     /** Only an unresolved status icon requires pixels; verify the same actual row
      * after capture. The parser receives pixels, never a service. */
@@ -311,39 +311,31 @@ internal class ImageSendTransaction(
                 val boundary = currentChange()
                 val (page, _) = readRoot(true, ::departed) { Unit.takeIf { _ -> original(it) } } ?: return returnUnavailable("IMAGE_RETURN_UNCONFIRMED")
                 val evidence = proof(page)
-                if (evidence == null) return handBackUnknown(
-                    if (ImageSendEvidence.offline(page)) "IMAGE_OFFLINE" else "IMAGE_RESULT_UNKNOWN")
-                when (evidence.status) {
-                    ImageSendEvidence.Status.SUCCESS -> {
-                        RuntimeLog.normal("图片", "发送证据", "原生发送成功证据已识别")
-                        break
-                    }
-                    ImageSendEvidence.Status.SENDING -> {
-                        if (ImageSendEvidence.offline(page)) return handBackUnknown("IMAGE_OFFLINE")
-                        if (restoredCheckpoint != null || sendStatus != GestureStatus.COMPLETED)
-                            return handBackUnknown("IMAGE_SENDING")
-                        releaseRoots()
-                        if (!awaitChange(boundary, null)) return returnUnavailable("IMAGE_SENDING")
-                        continue
-                    }
-                    ImageSendEvidence.Status.FAILED -> {
-                        if (ImageSendEvidence.offline(page)) return handBackUnknown("IMAGE_OFFLINE")
-                        // A write-ahead record is not a completed send-button receipt.
-                        // Restore may read evidence, never initiate a resend of an old message.
-                        if (sendStatus != GestureStatus.COMPLETED)
-                            return handBackUnknown("IMAGE_RETRY_SEND_UNCONFIRMED")
-                        if (retryUsed) return handBackUnknown("IMAGE_RETRY_EXHAUSTED")
-                        retryUsed = true
-                        releaseRoots()
-                    }
-                    ImageSendEvidence.Status.UNKNOWN -> {
-                        // The historical crop classifier only promotes positive success here.
-                        val visual = readImageStatus(page, evidence)
-                        if (visual != MessageParser.ImageStatus.SUCCESS) return handBackUnknown()
-                        RuntimeLog.normal("图片", "发送证据", "图像识别成功证据已确认")
-                        break
-                    }
+                if (evidence?.status == ImageSendEvidence.Status.SUCCESS) {
+                    RuntimeLog.normal("图片", "发送证据", "原生发送成功证据已识别")
+                    break
                 }
+                if (evidence?.status == ImageSendEvidence.Status.UNKNOWN &&
+                    readImageStatus(page, evidence) == MessageParser.ImageStatus.SUCCESS) {
+                    RuntimeLog.normal("图片", "发送证据", "图像识别成功证据已确认")
+                    break
+                }
+                if (ImageSendEvidence.offline(page)) return handBackUnknown("IMAGE_OFFLINE")
+                if (evidence?.status != ImageSendEvidence.Status.FAILED) {
+                    val reason = if (evidence?.status == ImageSendEvidence.Status.SENDING)
+                        "IMAGE_SENDING" else "IMAGE_RESULT_UNKNOWN"
+                    if (restoredCheckpoint != null || sendStatus != GestureStatus.COMPLETED)
+                        return handBackUnknown(reason)
+                    releaseRoots()
+                    if (!awaitChange(boundary, null)) return returnUnavailable(reason)
+                    continue
+                }
+                // Restore may read evidence, never initiate a resend of an old message.
+                if (sendStatus != GestureStatus.COMPLETED)
+                    return handBackUnknown("IMAGE_RETRY_SEND_UNCONFIRMED")
+                if (retryUsed) return handBackUnknown("IMAGE_RETRY_EXHAUSTED")
+                retryUsed = true
+                releaseRoots()
 
                 val (retryPage, _) = readRoot { Unit.takeIf { _ -> original(it) } } ?: return finishUnavailable("RETRY_TARGET_UNCONFIRMED")
                 val retryEvidence = proof(retryPage)

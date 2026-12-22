@@ -107,7 +107,7 @@ internal object ImageSendEvidence {
         }
     }
 
-    fun appended(root: AccessibilityNodeInfo, baseline: Baseline): Proof? {
+    fun appended(root: AccessibilityNodeInfo, baseline: Baseline, restored: Boolean): Proof? {
         val tree = PageTree.read(root) ?: return null
         return tree.use {
             val list = list(tree) ?: return null
@@ -125,7 +125,7 @@ internal object ImageSendEvidence {
                 if (possible.isEmpty()) return null
                 val parsed = MessageParser.parse(root)
                 val preceding = byIndex[baseline.start - 1]
-                if (baseline.start > 0) {
+                if (restored && baseline.start > 0) {
                     val expected = baseline.preceding ?: return null
                     // Non-text media may share an empty-content revision. Matching that digest
                     // does not prove that the same predecessor survived a replacement.
@@ -140,20 +140,13 @@ internal object ImageSendEvidence {
                 }
                 val row = candidates.singleOrNull() ?: return null
                 val i = index(row.node)?.takeIf { it in baseline.start until count } ?: return null
-                if (i - baseline.start >= byIndex.size || (baseline.start until i).any { it !in byIndex }) return null
                 val fact = parsed.rows.singleOrNull { it.rowBounds == row.node.bounds } ?: return null
                 if (fact.kind != MessageKind.IMAGE || fact.direction != MessageDirection.OUTGOING ||
-                    fact.status != RowStatus.CONFIRMED || row.id != "message_root" || row.kind != "RelativeLayout" ||
-                    !list.node.bounds.contains(row.node.bounds)) return null
+                    fact.status != RowStatus.CONFIRMED) return null
                 val entries = tree.descendants(row) ?: return null
-                val sender = entries.singleOrNull { it.childOf(row) && it.id == "message_layout_avatarcontainer" &&
-                    it.kind == "RelativeLayout" && tree.usable(it) } ?: return null
-                if (!row.node.bounds.contains(sender.node.bounds)) return null
                 val content = entries.singleOrNull { it.childOf(row) && it.id == "message_content_layout" && tree.usable(it) }
                     ?: return null
-                val body = entries.singleOrNull { it.below(content) && it.id == "image_content" &&
-                    it.kind == "ImageView" && it.node.isClickable && tree.usable(it) && content.node.bounds.contains(it.node.bounds) }
-                    ?: return null
+                if (entries.none { it.below(content) && it.id == "image_content" && tree.usable(it) }) return null
                 val statusBox = entries.singleOrNull { it.childOf(content) && it.id == "message_status_view" &&
                     tree.usable(it) } ?: return null
                 val descendants = entries.filter { it.below(row) }
@@ -162,22 +155,24 @@ internal object ImageSendEvidence {
                 val animations = descendants.filter { it.id == "iv_message_status_svga" }
                 if (progress.isNotEmpty()) {
                     val p = progress.singleOrNull() ?: return null
-                    if (p.kind != "TextView" || !tree.usable(p) || p.parents.lastOrNull() != body.parents.lastOrNull() ||
-                        !body.node.bounds.contains(p.node.bounds) ||
+                    if (!tree.usable(p) || !p.below(content) ||
                         p.text()?.trim()?.matches(Regex("(100|[0-9]{1,2})%")) != true ||
-                        icons.isNotEmpty() || animations.isNotEmpty() || statusBox.node.childCount != 0) return null
+                        icons.isNotEmpty()) return null
                     return Proof(i, statusBox.node.bounds, false, Status.SENDING)
                 }
                 val icon = icons.singleOrNull()?.takeIf { it.childOf(statusBox) && it.kind == "ImageView" &&
                     tree.usable(it) && statusBox.node.bounds.contains(it.node.bounds) &&
                     list.node.bounds.contains(it.node.bounds) && root.bounds.contains(it.node.bounds) } ?: return null
                 val click = icon.node.isClickable
-                if (icon.node.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK } != click || icon.node.isFocusable != click) return null
                 val animation = animations.singleOrNull()?.takeIf { it.childOf(statusBox) &&
                     it.kind == "ImageView" && tree.usable(it) && !it.node.isClickable &&
                     statusBox.node.bounds.contains(it.node.bounds) }
-                val status = if (animation != null && statusBox.node.childCount == 2)
-                    if (MessageParser.nativeSendFailed(icon.node, true)) Status.FAILED else Status.SUCCESS else Status.UNKNOWN
+                val status = when {
+                    MessageParser.nativeSendFailed(icon.node, animation != null) -> Status.FAILED
+                    animation != null && !click && !icon.node.isFocusable &&
+                        icon.node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_CLICK } -> Status.SUCCESS
+                    else -> Status.UNKNOWN
+                }
                 Proof(i, icon.node.bounds, click, status)
             }
         }
