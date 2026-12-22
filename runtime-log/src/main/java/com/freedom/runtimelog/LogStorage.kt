@@ -34,7 +34,7 @@ internal class LogStorage(internal val directory: File) {
             file.outputStream().use(write)
         } catch (failure: Exception) {
             file?.delete()
-            append(record.copy(result = record.result + "; attachment unavailable: " + failure.javaClass.simpleName))
+            append(record.copy(attachmentError = failure.javaClass.simpleName))
             return
         }
         val saved = requireNotNull(file)

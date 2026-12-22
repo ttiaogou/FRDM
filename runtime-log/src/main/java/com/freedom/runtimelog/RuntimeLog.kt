@@ -9,6 +9,20 @@ import java.util.concurrent.Executors
 object RuntimeLog {
     private const val TAG = "RuntimeLog"
     private val writer = Executors.newSingleThreadExecutor()
+    private const val MAX_PENDING_IMAGE_BYTES = 32_000_000L
+    private var pendingImageBytes = 0L
+
+    @Synchronized
+    private fun reserveImage(bytes: Long): Boolean {
+        if (bytes > MAX_PENDING_IMAGE_BYTES - pendingImageBytes) return false
+        pendingImageBytes += bytes
+        return true
+    }
+
+    @Synchronized
+    private fun releaseImage(bytes: Long) {
+        pendingImageBytes -= bytes
+    }
 
     @Volatile
     private var storage: LogStorage? = null
@@ -49,8 +63,21 @@ object RuntimeLog {
               bytes: ByteArray, length: Int, result: () -> String) = isolate {
         val target = storage ?: return@isolate
         val timestamp = System.currentTimeMillis()
-        enqueue {
-            target.appendImage(LogRecord(timestamp, source, action, result(), fault), bytes, length)
+        val size = bytes.size.toLong()
+        if (!reserveImage(size)) {
+            enqueue { target.append(LogRecord(timestamp, source, action, result(), fault,
+                attachmentError = "pending image capacity exceeded")) }
+            return@isolate
+        }
+        try {
+            enqueue {
+                try {
+                    target.appendImage(LogRecord(timestamp, source, action, result(), fault), bytes, length)
+                } finally { releaseImage(size) }
+            }
+        } catch (failure: Exception) {
+            releaseImage(size)
+            throw failure
         }
     }
 
@@ -59,6 +86,8 @@ object RuntimeLog {
                    bitmap: android.graphics.Bitmap): Boolean {
         val target = storage ?: return false
         val record = LogRecord(System.currentTimeMillis(), source, action, result, true)
+        val size = bitmap.allocationByteCount.toLong()
+        if (!reserveImage(size)) return false
         return try {
             enqueue {
                 try {
@@ -66,11 +95,12 @@ object RuntimeLog {
                         check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
                     }
                 } finally {
-                    bitmap.recycle()
+                    try { bitmap.recycle() } finally { releaseImage(size) }
                 }
             }
             true
         } catch (failure: Exception) {
+            releaseImage(size)
             Log.e(TAG, "Runtime log image submission failed", failure)
             false
         }
