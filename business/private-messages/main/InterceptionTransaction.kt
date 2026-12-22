@@ -35,7 +35,7 @@ internal class InterceptionTransaction(
     }
 
     @Suppress("DEPRECATION")
-    private fun <T : Any> readRoot(wait: Boolean = false, locate: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T>? {
+    private fun <T : Any> readRoot(wait: Boolean = false, leave: (AccessibilityNodeInfo) -> Boolean = { false }, locate: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T>? {
         releaseRoots()
         while (active()) {
             val boundary = currentChange()
@@ -50,12 +50,17 @@ internal class InterceptionTransaction(
                         page.owned()
                         return page to value
                     }
+                    if (nativeActive(page) && leave(page)) return null
                 } finally { if (!kept) page.recycle() }
             }
             if (!wait || !awaitChange(boundary, null)) return null
         }
         return null
     }
+
+    private fun departed(page: AccessibilityNodeInfo): Boolean =
+        selectedMainTab(page) != null ||
+            (InterceptionPage.avatar(page) != null && !parentMatches(page))
 
     private fun targetRegion(target: Rect?): Rect? {
         val coordinates = gestureTool.coordinates() ?: return null
@@ -90,36 +95,36 @@ internal class InterceptionTransaction(
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
             if (!click(chat, avatar)) return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
-            val (settings, entry) = readRoot(true) { targetRegion(InterceptionPage.settings(it)) }
+            val (settings, entry) = readRoot(true, ::departed) { targetRegion(InterceptionPage.settings(it)) }
                 ?: return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
             val settingsWindow = settings.windowId
             if (InterceptionPage.settingsOn(settings) != true) {
                 if (!click(settings, entry)) return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
-                val (control, state) = readRoot(true) { page ->
+                val (control, state) = readRoot(true, ::departed) { page ->
                     InterceptionPage.switchState(page)?.takeIf { it.first || targetRegion(it.second) != null }
                 } ?: return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
                 if (!state.first) {
                     if (!click(control, state.second)) return returnUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
-                    readRoot(true) { Unit.takeIf { _ -> InterceptionPage.checked(it) == true } }
+                    readRoot(true, { departed(it) || parentMatches(it) }) { Unit.takeIf { _ -> InterceptionPage.checked(it) == true } }
                         ?: return returnUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 }
                 RuntimeLog.normal("拦截", "开关结果", "已开启")
                 if (!recordEnabled()) RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
-                val (panel, dismiss) = readRoot(true) { targetRegion(InterceptionPage.dismiss(it)) }
+                val (panel, dismiss) = readRoot(true, { departed(it) || parentMatches(it) }) { targetRegion(InterceptionPage.dismiss(it)) }
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (!click(panel, dismiss)) return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
             } else if (!recordEnabled()) {
                 RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
             }
-            val (returned, back) = readRoot(true) { page ->
+            val (returned, back) = readRoot(true, ::departed) { page ->
                 if (parentMatches(page)) Pair(true, null)
-                else if (page.windowId == settingsWindow)
+                else if (page.windowId == settingsWindow && InterceptionPage.settings(page) != null)
                     targetRegion(InterceptionPage.back(page))?.let { Pair(false, it) }
                 else null
             } ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
             if (!back.first) {
                 if (!click(returned, checkNotNull(back.second))) return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
-                readRoot(true) { Unit.takeIf { _ -> parentMatches(it) } }
+                readRoot(true, ::departed) { Unit.takeIf { _ -> parentMatches(it) } }
                     ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
             }
             return handBack()
