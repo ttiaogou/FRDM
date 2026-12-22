@@ -130,7 +130,7 @@ interface ProfileVisitTransaction {
     fun captureIdentity(): Result
     fun browsePersonalDynamics(threshold: Int?): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
-    fun returnFromProfile(): Status
+    fun returnFromProfile(requireProfile: Boolean = false): Status
 }
 
 fun createProfileVisitTransaction(
@@ -275,8 +275,16 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(): ProfileVisitTransaction.Status = withRoots {
+    override fun returnFromProfile(requireProfile: Boolean): ProfileVisitTransaction.Status = withRoots {
         val page = readRoot()
+        if (requireProfile && page != null) {
+            val titles = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+            val profile = try {
+                titles.any { it.packageName?.toString() == MOMO && it.windowId == page.windowId &&
+                    it.isVisibleToUser && it.text?.toString() in setOf("关于他", "关于她", "关于TA") }
+            } finally { titles.forEach { if (it !== page) it.recycle() } }
+            if (!profile) return@withRoots ProfileVisitTransaction.Status.FAILED
+        }
         val backTarget = page?.let(::profileBackControl)
         if (page == null || backTarget == null) {
             RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE")
