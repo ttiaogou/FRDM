@@ -130,7 +130,7 @@ interface ProfileVisitTransaction {
     fun captureIdentity(): Result
     fun browsePersonalDynamics(threshold: Int?): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
-    fun returnFromProfile(requireProfile: Boolean = false): Status
+    fun returnFromProfile(): Status
 }
 
 fun createProfileVisitTransaction(
@@ -250,9 +250,12 @@ internal class ProfileTransaction(
                             node.packageName?.toString() == MOMO && node.windowId == it.windowId &&
                                 node.kind("TextView") && node.isVisibleToUser && node.bounds.valid() && !node.protectedText()
                         }
-                        visible.firstNotNullOfOrNull { node ->
-                            node.text?.toString()?.takeIf { label -> label.startsWith("动态") }
-                        } ?: if (visible.any { node -> node.text?.toString() in setOf("关于他", "关于她", "关于TA") }) "" else null
+                        val labels = visible.map { node ->
+                            node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                                ?: node.contentDescription?.toString()?.trim().orEmpty()
+                        }
+                        labels.firstOrNull { it.startsWith("动态") }
+                            ?: if (labels.any { it in setOf("关于他", "关于她", "关于TA") }) "" else null
                     } finally { titles.forEach { node -> if (node !== it) node.recycle() } }
                 } }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
@@ -275,16 +278,8 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(requireProfile: Boolean): ProfileVisitTransaction.Status = withRoots {
+    override fun returnFromProfile(): ProfileVisitTransaction.Status = withRoots {
         val page = readRoot()
-        if (requireProfile && page != null) {
-            val titles = page.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
-            val profile = try {
-                titles.any { it.packageName?.toString() == MOMO && it.windowId == page.windowId &&
-                    it.isVisibleToUser && it.text?.toString() in setOf("关于他", "关于她", "关于TA") }
-            } finally { titles.forEach { if (it !== page) it.recycle() } }
-            if (!profile) return@withRoots ProfileVisitTransaction.Status.FAILED
-        }
         val backTarget = page?.let(::profileBackControl)
         if (page == null || backTarget == null) {
             RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE")

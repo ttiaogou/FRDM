@@ -112,12 +112,9 @@ class NearbyBrowseBusiness(
                 val child = createProfile()
                 val visit = if (gesture.tap(service, page, target) == GestureStatus.COMPLETED)
                     child.browsePersonalDynamics(10) else null
-                val returnResult = when {
-                    visit?.status == ProfileVisitTransaction.Status.COMPLETED -> child.returnFromProfile()
-                    visit?.status == ProfileVisitTransaction.Status.FAILED && visit.reason == "CONTROL_UNAVAILABLE" ->
-                        child.returnFromProfile(requireProfile = true)
-                    else -> null
-                }
+                val returnResult = if (visit?.status == ProfileVisitTransaction.Status.COMPLETED ||
+                    (visit?.status == ProfileVisitTransaction.Status.FAILED && visit.reason == "CONTROL_UNAVAILABLE"))
+                    child.returnFromProfile() else null
                 val returned = returnResult == ProfileVisitTransaction.Status.COMPLETED
                 if (!returned) {
                     if (visit?.status == ProfileVisitTransaction.Status.CANCELLED)
