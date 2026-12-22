@@ -243,9 +243,17 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
-                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
-                    surface.tabTitles?.firstNotNullOfOrNull { it.label().takeIf { label -> label.startsWith("动态") } }
-                        ?: if (profileTabSelection(surface) != null) "" else null
+                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason) }) { run {
+                    val titles = it.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+                    try {
+                        val visible = titles.filter { node ->
+                            node.packageName?.toString() == MOMO && node.windowId == it.windowId &&
+                                node.kind("TextView") && node.isVisibleToUser && node.bounds.valid() && !node.protectedText()
+                        }
+                        visible.firstNotNullOfOrNull { node ->
+                            node.text?.toString()?.takeIf { label -> label.startsWith("动态") }
+                        } ?: if (visible.any { node -> node.text?.toString() in setOf("关于他", "关于她", "关于TA") }) "" else null
+                    } finally { titles.forEach { node -> if (node !== it) node.recycle() } }
                 } }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
                 val count = dynamicCount(label)
