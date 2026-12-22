@@ -274,8 +274,9 @@ class PrivateMessagesBusiness(
                 }
                 return outcome to false
             }
+            if (!image) return null
             val recorded = try {
-                followUps.completePrivateFollowUp(target.scope, image, (child as? ImageSendTransaction)?.checkpoint)
+                followUps.completePrivateFollowUp(target.scope, true, (child as? ImageSendTransaction)?.checkpoint)
             } catch (_: ConversationDataException) { false }
             if (!recorded) {
                 RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_RECORD_UNCONFIRMED")
@@ -292,7 +293,9 @@ class PrivateMessagesBusiness(
             execute(image, true)?.let { return it }
         }
         if (settings.interception > 0 && progress.count >= settings.interception) {
-            val interception = InterceptionTransaction(service, gesture, target::matches)
+            val interception = InterceptionTransaction(service, gesture,
+                { try { followUps.completePrivateFollowUp(target.scope, false) }
+                  catch (_: ConversationDataException) { false } }, target::matches)
             execute(interception, false)?.let { return it }
         }
         return null
