@@ -545,8 +545,6 @@ class ConversationData internal constructor(
                         it.segments.any { x ->
                             x.receiptId == dispatchId
                         }
-                } || s.historicalReceipts.any {
-                    it.scope == scope && it.segments.any { x -> x.receiptId == dispatchId }
                 }
             ) fail(DataError.CONFLICT)
             if (segment.state == SegmentState.CONFIRMED)
