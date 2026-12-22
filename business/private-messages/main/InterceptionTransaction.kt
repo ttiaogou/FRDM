@@ -185,7 +185,6 @@ internal object InterceptionPage {
 
     /** The settings toolbar owns the anonymous return button. */
     fun back(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
-        if (unique(tree, "tv_title")?.label() != "聊天设置") return@use null
         val toolbar = tree.find("toolbar_id")?.singleOrNull() ?: return@use null
         var found: Rect? = null
         for (index in 0 until toolbar.node.childCount) {
