@@ -8,8 +8,6 @@ import android.graphics.Rect
 import android.graphics.Bitmap
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
-import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.gesture.api.*
@@ -173,76 +171,6 @@ internal class ImageSendTransaction(
     private fun click(page: AccessibilityNodeInfo, target: Rect): GestureStatus =
         try { gestureTool.tap(service, page, target) } finally { releaseRoots() }
 
-    @Suppress("DEPRECATION")
-    private fun dismissDirectory(page: AccessibilityNodeInfo): GestureStatus {
-        val popupId = page.windowId
-        val albumId = albumWindow ?: run {
-            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE")
-            return GestureStatus.NOT_DISPATCHED
-        }
-        val coordinates = gestureTool.coordinates() ?: run {
-            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE")
-            return GestureStatus.NOT_DISPATCHED
-        }
-        fun outsideRegion(): Rect? {
-            val windows = service.windows
-            try {
-                val popup = windows.singleOrNull { it.id == popupId && it.isActive &&
-                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
-                val album = windows.singleOrNull { it.id == albumId &&
-                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.layer < popup.layer } ?: return null
-                val popupRoot = popup.root ?: return null
-                try {
-                    if (!nativeActive(popupRoot) || !ImageAlbumPage.directoryPresent(popupRoot)) return null
-                } finally { popupRoot.recycle() }
-                val albumRoot = album.root ?: return null
-                try {
-                    if (albumRoot.packageName?.toString() != MOMO || albumRoot.windowId != albumId) return null
-                } finally { albumRoot.recycle() }
-                val popupBounds = Rect().also { popup.getBoundsInScreen(it) }
-                val albumBounds = Rect().also { album.getBoundsInScreen(it) }
-                val target = Rect(albumBounds.left, albumBounds.top, albumBounds.right, popupBounds.top)
-                if (target.isEmpty || !albumBounds.contains(target) || Rect.intersects(popupBounds, target)) return null
-                if (windows.any { other ->
-                    other.id != popupId && other.id != albumId && other.layer > album.layer &&
-                        Rect.intersects(Rect().also { other.getBoundsInScreen(it) }, target) &&
-                        !isGestureVisualization(other)
-                }) return null
-                return target
-            } finally { windows.forEach { it.recycle() } }
-        }
-        val target = outsideRegion() ?: run {
-            if (active()) RuntimeLog.fault("图片", "目录关闭目标", "TARGET_UNAVAILABLE")
-            return GestureStatus.NOT_DISPATCHED
-        }
-        val region = ScreenRect(target.left, target.top, target.right, target.bottom)
-        val request = GestureIntentRequest(UUID.randomUUID().toString(),
-            GestureIntent.Tap(region, region, 90L), GestureExecutionContext(coordinates),
-            "image-directory-dismiss")
-        return try {
-            gestureTool.submitAndAwait(request, GestureRequestGuard { actual, trajectory, segment, dispatch ->
-                val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
-                if (actual !== request || segment != 0 || !active() || area.isEmpty ||
-                    outsideRegion()?.contains(area) != true) false
-                else dispatch { }
-            }, 8_000L)
-        } finally {
-            gestureTool.cancel(request.id)
-            releaseRoots()
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun isGestureVisualization(window: AccessibilityWindowInfo): Boolean {
-        if (window.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
-            window.isActive || window.isFocused) return false
-        val root = window.root ?: return false
-        return try {
-            root.windowId == window.id && root.packageName?.toString() == service.packageName &&
-                root.contentDescription?.toString() == "FRDM physical gesture visualization"
-        } finally { root.recycle() }
-    }
-
     /** Called directly from the conversation worker with its actual stop condition. */
     override fun executeWorker(): PrivateFollowUpResult {
         var sendStatus: GestureStatus? = null
@@ -265,28 +193,9 @@ internal class ImageSendTransaction(
                 if (click(album, selector) != GestureStatus.COMPLETED)
                     return returnUnavailable("IMAGE_DIRECTORY_NO_PROGRESS")
 
-                val (directoryPage, _) = readRoot(true, ::departed) { Unit.takeIf { _ -> it.windowId != albumWindow && ImageAlbumPage.directoryPresent(it) } }
+                val (directoryPage, freedomTarget) = readRoot(true, ::departed) { targetRegion(directory(it)) }
                     ?: return returnUnavailable("IMAGE_DIRECTORY_UNCONFIRMED")
-                val freedomTarget = targetRegion(directory(directoryPage))
-                if (freedomTarget == null) {
-                    RuntimeLog.fault("图片", "目录目标", "IMAGE_FREEDOM_UNCONFIRMED")
-
-                    if (dismissDirectory(directoryPage) != GestureStatus.COMPLETED)
-                        return returnUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED")
-                    val (cancelPage, cancel) = readRoot(true, ::departed) { if (it.windowId == albumWindow) targetRegion(ImageAlbumPage.cancel(it)) else null } ?: return returnUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED")
-
-                    if (click(cancelPage, cancel) != GestureStatus.COMPLETED)
-                        return returnUnavailable("IMAGE_ALBUM_CANCEL_FAILED")
-                    readRoot(true, ::departed) { Unit.takeIf { _ -> original(it) } } ?: return returnUnavailable("IMAGE_RETURN_UNCONFIRMED")
-                    return handBack(PrivateFollowUpResult(
-                        PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_UNCONFIRMED"))
-                }
-                val freedomStatus = try {
-                    gestureTool.tap(service, directoryPage, freedomTarget)
-                } finally {
-                    releaseRoots()
-                }
-                if (freedomStatus != GestureStatus.COMPLETED)
+                if (click(directoryPage, freedomTarget) != GestureStatus.COMPLETED)
                     return returnUnavailable("IMAGE_FREEDOM_NO_PROGRESS")
                 val (freedom, selection) = readRoot(true, ::departed) { targetRegion(ImageAlbumPage.select(it, false)) } ?: return returnUnavailable("IMAGE_FREEDOM_NO_PROGRESS")
                 albumWindow = freedom.windowId
@@ -390,51 +299,15 @@ internal object ImageAlbumPage {
         control.bounds.takeIf { tree.usable(entry) && it.contains(title.node.bounds) }
     }
 
-    fun directoryPresent(page: AccessibilityNodeInfo): Boolean = PageTree.read(page)?.use {
-        unique(it, "recycler_view", "RecyclerView") != null &&
-            it.find("diretory_name")?.any { entry -> entry.kind == "TextView" && it.usable(entry) } == true
-    } == true
-
-    fun cancel(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use {
-        unique(it, "tv_navigation", "TextView")
-            ?.takeIf { entry -> entry.node.isClickable && entry.label() == "取消" }?.node?.bounds
-    }
-
-    fun directory(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
-        // The caller has proved the child directory window. Search the exact album label,
-        // not unrelated rows, and confirm actual ancestry before using its geometry.
+    fun directory(page: AccessibilityNodeInfo): Rect? {
         val matches = page.findAccessibilityNodeInfosByText("Freedom")
-        try {
-            val candidates = ArrayList<Rect>()
-            for (node in matches) {
-                if (!node.isVisibleToUser || !node.isEnabled || node.protectedText()) continue
-                if (node.packageName?.toString() != MOMO || node.windowId != page.windowId) return@use null
-                val parents = ArrayList<AccessibilityNodeInfo>()
-                val acquired = ArrayList<AccessibilityNodeInfo>()
-                try {
-                    var current = node
-                    while (current != page) {
-                        if (parents.size >= 64) return@use null
-                        val parent = current.parent ?: return@use null
-                        acquired += parent
-                        if (parent.packageName?.toString() != MOMO || parent.windowId != page.windowId ||
-                            parents.any { it == parent }) return@use null
-                        parents += parent
-                        current = parent
-                    }
-                    val entry = Entry(node, parents.asReversed())
-                    if (tree.usable(entry) &&
-                        entry.text()?.trim()?.equals("Freedom", true) == true) candidates += node.bounds
-                    if (candidates.size > 1) return@use null
-                } finally { acquired.asReversed().forEach { if (it !== page) it.recycle() } }
-            }
-            candidates.singleOrNull()
+        return try {
+            matches.firstOrNull {
+                it.isVisibleToUser && it.isEnabled &&
+                    it.text?.toString()?.trim()?.equals("Freedom", true) == true
+            }?.bounds
         } finally { matches.forEach { if (it !== page) it.recycle() } }
     }
-
-    fun freedom(page: AccessibilityNodeInfo): Boolean = PageTree.read(page)?.use {
-        unique(it, "tab_title", "TextView")?.label()?.equals("Freedom", true)
-    } == true
 
     private fun count(text: String?): Int? {
         val value = text?.trim()?.replace('（', '(')?.replace('）', ')') ?: return null
