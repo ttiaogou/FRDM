@@ -48,7 +48,11 @@ internal object MessageVisualOcr {
                     continue
                 }
                 val box = pixelRegion(sourceBounds, image.width, image.height, area)
-                if (box == null || (box.right.toLong() - box.left) * (box.bottom.toLong() - box.top) > ContentSeparation.MAX_PIXELS) {
+                if (box == null) {
+                    completed += update(row, ContentSeparation.failed(OcrFailure.INVALID_CROP_REGION));
+                    continue
+                }
+                if ((box.right.toLong() - box.left) * (box.bottom.toLong() - box.top) > ContentSeparation.MAX_PIXELS) {
                     completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
                     continue
                 }

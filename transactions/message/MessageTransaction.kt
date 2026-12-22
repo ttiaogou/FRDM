@@ -262,7 +262,7 @@ internal class MessageTransactionImpl(
                             it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
                         }
                         if (selected.isEmpty()) {
-                            val reason = if (initial.currentRange == null) "CURRENT_REPLY_RANGE_UNPROVEN" else "NO_REPLY_TARGETS"
+                            val reason = if (initial.currentRange == null) "CURRENT_REPLY_RANGE_UNPROVEN" else "REPLY_TEXT_UNAVAILABLE"
                             RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation?.rows.orEmpty().mapNotNull { it.ocrEvidence?.failure }}")
                             return@execution MessageOutcome.RETRYABLE
                         }
