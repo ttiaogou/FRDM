@@ -177,16 +177,15 @@ class ConversationData internal constructor(
         // Unresolved sends and unfinished partially sent tasks must outlive history expiry.
         val tasks = existing.tasks.filterNot { t ->
             (
-                t.state == TaskState.COMPLETED || t.state == TaskState.INTERCEPTED ||
+                t.state == TaskState.COMPLETED ||
                     t.state == TaskState.PENDING &&
                     t.segments.none { it.state == SegmentState.CONFIRMED }
             ) &&
                 elapsed(at, t.updatedAtMillis) &&
-                existing.visits.none { visit ->
-                    visit.platform == t.request.scope.platform && visit.contactId == t.request.scope.contactId &&
-                        t.request.scope.accountId == ConversationScope.LOCAL_PARTITION &&
-                        visit.taskId == t.request.visitId
-                }
+                boundVisits(existing, t.request.scope, t.request.visitId).isEmpty()
+        }
+        val historicalReceipts = existing.historicalReceipts.filterNot {
+            elapsed(at, it.updatedAtMillis) && boundVisits(existing, it.scope, it.visitId).isEmpty()
         }
         // Keep only the actual pending generation targets when background history expires.
         val histories = existing.histories.mapNotNull { history ->
@@ -201,8 +200,9 @@ class ConversationData internal constructor(
                 else history.copy(rows = rows)
             }
         }
-        if (histories != existing.histories || tasks.size != existing.tasks.size) {
-            persist(existing.copy(histories = histories, tasks = tasks));
+        if (histories != existing.histories || tasks.size != existing.tasks.size ||
+            historicalReceipts.size != existing.historicalReceipts.size) {
+            persist(existing.copy(histories = histories, tasks = tasks, historicalReceipts = historicalReceipts))
         }
         return checkNotNull(loaded)
     }
@@ -293,7 +293,7 @@ class ConversationData internal constructor(
                     it.request.visitId == visit.taskId
             }
             tasks.any { it.state == TaskState.COMPLETED } && tasks.all {
-                it.state == TaskState.COMPLETED || it.safetyTerminal || it.state == TaskState.INTERCEPTED
+                it.state == TaskState.COMPLETED || it.safetyTerminal
             }
         } else true
         if (visit != null && !taskCompleted) return@synchronized false
@@ -545,6 +545,8 @@ class ConversationData internal constructor(
                         it.segments.any { x ->
                             x.receiptId == dispatchId
                         }
+                } || s.historicalReceipts.any {
+                    it.scope == scope && it.segments.any { x -> x.receiptId == dispatchId }
                 }
             ) fail(DataError.CONFLICT)
             if (segment.state == SegmentState.CONFIRMED)
