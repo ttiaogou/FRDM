@@ -41,7 +41,16 @@ internal fun decodeStoredSettings(j: JSONObject): StoredSettings {
     }
     return StoredSettings(
         model, key,
-        Personalization(List(ids.length()) { ids.getString(it) })
+        Personalization(List(ids.length()) { index ->
+            val id = ids.getString(index)
+            when {
+                index == 0 && id in setOf("CHEERFUL_CUTE", "HUMOROUS", "SENSITIVE_ATTENTIVE") ->
+                    AiCatalog.dimensions[0].defaultId
+                index == 3 && id in setOf("EXPRESSIVE", "ENTHUSIASTIC", "HIGHLY_EMPATHETIC") ->
+                    AiCatalog.dimensions[3].defaultId
+                else -> id
+            }
+        })
     )
 }
 
