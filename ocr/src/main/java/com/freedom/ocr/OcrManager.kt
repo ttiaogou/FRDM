@@ -435,6 +435,7 @@ override fun recognize(
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
         val token = cancellation ?: OcrRequestCancellation()
         var ownsSlot = false
+        var evidenceImage: BoundedImageBuffer? = null
         try {
             token.claim()
             requireOcrCallerCurrent(token, hostDeadlineElapsedMs, SystemClock::elapsedRealtime)
@@ -471,13 +472,14 @@ override fun recognize(
             } catch (failure: Exception) {
                 throw OcrPluginException("创建 OCR 图片传输数据失败", failure, OcrPluginFailureKind.IMAGE_TRANSFER_FAILED)
             }
+            evidenceImage = encoded
             requireOcrCallerCurrent(token, hostDeadlineElapsedMs, SystemClock::elapsedRealtime)
             val physical = operationGate.launchOwned {
                 recognizeOwned(encoded, options, requestId, hostDeadlineElapsedMs, token)
             }
             ownsSlot = false
             val lines = awaitOcrOperation(physical, token, hostDeadlineElapsedMs, SystemClock::elapsedRealtime)
-            RuntimeLog.normal("OCR", "识别结果", "lines=${lines.size}")
+            runCatching { encoded.recordResult(requestId, lines) }
             return lines
         } catch (failure: Exception) {
             if (failure is InterruptedException) {
@@ -491,7 +493,10 @@ override fun recognize(
                     operationGate.release()
                     ownsSlot = false
                 }
-                RuntimeLog.fault("OCR", "识别结果", "${kind ?: failure.javaClass.simpleName}")
+                val reason = "${kind ?: failure.javaClass.simpleName}"
+                val image = evidenceImage
+                if (image == null) RuntimeLog.fault("OCR", "识别结果", reason)
+                else runCatching { image.recordFailure(requestId, reason) }
             }
             throw failure
         } finally {
@@ -1045,6 +1050,33 @@ private fun recognizeOwned(
                 "OCR 编码图片超过大小限制"
             }
             super.write(bytes, offset, length)
+        }
+
+        fun recordResult(requestId: String, lines: List<OcrLineResult>) {
+            // Detach only result metadata; encoded pixels are already immutable here.
+            val facts = lines.map { it.copy(points = it.points.toList()) }
+            RuntimeLog.image("OCR", "识别结果", false, buf, count) {
+                org.json.JSONObject().put("requestId", requestId)
+                    .put("lines", org.json.JSONArray().apply {
+                        facts.forEach { line ->
+                            put(org.json.JSONObject().put("text", line.text)
+                                .put("confidence", if (line.confidence.isFinite()) line.confidence.toDouble() else line.confidence.toString())
+                                .put("points", org.json.JSONArray().apply {
+                                    line.points.forEach { (x, y) ->
+                                        put(org.json.JSONArray()
+                                            .put(if (x.isFinite()) x.toDouble() else x.toString())
+                                            .put(if (y.isFinite()) y.toDouble() else y.toString()))
+                                    }
+                                }))
+                        }
+                    }).toString()
+            }
+        }
+
+        fun recordFailure(requestId: String, reason: String) {
+            RuntimeLog.image("OCR", "识别结果", true, buf, count) {
+                org.json.JSONObject().put("requestId", requestId).put("failure", reason).toString()
+            }
         }
 
         // A stalled consumer must not keep a blocking pipe writer alive.

@@ -41,9 +41,17 @@ object RuntimeLog {
     /** The producer must not modify the encoded bytes after submission. */
     fun image(source: String, action: String, result: String, fault: Boolean,
               bytes: ByteArray, length: Int) = isolate {
+        image(source, action, fault, bytes, length) { result }
+    }
+
+    /** Serialize result facts on the existing writer, not on the recognition caller. */
+    fun image(source: String, action: String, fault: Boolean,
+              bytes: ByteArray, length: Int, result: () -> String) = isolate {
         val target = storage ?: return@isolate
-        val record = LogRecord(System.currentTimeMillis(), source, action, result, fault)
-        enqueue { target.appendImage(record, bytes, length) }
+        val timestamp = System.currentTimeMillis()
+        enqueue {
+            target.appendImage(LogRecord(timestamp, source, action, result(), fault), bytes, length)
+        }
     }
 
     private fun record(source: String, action: String, result: String, fault: Boolean) {
