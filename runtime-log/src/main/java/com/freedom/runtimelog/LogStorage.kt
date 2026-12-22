@@ -37,21 +37,49 @@ internal class LogStorage(internal val directory: File) {
     }
 
     fun trim() {
-        var used = log.length()
+        var used = directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         if (used <= capacity) return
         val lines = if (log.isFile) log.readLines(Charsets.UTF_8) else emptyList()
+        val images = File(directory, "ocr")
+        val attachments = images.listFiles()?.filter { it.isFile }?.associateBy {
+            it.relativeTo(directory).invariantSeparatorsPath
+        }.orEmpty()
+        val references = lines.map { line ->
+            runCatching { JSONObject(line).optString("attachment") }.getOrDefault("")
+        }
+        val counts = references.groupingBy { it }.eachCount().toMutableMap()
+        for ((name, file) in attachments) {
+            if (name !in counts) {
+                val size = file.length()
+                if (!file.delete()) throw IOException("Cannot remove orphan OCR attachment")
+                used -= size
+            }
+        }
         val oldest = lines.indices.sortedWith(compareBy<Int> {
             runCatching { JSONObject(lines[it]).getLong("timestamp") }.getOrDefault(Long.MIN_VALUE)
         }.thenBy { it })
         val removed = HashSet<Int>()
+        val expired = ArrayList<File>()
         for (index in oldest) {
             if (used <= capacity) break
-            val line = lines[index]
             removed.add(index)
-            used -= line.toByteArray(Charsets.UTF_8).size + 1L
+            used -= lines[index].toByteArray(Charsets.UTF_8).size + 1L
+            val name = references[index]
+            val remaining = counts.getValue(name) - 1
+            counts[name] = remaining
+            if (remaining == 0) attachments[name]?.let {
+                expired.add(it)
+                used -= it.length()
+            }
         }
+        // Remove references before deleting their files, never the reverse.
         if (removed.isNotEmpty()) replaceLines(lines.filterIndexed { index, _ -> index !in removed })
-        if (log.length() > capacity) throw IOException("Runtime log capacity could not be enforced")
+        for (file in expired) {
+            if (file.exists() && !file.delete()) throw IOException("Cannot remove expired OCR attachment")
+        }
+        if (directory.walkTopDown().filter { it.isFile }.sumOf { it.length() } > capacity) {
+            throw IOException("Runtime log capacity could not be enforced")
+        }
     }
 
     internal fun replaceLines(lines: List<String>) {
