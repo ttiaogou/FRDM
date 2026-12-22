@@ -108,13 +108,13 @@ internal class InterceptionTransaction(
                 if (InterceptionPage.checked(control) != true)
                     return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 RuntimeLog.normal("拦截", "开关结果", "已开启")
-                if (!recordEnabled()) return finishUnavailable("INTERCEPTION_RECORD_UNCONFIRMED")
+                if (!recordEnabled()) RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
                 settings = move(control, InterceptionPage::dismiss,
                     { parentMatches(it) || InterceptionPage.settings(it) != null })
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(settings)) return handBack()
             } else if (!recordEnabled()) {
-                return finishUnavailable("INTERCEPTION_RECORD_UNCONFIRMED")
+                RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
             }
             if (!click(settings, InterceptionPage::back))
                 return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
