@@ -75,13 +75,14 @@ internal class ImageSendTransaction(
                 var kept = false
                 try {
                     if (page.packageName?.toString() != MOMO) return null
-                    val value = if (nativeActive(page)) locate(page) else null
+                    val usable = nativeActive(page)
+                    val value = if (usable) locate(page) else null
                     if (value != null) {
                         kept = true
                         page.owned()
                         return page to value
                     }
-                    if (nativeActive(page) && leave(page)) return null
+                    if (usable && leave(page)) return null
                 } finally { if (!kept) page.recycle() }
             }
             if (!wait || !awaitChange(boundary, null)) return null
@@ -269,9 +270,9 @@ internal class ImageSendTransaction(
 
                 val (directoryPage, _) = readRoot(true, ::departed) { Unit.takeIf { _ -> it.windowId != albumWindow && ImageAlbumPage.directoryPresent(it) } }
                     ?: return returnUnavailable("IMAGE_DIRECTORY_UNCONFIRMED")
-                val freedomTarget = directory(directoryPage)
+                val freedomTarget = targetRegion(directory(directoryPage))
                 if (freedomTarget == null) {
-                    RuntimeLog.fault("图片", "目录目标", "IMAGE_FREEDOM_MISSING")
+                    RuntimeLog.fault("图片", "目录目标", "IMAGE_FREEDOM_UNCONFIRMED")
 
                     if (dismissDirectory(directoryPage) != GestureStatus.COMPLETED)
                         return returnUnavailable("IMAGE_DIRECTORY_CLOSE_FAILED")
@@ -281,7 +282,7 @@ internal class ImageSendTransaction(
                         return returnUnavailable("IMAGE_ALBUM_CANCEL_FAILED")
                     readRoot(true, ::departed) { Unit.takeIf { _ -> original(it) } } ?: return returnUnavailable("IMAGE_RETURN_UNCONFIRMED")
                     return handBack(PrivateFollowUpResult(
-                        PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"))
+                        PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_UNCONFIRMED"))
                 }
                 val freedomStatus = try {
                     gestureTool.tap(service, directoryPage, freedomTarget)

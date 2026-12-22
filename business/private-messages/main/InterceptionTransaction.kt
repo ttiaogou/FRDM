@@ -44,13 +44,14 @@ internal class InterceptionTransaction(
                 var kept = false
                 try {
                     if (page.packageName?.toString() != MOMO) return null
-                    val value = if (nativeActive(page)) locate(page) else null
+                    val usable = nativeActive(page)
+                    val value = if (usable) locate(page) else null
                     if (value != null) {
                         kept = true
                         page.owned()
                         return page to value
                     }
-                    if (nativeActive(page) && leave(page)) return null
+                    if (usable && leave(page)) return null
                 } finally { if (!kept) page.recycle() }
             }
             if (!wait || !awaitChange(boundary, null)) return null
@@ -118,7 +119,7 @@ internal class InterceptionTransaction(
             }
             val (returned, back) = readRoot(true, ::departed) { page ->
                 if (parentMatches(page)) Pair(true, null)
-                else if (page.windowId == settingsWindow && InterceptionPage.settings(page) != null)
+                else if (page.windowId == settingsWindow)
                     targetRegion(InterceptionPage.back(page))?.let { Pair(false, it) }
                 else null
             } ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
@@ -187,6 +188,7 @@ internal object InterceptionPage {
 
     /** The settings toolbar owns the anonymous return button. */
     fun back(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
+        if (unique(tree, "tv_title")?.label() != "聊天设置") return@use null
         val toolbar = tree.find("toolbar_id")?.singleOrNull() ?: return@use null
         var found: Rect? = null
         for (index in 0 until toolbar.node.childCount) {
