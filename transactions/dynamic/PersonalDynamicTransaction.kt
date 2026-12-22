@@ -13,14 +13,11 @@ import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
 import com.freedom.transactions.page.kind
-import com.freedom.transactions.page.visibleRegion
-import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.selectedMainTab
 import com.freedom.transactions.page.bounds
-import com.freedom.transactions.page.protectedText
 import com.freedom.gesture.api.*
 import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.transactions.profile.ProfileSurface
@@ -34,8 +31,7 @@ import kotlin.random.Random
 
 /** Only the selected personal-feed list and its required local evidence. */
 internal class PersonalFeed(
-    val regions: List<Rect>,
-    val end: Boolean
+    val regions: List<Rect>
 ) {
     companion object {
         fun readConfirmed(surface: ProfileSurface): PersonalFeed? {
@@ -52,21 +48,12 @@ internal class PersonalFeed(
                 val viewport = list.bounds.intersection(pager.node.bounds)?.intersection(tree.window) ?: return null
                 val outside = overlappingControls(tree.root, list, viewport) ?: return null
                 val visible = outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
-                for (entry in tree.walk(listEntry)) {
-                    val node = entry.node
-                    if (!node.isVisibleToUser || visible.none { it.intersection(node.bounds) != null } ||
-                        !node.kind("TextView") || node.protectedText() || entry.parents.any { it.protectedText() }) continue
-                    val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
-                        ?: node.contentDescription?.toString()?.trim().orEmpty()
-                    if (node.id("loading_more_text") && label == "已加载全部" || label == "双向关注后可查看更多动态")
-                        return PersonalFeed(emptyList(), true)
-                }
                 val regions = tree.walk(listEntry) { it === listEntry }.drop(1).map { it.node }
                     .filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
                         dynamicContentRegions(row).mapNotNull { it.intersection(row.bounds) }
                             .flatMap { region -> visible.mapNotNull { it.intersection(region) } }
                     }.filter { it.width() > 2 && it.height() > 2 }.distinct().toList()
-                PersonalFeed(regions, false)
+                PersonalFeed(regions)
             } catch (_: NodeUnavailable) { null }
         }
     }
@@ -169,14 +156,12 @@ internal class PersonalDynamicTransaction(
     }
 
     @Suppress("DEPRECATION")
-    private fun bottomActions(page: AccessibilityNodeInfo): List<Rect> =
-        listOf("打招呼", "关注").flatMap { label ->
-            val nodes = page.findAccessibilityNodeInfosByText(label)
-            try {
-                nodes.filter { it.isVisibleToUser && it.text?.toString()?.trim() == label }
-                    .map { it.bounds }
-            } finally { nodes.forEach { if (it !== page) it.recycle() } }
-        }
+    private fun bottomActions(page: AccessibilityNodeInfo): List<Rect> {
+        val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/profile_layout_start_chat")
+        return try {
+            nodes.filter { it.isVisibleToUser }.map { it.bounds }.filter { it.valid() }
+        } finally { nodes.forEach { if (it !== page) it.recycle() } }
+    }
 
     @Suppress("DEPRECATION")
     private fun listEnded(page: AccessibilityNodeInfo): Boolean {
@@ -210,14 +195,13 @@ internal class PersonalDynamicTransaction(
         }
         val preferSwipe = random.nextInt(100) < 70
         val (page, window) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason)) }) { root ->
-            activeBounds(root)
+            if (selectedMainTab(root) != null) null else activeBounds(root)
         }
         run {
             time.resume(clock())
             val total = checkNotNull(readingDurationMs)
             val elapsed = time.elapsed(clock())
-            val ended = listEnded(page)
-            if (elapsed >= total || ended) {
+            if (elapsed >= total || listEnded(page)) {
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()
