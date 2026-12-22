@@ -74,7 +74,11 @@ class HomePage(
     private var runControl: ImageView? = null
 
     fun refreshConnectionState() {
-        runControl?.renderRunControl(FreedomAccessibilityService.isConnected, FreedomAccessibilityService.isRunning)
+        runControl?.renderRunControl(
+            FreedomAccessibilityService.isConnected,
+            FreedomAccessibilityService.isRunning,
+            FreedomAccessibilityService.isTargetWindow
+        )
     }
     private var edgeTracking = false
     private var edgeDownX = 0f

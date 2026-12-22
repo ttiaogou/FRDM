@@ -28,6 +28,8 @@ import android.widget.Toast
 import com.freedom.R
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.runButtonBackground
+import com.freedom.ui.components.renderRunControl
+import com.freedom.accessibility.service.FreedomAccessibilityService
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -174,6 +176,11 @@ class FloatingWindowService : Service() {
         launcher = holder
         capsule = surface
         image = icon
+        icon.renderRunControl(
+            FreedomAccessibilityService.isConnected,
+            FreedomAccessibilityService.isRunning,
+            FreedomAccessibilityService.isTargetWindow
+        )
         params = layout
     }
 

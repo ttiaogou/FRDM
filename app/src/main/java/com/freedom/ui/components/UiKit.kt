@@ -176,12 +176,12 @@ internal fun runButtonBackground(context: Context, radius: Float) = StateListDra
     addState(intArrayOf(), context.roundedBackground(context.color(UiColors.darkPanel), radius))
 }
 
-internal fun ImageView.renderRunControl(connected: Boolean, running: Boolean) {
+internal fun ImageView.renderRunControl(connected: Boolean, running: Boolean, targetWindow: Boolean) {
     setImageResource(if (running) R.drawable.ic_run_stop else R.drawable.ic_run_start)
     imageTintList = ColorStateList.valueOf(context.color(when {
-        running -> UiColors.lime
-        connected -> UiColors.runWaiting
-        else -> UiColors.panelMuted
+        !connected -> UiColors.panelMuted
+        running && targetWindow -> UiColors.lime
+        else -> UiColors.runWaiting
     }))
     contentDescription = when {
         running -> "停止业务"
