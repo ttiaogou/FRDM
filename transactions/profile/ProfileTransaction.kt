@@ -122,7 +122,7 @@ interface ProfileVisitTransaction {
     enum class Outcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
     enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     /** Reading completion does not imply a page return; returnFromProfile owns that action. */
-    data class VisitResult(val status: Status, val reason: String? = null)
+    data class VisitResult(val status: Status, val reason: String? = null, val returnStatus: Status? = null)
     data class Result(
         val outcome: Outcome,
         val contactId: String? = null
@@ -243,9 +243,24 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
-                val (page, label) = readControl({ reason -> return@withRoots ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
-                    surface.tabTitles?.firstNotNullOfOrNull { it.label().takeIf { label -> label.startsWith("动态") } }
-                        ?: if (profileTabSelection(surface) != null) "" else null
+                val (page, label) = readControl({ reason ->
+                    return@withRoots if (reason == "CONTROL_UNAVAILABLE")
+                        ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason, returnFromProfile())
+                    else ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, reason)
+                }) { run {
+                    val titles = it.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+                    try {
+                        val visible = titles.filter { node ->
+                            node.packageName?.toString() == MOMO && node.windowId == it.windowId &&
+                                node.kind("TextView") && node.isVisibleToUser && node.bounds.valid() && !node.protectedText()
+                        }
+                        val labels = visible.map { node ->
+                            node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                                ?: node.contentDescription?.toString()?.trim().orEmpty()
+                        }
+                        labels.firstOrNull { it.startsWith("动态") }
+                            ?: if (labels.any { it in setOf("关于他", "关于她", "关于TA") }) "" else null
+                    } finally { titles.forEach { node -> if (node !== it) node.recycle() } }
                 } }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
                 val count = dynamicCount(label)

@@ -40,7 +40,9 @@ class PrivateMessagesBusiness(
     private val createProfile: (String?) -> ProfileVisitTransaction,
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
     private val createMessage: (MessageTarget) -> MessageTransaction,
-    private val followUps: PrivateReplyFollowUps
+    private val followUps: PrivateReplyFollowUps,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 ) {
     private val configuration = PrivateReplyConfiguration(service)
 
@@ -284,13 +286,13 @@ class PrivateMessagesBusiness(
                 settings.image > 0 && progress.count >= settings.image) {
             val image = ImageSendTransaction(service, gesture, progress.imageAttempt,
                 { followUps.savePrivateImageEvidence(target.scope, it) }, { followUps.clearPrivateImageEvidence(target.scope, it) },
-                target::matches)
+                target::matches, currentChange, awaitChange)
             execute(image, true)?.let { return it }
         }
         if (settings.interception > 0 && progress.count >= settings.interception) {
             val interception = InterceptionTransaction(service, gesture,
                 { try { followUps.completePrivateFollowUp(target.scope, false) }
-                  catch (_: ConversationDataException) { false } }, target::matches)
+                  catch (_: ConversationDataException) { false } }, target::matches, currentChange, awaitChange)
             execute(interception, false)?.let { return it }
             return returnToList(MessageOutcome.SENT)
         }

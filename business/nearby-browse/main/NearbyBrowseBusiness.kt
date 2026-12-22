@@ -61,9 +61,12 @@ class NearbyBrowseBusiness(
                     return
                 }
                 if (!roundActive) {
+                    val target = NearbyPage.refreshControl(root) ?: return
+                    if (gesture.tap(service, root, target, description = "nearby-entry-refresh") != GestureStatus.COMPLETED) return
                     roundActive = true
                     report("ROUND_STARTED")
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
+                    continue
                 }
                 if (!drive(root)) return
             } catch (_: InterruptedException) {
@@ -109,7 +112,8 @@ class NearbyBrowseBusiness(
                 val child = createProfile()
                 val visit = if (gesture.tap(service, page, target) == GestureStatus.COMPLETED)
                     child.browsePersonalDynamics(10) else null
-                val returnResult = if (visit?.status == ProfileVisitTransaction.Status.COMPLETED) child.returnFromProfile() else null
+                val returnResult = visit?.returnStatus ?: if (visit?.status == ProfileVisitTransaction.Status.COMPLETED)
+                    child.returnFromProfile() else null
                 val returned = returnResult == ProfileVisitTransaction.Status.COMPLETED
                 if (!returned) {
                     if (visit?.status == ProfileVisitTransaction.Status.CANCELLED)
@@ -149,12 +153,7 @@ class NearbyBrowseBusiness(
 
     private fun finish(page: AccessibilityNodeInfo, target: Rect) {
         RuntimeLog.normal("附近", "切换动态目标", "动态入口已识别")
-        val coordinate = gesture.coordinates() ?: return
-        val rect = ScreenRect(target.left, target.top, target.right, target.bottom)
-        val actionId = UUID.randomUUID().toString()
-        val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
-            GestureExecutionContext(coordinate), "nearby-close-dynamic")
-        val status = gesture.submitDirect(service, page, request)
+        val status = gesture.tap(service, page, target, description = "nearby-close-dynamic")
         if (status != GestureStatus.COMPLETED) {
             stopRound("NEARBY_RETURN_" + status.name)
             return

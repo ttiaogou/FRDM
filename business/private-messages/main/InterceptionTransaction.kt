@@ -14,11 +14,12 @@ internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val recordEnabled: () -> Boolean,
-    private val parentMatches: (AccessibilityNodeInfo) -> Boolean
+    private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 
 
 ) : PrivateFollowUpTransaction {
-    private val actionOrigin = "interception-" + java.util.UUID.randomUUID()
 
     private fun active() = !Thread.currentThread().isInterrupted
 
@@ -34,43 +35,43 @@ internal class InterceptionTransaction(
     }
 
     @Suppress("DEPRECATION")
-    private fun readRoot(accept: (AccessibilityNodeInfo) -> Boolean = { true }): AccessibilityNodeInfo? {
-        if (!active()) return null
-        val page = service.rootInActiveWindow ?: return null
-        var kept = false
-        try {
-            if (!nativeActive(page) || !accept(page)) return null
-            kept = true
-            return page.owned()
-        } finally { if (!kept) page.recycle() }
-    }
-
-    private fun click(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?): Boolean {
-        val target = locate(page) ?: run {
-            if (active()) RuntimeLog.fault("拦截", "点击目标", "TARGET_UNAVAILABLE")
-            return false
-        }
-        return gestureTool.tap(service, page, target) == GestureStatus.COMPLETED
-    }
-
-    private fun move(page: AccessibilityNodeInfo, locate: (AccessibilityNodeInfo) -> Rect?,
-                     arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        if (!click(page, locate)) return null
+    private fun <T : Any> readRoot(wait: Boolean = false, leave: (AccessibilityNodeInfo) -> Boolean = { false }, locate: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T>? {
         releaseRoots()
-        return readRoot(arrived) ?: run {
-            if (active()) RuntimeLog.fault("拦截", "节点识别", "NEXT_CONTROL_UNAVAILABLE")
-            null
+        while (active()) {
+            val boundary = currentChange()
+            val page = service.rootInActiveWindow
+            if (page != null) {
+                var kept = false
+                try {
+                    if (page.packageName?.toString() != MOMO) return null
+                    val usable = nativeActive(page)
+                    val value = if (usable) locate(page) else null
+                    if (value != null) {
+                        kept = true
+                        page.owned()
+                        return page to value
+                    }
+                    if (usable && leave(page)) return null
+                } finally { if (!kept) page.recycle() }
+            }
+            if (!wait || !awaitChange(boundary, null)) return null
         }
+        return null
     }
+
+    private fun departed(page: AccessibilityNodeInfo): Boolean =
+        selectedMainTab(page) != null ||
+            (InterceptionPage.avatar(page) != null && !parentMatches(page))
+
+    private fun targetRegion(target: Rect?): Rect? =
+        target?.takeIf(gestureTool::hasTapRegion)
+
+    private fun click(page: AccessibilityNodeInfo, target: Rect): Boolean =
+        gestureTool.tap(service, page, target) == GestureStatus.COMPLETED
 
     private fun handBack(result: PrivateFollowUpResult = PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
         RuntimeLog.normal("拦截", "事务结果", "status=${result.status}; returned=${result.returnedToParent}; reason=${result.reason}")
         return result
-    }
-
-    private fun finishUnavailable(reason: String): PrivateFollowUpResult {
-        if (active()) RuntimeLog.fault("拦截", "事务故障", reason)
-        return returnUnavailable(reason)
     }
 
     /** Consume the already obtained action failure without submitting it again. */
@@ -81,43 +82,49 @@ internal class InterceptionTransaction(
     override fun executeWorker(): PrivateFollowUpResult {
         try {
             if (!active()) return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.CANCELLED, false, "INTERRUPTED"))
-            val chat = readRoot(parentMatches) ?: run {
+            val (chat, _) = readRoot { Unit.takeIf { _ -> parentMatches(it) } } ?: run {
                 if (active()) RuntimeLog.fault("拦截", "入口页面", "FOLLOW_UP_SOURCE_UNCONFIRMED")
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, false, "FOLLOW_UP_SOURCE_UNCONFIRMED"))
             }
-            if (InterceptionPage.avatar(chat) == null) {
+            val avatar = InterceptionPage.avatar(chat)
+            if (avatar == null) {
                 if (active()) RuntimeLog.fault("拦截", "入口目标", "INTERCEPTION_ENTRY_UNAVAILABLE")
                 return handBack(PrivateFollowUpResult(PrivateFollowUpResult.Status.FAILED, true, "INTERCEPTION_ENTRY_UNAVAILABLE"))
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
-            var settings = move(chat, InterceptionPage::avatar,
-                { InterceptionPage.settings(it) != null })
+            if (!click(chat, avatar)) return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
+            val (settings, entry) = readRoot(true, ::departed) { targetRegion(InterceptionPage.settings(it)) }
                 ?: return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
+            val settingsWindow = settings.windowId
             if (InterceptionPage.settingsOn(settings) != true) {
-                var control = move(settings, { p ->
-                    if (InterceptionPage.settingsOn(p) != true) InterceptionPage.settings(p) else null
-                }, { InterceptionPage.checked(it) != null })
-                    ?: return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
-                if (InterceptionPage.checked(control) == false) {
-                    if (!click(control, InterceptionPage::offSwitch))
-                        return returnUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
-                    releaseRoots()
-                    control = readRoot { InterceptionPage.checked(it) != null }
-                        ?: return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
+                if (!click(settings, entry)) return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
+                val (control, state) = readRoot(true, ::departed) { page ->
+                    InterceptionPage.switchState(page)?.takeIf { it.first || targetRegion(it.second) != null }
+                } ?: return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
+                if (!state.first) {
+                    if (!click(control, state.second)) return returnUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
+                    readRoot(true, { departed(it) || parentMatches(it) }) { Unit.takeIf { _ -> InterceptionPage.checked(it) == true } }
+                        ?: return returnUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 }
-                if (InterceptionPage.checked(control) != true)
-                    return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 RuntimeLog.normal("拦截", "开关结果", "已开启")
                 if (!recordEnabled()) RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
-                settings = move(control, InterceptionPage::dismiss,
-                    { parentMatches(it) || InterceptionPage.settings(it) != null })
+                val (panel, dismiss) = readRoot(true, { departed(it) || parentMatches(it) }) { targetRegion(InterceptionPage.dismiss(it)) }
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
-                if (parentMatches(settings)) return handBack()
+                if (!click(panel, dismiss)) return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
             } else if (!recordEnabled()) {
                 RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
             }
-            move(settings, InterceptionPage::back, parentMatches)
-                ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
+            val (returned, back) = readRoot(true, ::departed) { page ->
+                if (parentMatches(page)) Pair(true, null)
+                else if (page.windowId == settingsWindow)
+                    targetRegion(InterceptionPage.back(page))?.let { Pair(false, it) }
+                else null
+            } ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
+            if (!back.first) {
+                if (!click(returned, checkNotNull(back.second))) return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
+                readRoot(true, ::departed) { Unit.takeIf { _ -> parentMatches(it) } }
+                    ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
+            }
             return handBack()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -132,25 +139,24 @@ internal class InterceptionTransaction(
 /** Existing interception controls, located only when their step needs them. */
 @Suppress("DEPRECATION")
 internal object InterceptionPage {
-    private class BackEvidenceUnavailable : RuntimeException()
-    private fun unique(tree: PageTree, id: String, kind: String): Entry? =
-        tree.find(id)?.singleOrNull { it.kind == kind && tree.usable(it) }
+    private fun unique(tree: PageTree, id: String): Entry? =
+        tree.find(id)?.singleOrNull()?.takeIf { tree.usable(it) }
 
     fun avatar(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use {
-        unique(it, "chat_toolbar_avatar", "ImageView")?.node?.bounds
+        unique(it, "chat_toolbar_avatar")?.node?.bounds
     }
 
-    private fun row(tree: PageTree) = unique(tree, "setting_layout_harass", "LinearLayout")
+    private fun row(tree: PageTree) = unique(tree, "setting_layout_harass")
 
     private fun settings(tree: PageTree): Rect? =
-        if (unique(tree, "tv_title", "TextView")?.label() == "拦截消息") null else row(tree)?.node?.bounds
+        if (unique(tree, "tv_title")?.label() == "拦截消息") null else row(tree)?.node?.bounds
 
     fun settings(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { settings(it) }
 
     fun settingsOn(page: AccessibilityNodeInfo): Boolean? = PageTree.read(page)?.use { tree ->
         val row = row(tree) ?: return@use null
         val status = tree.find("tv_harass_status")?.singleOrNull {
-            it.kind == "TextView" && it.below(row) && tree.usable(it)
+            it.below(row) && tree.usable(it)
         } ?: return@use null
         when (status.text()?.trim().orEmpty()) {
             "已开启" -> true
@@ -160,64 +166,39 @@ internal object InterceptionPage {
     }
 
     private fun switch(tree: PageTree): Entry? {
-        if (unique(tree, "tv_title", "TextView")?.label() != "拦截消息") return null
-        return unique(tree, "btn_switch", "CompoundButton")?.takeIf { it.node.isCheckable }
+        if (unique(tree, "tv_title")?.label() != "拦截消息") return null
+        return unique(tree, "btn_switch")?.takeIf { it.node.isCheckable }
     }
 
     fun checked(page: AccessibilityNodeInfo): Boolean? = PageTree.read(page)?.use { switch(it)?.node?.isChecked }
 
-    fun offSwitch(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use {
-        switch(it)?.takeIf { e -> !e.node.isChecked }?.node?.bounds
+    fun switchState(page: AccessibilityNodeInfo): Pair<Boolean, Rect>? = PageTree.read(page)?.use {
+        switch(it)?.node?.let { node -> node.isChecked to node.bounds }
     }
 
     fun dismiss(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
-        val control = switch(tree) ?: return@use null
-        if (!control.node.isChecked) return@use null
-        val title = unique(tree, "tv_title", "TextView") ?: return@use null
+        val title = unique(tree, "tv_title")?.takeIf { it.label() == "拦截消息" } ?: return@use null
         val root = page.bounds
         Rect(root.left, root.top, root.right, title.node.bounds.top)
             .takeIf { !it.isEmpty && tree.window.contains(it) && root.contains(it) }
     }
 
-    /** Anonymous return ImageButton has no stable ID. Check the necessary
-     * top-left structural evidence directly and stop on ambiguity. */
+    /** The settings toolbar owns the anonymous return button. */
     fun back(page: AccessibilityNodeInfo): Rect? = PageTree.read(page)?.use { tree ->
-        if (settings(tree) == null) return@use null
-        val root = page.bounds
+        if (unique(tree, "tv_title")?.label() != "聊天设置") return@use null
+        val toolbar = tree.find("toolbar_id")?.singleOrNull() ?: return@use null
         var found: Rect? = null
-        val owned = ArrayList<AccessibilityNodeInfo>()
-        try {
-            for (entry in walkNodes(Entry(page, emptyList()), identity = { it.node },
-                descend = { !it.node.protectedText() }, childCount = { it.node.childCount },
-                child = { parent, index ->
-                    val child = parent.node.getChild(index) ?: throw BackEvidenceUnavailable()
-                    owned += child
-                    if (child.packageName?.toString() != MOMO || child.windowId != page.windowId)
-                        throw BackEvidenceUnavailable()
-                    Entry(child, parent.parents + parent.node)
-                }, failure = { BackEvidenceUnavailable() })) {
-                val node = entry.node
-                if (node.packageName?.toString() != MOMO || node.windowId != page.windowId) return null
-                if (node.protectedText()) continue
-                // Only anonymous ImageButtons can be the return control. Do not read
-                // bounds, parent geometry, enabled or clickability of unrelated nodes.
-                if (node.className?.toString()?.substringAfterLast('.') == "ImageButton" &&
-                    node.viewIdResourceName.isNullOrBlank()) {
-                    val b = node.bounds
-                    if (b.valid() && root.contains(b) &&
-                        b.right <= root.left + (root.right - root.left) / 3 &&
-                        b.bottom <= root.top + (root.bottom - root.top) / 5 &&
-                        node.isClickable && tree.usable(entry)) {
-                        val parent = entry.parents.lastOrNull()
-                        if (parent != null && parent.isVisibleToUser && parent.isEnabled && parent.bounds.contains(b)) {
-                            if (found != null) return null
-                            found = b
-                        }
-                    }
+        for (index in 0 until toolbar.node.childCount) {
+            val child = toolbar.node.getChild(index) ?: return@use null
+            try {
+                if (child.packageName?.toString() != MOMO || child.windowId != page.windowId) return@use null
+                if (child.kind("ImageButton") && child.viewIdResourceName.isNullOrBlank() &&
+                    child.isClickable && tree.usable(Entry(child, toolbar.parents + toolbar.node))) {
+                    if (found != null) return@use null
+                    found = child.bounds
                 }
-            }
-            return found
-        } catch (_: BackEvidenceUnavailable) { return null }
-        finally { owned.asReversed().forEach { it.recycle() } }
+            } finally { child.recycle() }
+        }
+        found
     }
 }

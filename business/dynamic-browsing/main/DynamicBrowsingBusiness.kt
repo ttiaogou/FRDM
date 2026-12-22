@@ -7,7 +7,6 @@ import com.freedom.gesture.api.GestureApi
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.gesture.api.swipeUp
 import com.freedom.gesture.api.tap
-import com.freedom.gesture.api.doubleTap
 import com.freedom.ocr.OcrRecognition
 import com.freedom.runtimelog.RuntimeLog
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
@@ -132,9 +131,12 @@ class DynamicBrowsingBusiness(
                         return
                     }
                     if (roundDurationMs == null) {
+                        val target = refreshControl(page) ?: return
+                        if (gesture.tap(service, page, target, description = "dynamic-entry-refresh") != GestureStatus.COMPLETED) return
                         roundDurationMs = random.nextLong(120_000L, 300_001L)
                         started = clock()
                         RuntimeLog.normal("动态首页", "阅读开始", "ROUND_STARTED")
+                        continue
                     }
                     if (clock() - started >= checkNotNull(roundDurationMs)) {
                         owned = null
@@ -184,20 +186,6 @@ class DynamicBrowsingBusiness(
             roundDurationMs = null
             if (gesture.tap(service, page, target, description = "dynamic-exit-nearby") != GestureStatus.COMPLETED) return
         } finally { page.recycle() }
-        val fresh = service.rootInActiveWindow
-        if (fresh == null) {
-            RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得")
-            return
-        }
-        try {
-            val target = refreshControl(fresh)
-            if (target == null) {
-                RuntimeLog.fault("动态首页", "退出刷新", "首页刷新目标不可取得")
-                return
-            }
-            if (gesture.doubleTap(service, fresh, target, description = "dynamic-exit-refresh") == GestureStatus.COMPLETED)
-                RuntimeLog.normal("动态首页", "业务退出", "刷新手势完成")
-        } finally { fresh.recycle() }
     }
 
     @Suppress("DEPRECATION")

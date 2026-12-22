@@ -11,6 +11,7 @@ import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
 import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.overlappingControls
 
 private const val MOMO = "com.immomo.momo"
 private fun AccessibilityNodeInfo.protected() = isPassword || isEditable ||
@@ -55,6 +56,20 @@ internal object NearbyPage {
                 val tabs = read.find(page, "tablayout_id").singleOrNull() ?: return null
                 val selected = read.find(tabs, "tab_title").singleOrNull { it.kind("TextView") && it.isSelected } ?: return null
                 if (selected.protected()) null else selected.text?.toString()
+            }
+        } catch (_: NearbyRead.Unavailable) { null }
+    }
+
+    fun refreshControl(page: AccessibilityNodeInfo): Rect? {
+        val window = activeBounds(page) ?: return null
+        return try {
+            NearbyRead(page).use { reader ->
+                val tab = reader.find(page, "maintab_layout_nearby").singleOrNull { it.usable() } ?: return null
+                val box = tab.bounds
+                if (!window.contains(box)) return null
+                overlappingControls(page, tab, box)?.fold(listOf(box)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
+                    ?.filter { it.width() > 2 && it.height() > 2 }
+                    ?.maxByOrNull { it.width().toLong() * it.height() }
             }
         } catch (_: NearbyRead.Unavailable) { null }
     }
