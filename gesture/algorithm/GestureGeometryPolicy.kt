@@ -112,8 +112,7 @@ internal object GestureGeometryPolicy {
     /** A stationary Android touch needs only its sampled point. */
     fun createTapCommands(
         point: GesturePoint,
-        safeBounds: ScreenRect,
-        @Suppress("UNUSED_PARAMETER") random: Random = Random.Default
+        safeBounds: ScreenRect
     ): List<GesturePathCommand>? {
         val region = tapValidationRegion(safeBounds) ?: return null
         if (!region.contains(point)) return null
