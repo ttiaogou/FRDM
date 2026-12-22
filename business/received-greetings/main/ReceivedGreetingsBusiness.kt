@@ -399,6 +399,7 @@ class ReceivedGreetingsBusiness(
                     if (Thread.currentThread().isInterrupted)
                         return@visitWork MessageOutcome.CANCELLED to false
                     RuntimeLog.normal("招呼", "会话目标", "SELECTED_ROW_NO_LONGER_AVAILABLE")
+                    if (existing != null) return@visitWork MessageOutcome.RETRYABLE to true
                     work.defer()
                     work.attempted(row, visit)
                     if (current.forward == false) {
@@ -472,6 +473,13 @@ class ReceivedGreetingsBusiness(
                     work.adopt(next)
                     RuntimeLog.normal("招呼", "访问结果提交", "outcome=$outcome")
                 }
+            } else if (existing != null && outcome != MessageOutcome.CANCELLED &&
+                !Thread.currentThread().isInterrupted) {
+                val cleared = runCatching {
+                    val actual = visits.pendingVisits(id, "com.immomo.momo").filter { it.taskId == visit.taskId }
+                    actual.isEmpty() || (actual.size == 1 && visits.clearVisit(actual.single()))
+                }.getOrDefault(false)
+                if (!cleared) return@run false
             } else {
                 work.defer()
             }
@@ -480,6 +488,8 @@ class ReceivedGreetingsBusiness(
         if (!recorded) {
             work.defer()
             report("GREETINGS_VISIT_RECORD_UNCONFIRMED", "FAULT")
+            stopRound("ROUND_DEFERRED")
+            return false
         }
         if (!returned) {
             RuntimeLog.normal("招呼", "访问结束", "outcome=$outcome; childReturnResult=false")
