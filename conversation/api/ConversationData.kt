@@ -450,7 +450,7 @@ class ConversationData internal constructor(
                 return@synchronized true
             }
             val next = if (image) {
-                if (old.interceptionEnabled || checkpoint == null || old.imageAttempt != checkpoint) return@synchronized false
+                if (checkpoint == null || old.imageAttempt != checkpoint) return@synchronized false
                 old.copy(imageSent = true, imageAttempt = null)
             } else {
                 if (checkpoint != null || old.imageAttempt != null)
