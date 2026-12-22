@@ -69,7 +69,7 @@ internal class InterceptionTransaction(
     private fun actionable(target: Rect?): Boolean {
         val coordinates = gestureTool.coordinates() ?: return false
         return target != null && target.valid() &&
-            Rect.intersects(target, Rect(0, 0, coordinates.widthPixels, coordinates.heightPixels))
+            Rect(0, 0, coordinates.widthPixels, coordinates.heightPixels).contains(target)
     }
 
     private fun click(page: AccessibilityNodeInfo, target: Rect?): Boolean {
@@ -116,7 +116,7 @@ internal class InterceptionTransaction(
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
             var settings = move(chat, avatar,
-                { actionable(InterceptionPage.settings(it)) && InterceptionPage.settingsOn(it) != null })
+                { actionable(InterceptionPage.settings(it)) })
                 ?: return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
             if (InterceptionPage.settingsOn(settings) != true) {
                 var control = move(settings, InterceptionPage.settings(settings), { InterceptionPage.checked(it) == true || actionable(InterceptionPage.offSwitch(it)) })
@@ -136,7 +136,7 @@ internal class InterceptionTransaction(
                 control = awaitRoot { actionable(InterceptionPage.dismiss(it)) }
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 settings = move(control, InterceptionPage.dismiss(control),
-                    { parentMatches(it) || (InterceptionPage.settings(it) != null && actionable(InterceptionPage.back(it))) })
+                    { parentMatches(it) || InterceptionPage.settings(it) != null })
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(settings)) return handBack()
             } else if (!recordEnabled()) {
