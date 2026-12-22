@@ -90,7 +90,6 @@ class OcrPreviewScreens(
     private var operation: Future<*>? = null
     private var managerView: View? = null
     private var reviewDialog: android.app.Dialog? = null
-    private var detailDialog: android.app.Dialog? = null
     private var testDialog: Dialog? = null
     private var pluginActionsDialog: Dialog? = null
     private var pluginActionStatus: TextView? = null
@@ -204,11 +203,11 @@ class OcrPreviewScreens(
                     LinearLayout.LayoutParams(-1, context.dp(26))
                 )
                 addView(
-                    label(context, "样本核验暂未接入 · 查看只读预览", 11f, UiColors.panelMuted),
+                    label(context, "查看实际OCR记录", 11f, UiColors.panelMuted),
                     LinearLayout.LayoutParams(-1, context.dp(28))
                 )
                 addView(
-                    label(context, "合成示例仅用于布局预览，不会保存图片或识别样本。", 11f, UiColors.panelMuted),
+                    label(context, "真实记录展示尚未接入。", 11f, UiColors.panelMuted),
                     LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
                 )
                 setOnClickListener {
@@ -274,75 +273,12 @@ class OcrPreviewScreens(
         )
         root.addView(line(context))
         root.addView(
-            label(context, "样本列表", 14f, UiColors.forest, true),
-            LinearLayout.LayoutParams(-1, context.dp(42))
+            label(context, "真实记录展示尚未接入。", 12f, UiColors.muted),
+            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
-        root.addView(
-            label(context, "暂未接入真实样本；下方仅为只读预览。", 11f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(30))
-        )
-        val sample = vertical(context).apply {
-            setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
-            background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
-            addView(
-                label(context, "合成示例 · 不代表实际 OCR 数据", 13f, UiColors.forest, true),
-                LinearLayout.LayoutParams(-1, context.dp(28))
-            )
-            addView(
-                label(context, "识别文本：界面预览示例", 11f, UiColors.secondary),
-                LinearLayout.LayoutParams(-1, context.dp(24))
-            )
-            addView(
-                label(context, "状态：合成示例", 11f, UiColors.muted),
-                LinearLayout.LayoutParams(-1, context.dp(22))
-            )
-            setOnClickListener {
-                reviewDialog?.hide()
-                showDetail()
-            }
-            isClickable = true
-        }
-        root.addView(sample)
         val review = showUiDialog(context, root, 0.92f)
         reviewDialog = review
         review.setOnDismissListener { if (reviewDialog === review) reviewDialog = null }
-    }
-
-    private fun showDetail() {
-        val root = vertical(context).apply { setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14)) }
-        root.addView(
-            header("OCR 样本详情") { detailDialog?.dismiss() },
-            LinearLayout.LayoutParams(-1, context.dp(48))
-        )
-        root.addView(line(context))
-        root.addView(
-            label(context, "合成示例数据 · 仅展示详情布局", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(36))
-        )
-        root.addView(
-            label(context, "OCR 识别文本", 14f, UiColors.forest, true),
-            LinearLayout.LayoutParams(-1, context.dp(30))
-        )
-        root.addView(
-            label(context, "这是一段用于界面预览的合成识别文本。", 14f, UiColors.secondary),
-            LinearLayout.LayoutParams(-1, context.dp(42))
-        )
-        root.addView(
-            label(context, "置信度：示意值\n检测行数：示意值\n原图、裁剪图和标注图未接入。", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(72))
-        )
-        root.addView(
-            label(context, "更正与删除功能暂未接入", 12f, UiColors.secondary),
-            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
-        )
-        val detail = showUiDialog(context, root, 0.92f)
-        detailDialog = detail
-        detail.setOnDismissListener {
-            if (detailDialog === detail) {
-                detailDialog = null
-                if (!disposed && !activity.isFinishing && !activity.isDestroyed) reviewDialog?.show()
-            }
-        }
     }
 
     private fun showTest() {
@@ -351,7 +287,7 @@ class OcrPreviewScreens(
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(12)) }
         root.addView(header("OCR 图片识别") { closeTest() }, LinearLayout.LayoutParams(-1, context.dp(48)))
         root.addView(
-            label(context, "选择图片后立即通过已安装 OCR 插件识别；图片与结果仅保留在本页面。", 12f, UiColors.muted),
+            label(context, "选择图片后立即通过已安装 OCR 插件识别。", 12f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
         selectedImageStatus = label(context, "尚未选择图片", 12f, UiColors.secondary)
@@ -364,7 +300,7 @@ class OcrPreviewScreens(
             visibility = View.GONE
         }
         root.addView(selectedImagePreview, LinearLayout.LayoutParams(-1, context.dp(180)))
-        testStatus = label(context, "图片仅用于本次本地识别，不会上传或保存为样本。", 12f, UiColors.muted)
+        testStatus = label(context, "识别图片与结果纳入本地运行日志。", 12f, UiColors.muted)
         testStatus?.minHeight = context.dp(70)
         root.addView(testStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         selectImageButton = filledAction(context, "选择图片并识别", pale = true) { beginImageSelection() }
@@ -736,8 +672,7 @@ class OcrPreviewScreens(
     fun onHostResumed() {
         if (disposed) return
         if (managerView?.isAttachedToWindow == true &&
-            testDialog?.isShowing != true && reviewDialog?.isShowing != true &&
-            detailDialog?.isShowing != true
+            testDialog?.isShowing != true && reviewDialog?.isShowing != true
         ) {
             refreshManager(loadCatalog = false)
         }
@@ -774,10 +709,8 @@ class OcrPreviewScreens(
         closeTest(openManager = false)
         closePluginActions()
         reviewDialog?.dismiss()
-        detailDialog?.dismiss()
         managerView = null
         reviewDialog = null
-        detailDialog = null
         worker.shutdownNow()
         networkWorker.shutdownNow()
     }
