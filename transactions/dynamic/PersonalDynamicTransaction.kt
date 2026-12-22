@@ -92,7 +92,7 @@ internal class PersonalDynamicTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val count: Int,
-    private val createDetail: (List<Rect>) -> DynamicDetailTransaction,
+    private val createDetail: () -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default
 ) {
@@ -227,14 +227,16 @@ internal class PersonalDynamicTransaction(
                 done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason))
             }
             val scrollRegion = list.scroll
-            val canClick = list.regions.isNotEmpty()
-            if (canClick && (!preferSwipe || scrollRegion == null)) {
+            if (list.regions.isNotEmpty() && (!preferSwipe || scrollRegion == null)) {
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
-                val detail = createDetail(list.regions)
                 time.pause(clock())
+                val status = gestureTool.tap(service, page, list.regions.random(random))
+                if (status != GestureStatus.COMPLETED) {
+                    done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, "DYNAMIC_ENTRY_" + status.name))
+                }
                 roots.remove(page)
                 page.recycle()
-                val returned = detail.execute()
+                val returned = createDetail().execute(alreadyEntered = true)
                 if (!returned.returnedToParent || returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
