@@ -260,27 +260,20 @@ class PrivateMessagesBusiness(
         if (progress.interceptionEnabled) return null
 
         fun execute(child: PrivateFollowUpTransaction, image: Boolean): Pair<MessageOutcome, Boolean>? {
-            if (Thread.currentThread().isInterrupted) return MessageOutcome.CANCELLED to false
+            if (Thread.currentThread().isInterrupted) return MessageOutcome.SENT to false
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
                 RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_DATA_${failure.code}")
-                return (if ((child as? ImageSendTransaction)?.checkpoint != null)
-                    MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
+                return MessageOutcome.SENT to false
             }
-            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED) {
-                val outcome = when (receipt.status) {
-                    PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
-                    PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
-                    else -> MessageOutcome.FAILED
-                }
-                return outcome to false
-            }
+            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED || !receipt.returnedToParent)
+                return MessageOutcome.SENT to false
             if (!image) return null
             val recorded = try {
                 followUps.completePrivateFollowUp(target.scope, true, (child as? ImageSendTransaction)?.checkpoint)
             } catch (_: ConversationDataException) { false }
             if (!recorded) {
                 RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_RECORD_UNCONFIRMED")
-                return MessageOutcome.RETRYABLE to false
+                return MessageOutcome.SENT to false
             }
             return null
         }
@@ -460,7 +453,7 @@ class PrivateMessagesBusiness(
                     return@visitWork (failure ?: MessageOutcome.FAILED) to false
                 }
                 val result = executeVisit(child, request, target, admittedPage)
-                if (result.first in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)) {
+                if (result.second && result.first in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)) {
                     runCatching {
                         val actual = visits().filter { it.taskId == matchedVisit.taskId }
                         actual.isEmpty() || (actual.size == 1 && data.clearVisit(actual.single()))
