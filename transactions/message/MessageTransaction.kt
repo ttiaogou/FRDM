@@ -178,8 +178,23 @@ internal class MessageTransactionImpl(
             val pixels = if (bitmap.config == Bitmap.Config.HARDWARE)
                 bitmap.copy(Bitmap.Config.ARGB_8888, false)
                     ?: return@captureNative complete(null, source) else bitmap
-            try { complete(pixels, source) }
-            finally { if (pixels !== bitmap) pixels.recycle() }
+            val failures = ArrayList<String>()
+            var transferred = false
+            try {
+                MessageParser.complete(native, candidates, pixels, source, ocr, first) { failure, area, box ->
+                    failures.add("${failure.name}; target=${area.toShortString()}; crop=${box?.toShortString()}")
+                }
+            } finally {
+                if (failures.isNotEmpty()) {
+                    val result = "source=${source.toShortString()}; image=${pixels.width}x${pixels.height}; " +
+                        failures.joinToString(" | ")
+                    if (pixels !== bitmap) {
+                        transferred = RuntimeLog.ownedImage("OCR", "裁剪故障", result, pixels)
+                    }
+                    if (!transferred) RuntimeLog.fault("OCR", "裁剪故障", result + "; attachment unavailable")
+                }
+                if (pixels !== bitmap && !transferred) pixels.recycle()
+            }
         }
     }
 

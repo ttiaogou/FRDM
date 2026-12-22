@@ -17,15 +17,21 @@ internal class LogStorage(internal val directory: File) {
     }
 
     fun appendImage(record: LogRecord, bytes: ByteArray, length: Int) {
+        appendImage(record) { output ->
+            require(length in 1..bytes.size)
+            output.write(bytes, 0, length)
+        }
+    }
+
+    fun appendImage(record: LogRecord, write: (java.io.OutputStream) -> Unit) {
         val images = File(directory, "ocr")
         var file: File? = null
         try {
-            require(length in 1..bytes.size)
             if (!images.isDirectory && !images.mkdirs() && !images.isDirectory) {
                 throw IOException("Cannot create OCR attachment directory")
             }
             file = File.createTempFile("ocr-", ".png", images)
-            file.outputStream().use { it.write(bytes, 0, length) }
+            file.outputStream().use(write)
         } catch (failure: Exception) {
             file?.delete()
             append(record.copy(result = record.result + "; attachment unavailable: " + failure.javaClass.simpleName))

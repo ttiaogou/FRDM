@@ -54,6 +54,28 @@ object RuntimeLog {
         }
     }
 
+    /** True transfers the independent software bitmap to the serial writer. */
+    fun ownedImage(source: String, action: String, result: String,
+                   bitmap: android.graphics.Bitmap): Boolean {
+        val target = storage ?: return false
+        val record = LogRecord(System.currentTimeMillis(), source, action, result, true)
+        return try {
+            enqueue {
+                try {
+                    target.appendImage(record) { output ->
+                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            true
+        } catch (failure: Exception) {
+            Log.e(TAG, "Runtime log image submission failed", failure)
+            false
+        }
+    }
+
     private fun record(source: String, action: String, result: String, fault: Boolean) {
         val target = storage
         if (target == null) {
