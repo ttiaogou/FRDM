@@ -38,6 +38,14 @@ object RuntimeLog {
     fun fault(source: String, action: String, result: String) =
         isolate { record(source, action, result, true) }
 
+    /** The producer must not modify the encoded bytes after submission. */
+    fun image(source: String, action: String, result: String, fault: Boolean,
+              bytes: ByteArray, length: Int) = isolate {
+        val target = storage ?: return@isolate
+        val record = LogRecord(System.currentTimeMillis(), source, action, result, fault)
+        enqueue { target.appendImage(record, bytes, length) }
+    }
+
     private fun record(source: String, action: String, result: String, fault: Boolean) {
         val target = storage
         if (target == null) {

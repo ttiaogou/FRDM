@@ -7,7 +7,8 @@ internal data class LogRecord(
     val source: String,
     val action: String,
     val result: String,
-    val fault: Boolean
+    val fault: Boolean,
+    val attachment: String? = null
 ) {
     fun jsonLine(): String = JSONObject()
         .put("timestamp", timestamp)
@@ -15,5 +16,6 @@ internal data class LogRecord(
         .put("action", action)
         .put("result", result)
         .put("fault", fault)
+        .put("attachment", attachment)
         .toString()
 }

@@ -16,6 +16,26 @@ internal class LogStorage(internal val directory: File) {
         trim()
     }
 
+    fun appendImage(record: LogRecord, bytes: ByteArray, length: Int) {
+        val images = File(directory, "ocr")
+        var file: File? = null
+        try {
+            require(length in 1..bytes.size)
+            if (!images.isDirectory && !images.mkdirs() && !images.isDirectory) {
+                throw IOException("Cannot create OCR attachment directory")
+            }
+            file = File.createTempFile("ocr-", ".png", images)
+            file.outputStream().use { it.write(bytes, 0, length) }
+        } catch (failure: Exception) {
+            file?.delete()
+            append(record.copy(result = record.result + "; attachment unavailable: " + failure.javaClass.simpleName))
+            return
+        }
+        val saved = requireNotNull(file)
+        // Once the record is appended, the rolling cleanup owns its attachment.
+        append(record.copy(attachment = saved.relativeTo(directory).invariantSeparatorsPath))
+    }
+
     fun trim() {
         var used = log.length()
         if (used <= capacity) return
