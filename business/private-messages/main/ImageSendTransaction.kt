@@ -38,7 +38,9 @@ internal class ImageSendTransaction(
     private val restoredCheckpoint: String?,
     private val saveImageEvidence: (String) -> Boolean,
     private val clearImageEvidence: (String) -> Boolean,
-    private val parentMatches: (AccessibilityNodeInfo) -> Boolean
+    private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 
 
 ) : PrivateFollowUpTransaction {

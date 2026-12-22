@@ -14,7 +14,9 @@ internal class InterceptionTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val recordEnabled: () -> Boolean,
-    private val parentMatches: (AccessibilityNodeInfo) -> Boolean
+    private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
+    private val currentChange: () -> Long,
+    private val awaitChange: (Long, Long?) -> Boolean
 
 
 ) : PrivateFollowUpTransaction {

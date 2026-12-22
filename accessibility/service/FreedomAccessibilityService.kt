@@ -75,11 +75,15 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
 
     /** A notification is not a page or action result. No nodes are held by this monitor. */
-    private fun awaitChange(after: Long, timeoutMs: Long? = null): Boolean {
+    private fun awaitChange(after: Long, timeoutMs: Long? = null): Boolean =
+        awaitChange(after, timeoutMs, false)
+
+    private fun awaitChange(after: Long, timeoutMs: Long?, stopOnDeparture: Boolean): Boolean {
         require(timeoutMs == null || timeoutMs >= 0)
         val start = android.os.SystemClock.elapsedRealtime()
         synchronized(nativeChange) {
-            while (connected && running && !Thread.currentThread().isInterrupted && changeMarker == after) {
+            while (connected && running && !Thread.currentThread().isInterrupted &&
+                (!stopOnDeparture || targetWindow) && changeMarker == after) {
                 if (timeoutMs == null) {
                     nativeChange.wait()
                 } else {
@@ -88,7 +92,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                     nativeChange.wait(remaining)
                 }
             }
-            return connected && running && !Thread.currentThread().isInterrupted && changeMarker != after
+            return connected && running && !Thread.currentThread().isInterrupted &&
+                (!stopOnDeparture || targetWindow) && changeMarker != after
         }
     }
 
@@ -121,7 +126,8 @@ class FreedomAccessibilityService : AccessibilityService() {
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
             createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
-            }, followUps = data)
+            }, followUps = data, currentChange = ::currentChange,
+            awaitChange = { after, timeout -> awaitChange(after, timeout, true) })
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
@@ -209,6 +215,8 @@ class FreedomAccessibilityService : AccessibilityService() {
             targetWindow = belongsToTarget
             if (running && belongsToTarget) {
                 changeMarker++
+                nativeChange.notifyAll()
+            } else if (running && changed) {
                 nativeChange.notifyAll()
             }
         }
