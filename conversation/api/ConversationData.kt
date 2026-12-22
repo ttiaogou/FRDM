@@ -83,8 +83,8 @@ interface PrivateReplyFollowUps {
     )
 
     fun privateReplyProgress(scope: ConversationScope): Progress
-    fun reservePrivateImage(scope: ConversationScope, checkpoint: String): Boolean
-    fun releasePrivateImage(scope: ConversationScope, checkpoint: String): Boolean
+    fun savePrivateImageEvidence(scope: ConversationScope, checkpoint: String): Boolean
+    fun clearPrivateImageEvidence(scope: ConversationScope, checkpoint: String): Boolean
     fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String? = null): Boolean
 }
 
@@ -419,17 +419,16 @@ class ConversationData internal constructor(
         saved.copy(unresolvedTextTaskIds = unresolved)
     }
 
-    override fun reservePrivateImage(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
+    override fun savePrivateImageEvidence(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
         require(checkpoint.isNotBlank() && checkpoint.length <= 512)
         val s = state(now())
         val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
-        if (old.imageSent || old.interceptionEnabled) return@synchronized false
         if (old.imageAttempt != null) return@synchronized old.imageAttempt == checkpoint
         replacePrivateReply(s, old, old.copy(imageAttempt = checkpoint))
         true
     }
 
-    override fun releasePrivateImage(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
+    override fun clearPrivateImageEvidence(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {
         val s = state(now())
         val old = s.privateReplies.singleOrNull { it.scope == scope } ?: return@synchronized false
         if (old.imageSent) return@synchronized false

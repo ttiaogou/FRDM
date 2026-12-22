@@ -36,8 +36,8 @@ internal class ImageSendTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val restoredCheckpoint: String?,
-    private val reserveImage: (String) -> Boolean,
-    private val releaseImage: (String) -> Boolean,
+    private val saveImageEvidence: (String) -> Boolean,
+    private val clearImageEvidence: (String) -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean
 
 
@@ -119,8 +119,8 @@ internal class ImageSendTransaction(
     }
 
     private fun releaseKnownNonDispatch(): Boolean {
-        val reserved = checkpoint ?: return true
-        if (!releaseImage(reserved)) return false
+        val evidence = checkpoint ?: return true
+        if (!clearImageEvidence(evidence)) return false
         checkpoint = null
         return true
     }
@@ -291,12 +291,12 @@ internal class ImageSendTransaction(
                 val target = ImageAlbumPage.send(page) ?: return finishUnavailable("SEND_TARGET_UNCONFIRMED")
                 val saved = checkpoint ?: ImageSendEvidence.checkpoint(id, checkNotNull(baseline))
                     .also { checkpoint = it }
-                if (!reserveImage(saved)) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
+                if (!saveImageEvidence(saved)) return finishUnavailable("IMAGE_EVIDENCE_STORAGE_FAILED", PrivateFollowUpResult.Status.FAILED)
 
                 RuntimeLog.normal("图片", "发送目标", "发送控件已识别")
                 sendStatus = gestureTool.tap(service, page, target)
                 if (sendStatus == GestureStatus.NOT_DISPATCHED) {
-                    if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_RESERVATION_UNCONFIRMED", PrivateFollowUpResult.Status.FAILED)
+                    if (!releaseKnownNonDispatch()) return finishUnavailable("IMAGE_EVIDENCE_STORAGE_FAILED", PrivateFollowUpResult.Status.FAILED)
                     return returnUnavailable("SEND_NOT_DISPATCHED", PrivateFollowUpResult.Status.FAILED)
                 }
                 releaseRoots()

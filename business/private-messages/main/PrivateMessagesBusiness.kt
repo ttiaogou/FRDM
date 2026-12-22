@@ -287,7 +287,7 @@ class PrivateMessagesBusiness(
         if (!progress.imageSent &&
                 settings.image > 0 && progress.count >= settings.image) {
             val image = ImageSendTransaction(service, gesture, progress.imageAttempt,
-                { followUps.reservePrivateImage(target.scope, it) }, { followUps.releasePrivateImage(target.scope, it) },
+                { followUps.savePrivateImageEvidence(target.scope, it) }, { followUps.clearPrivateImageEvidence(target.scope, it) },
                 target::matches)
             execute(image, true)?.let { return it }
         }
