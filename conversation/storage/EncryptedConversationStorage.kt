@@ -336,8 +336,6 @@ internal object ConversationCodec {
                     val attempt = d.nullable()
                     val statuses = setOf("NOT_DUE", "PENDING", "COMPLETED")
                     check(image in statuses && interception in statuses)
-                    check(attempt == null || image == "PENDING")
-                    check(interception != "COMPLETED" || image != "PENDING")
                     PrivateReplyLedger(scope, count, image == "COMPLETED", interception == "COMPLETED", attempt)
                 } else PrivateReplyLedger(scope, count, d.readBoolean(), d.readBoolean(), d.nullable())
             }
