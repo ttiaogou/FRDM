@@ -275,7 +275,7 @@ class PrivateMessagesBusiness(
             } catch (_: ConversationDataException) { false }
             if (!recorded) {
                 RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_RECORD_UNCONFIRMED")
-                return MessageOutcome.SENT to false
+                return returnToList(MessageOutcome.SENT)
             }
             return null
         }
@@ -306,8 +306,7 @@ class PrivateMessagesBusiness(
             }
             val progress = followUps.privateReplyProgress(target.scope)
             if (progress.interceptionEnabled) {
-                return returnToList(if (initialRequest.taskId in progress.unresolvedTextTaskIds)
-                    MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
+                return returnToList(MessageOutcome.NO_REPLY)
             }
             val message = createMessage(target)
             var request = initialRequest

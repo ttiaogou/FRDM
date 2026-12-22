@@ -77,9 +77,7 @@ interface PrivateReplyFollowUps {
         val count: Int = 0,
         val imageSent: Boolean = false,
         val interceptionEnabled: Boolean = false,
-        val imageAttempt: String? = null,
-        // Only durable unknown private text sends require post-termination read-only recovery.
-        val unresolvedTextTaskIds: Set<String> = emptySet()
+        val imageAttempt: String? = null
     )
 
     fun privateReplyProgress(scope: ConversationScope): Progress
@@ -402,14 +400,8 @@ class ConversationData internal constructor(
     /** A durable count and independent completion facts, not a second reply-task owner. */
     override fun privateReplyProgress(scope: ConversationScope): PrivateReplyFollowUps.Progress = synchronized(lock) {
         val s = state(now())
-        val saved = s.privateReplies.singleOrNull { it.scope == scope }?.progress()
-            ?: return@synchronized PrivateReplyFollowUps.Progress()
-        if (!saved.interceptionEnabled) return@synchronized saved
-        val unresolved = s.tasks.filter { t ->
-            t.request.scope == scope && t.state == TaskState.SEND_UNKNOWN &&
-                boundVisits(s, scope, t.request.visitId).any { it.owner == "private-messages" }
-        }.mapTo(HashSet()) { it.request.visitId }
-        saved.copy(unresolvedTextTaskIds = unresolved)
+        s.privateReplies.singleOrNull { it.scope == scope }?.progress()
+            ?: PrivateReplyFollowUps.Progress()
     }
 
     override fun savePrivateImageEvidence(scope: ConversationScope, checkpoint: String): Boolean = synchronized(lock) {

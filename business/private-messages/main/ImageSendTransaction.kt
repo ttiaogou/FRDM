@@ -266,6 +266,7 @@ internal class ImageSendTransaction(
 
                     if (click { if (it.windowId == albumWindow) ImageAlbumPage.cancel(it) else null } != GestureStatus.COMPLETED)
                         return returnUnavailable("IMAGE_ALBUM_CANCEL_FAILED")
+                    readRoot(::original) ?: return returnUnavailable("IMAGE_RETURN_UNCONFIRMED")
                     return handBack(PrivateFollowUpResult(
                         PrivateFollowUpResult.Status.FAILED, true, "IMAGE_FREEDOM_MISSING"))
                 }
