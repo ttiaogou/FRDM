@@ -27,6 +27,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         const val DEFAULT_TARGET = "com.immomo.momo"
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
             AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
 
@@ -190,6 +191,11 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        val windowChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        val eventPackage = event.packageName?.toString()
+        // Event metadata only filters unrelated content; the active root remains authoritative.
+        if (!windowChanged && eventPackage != null && eventPackage != targetPackage) return
         val root = rootInActiveWindow
         val belongsToTarget = try {
             root?.packageName?.toString() == targetPackage
@@ -206,7 +212,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 nativeChange.notifyAll()
             }
         }
-        if (changed || event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) onRunFactsChanged?.invoke()
+        if (changed || windowChanged) onRunFactsChanged?.invoke()
     }
 
     override fun onInterrupt() {
