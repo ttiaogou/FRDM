@@ -222,6 +222,18 @@ internal class GestureEngine(
                 command.id, guard
             ) {
                 synchronized(lock) { entry.attempted = true }
+                val intent = entry.request.intent
+                if (intent is GestureIntent.Tap) {
+                    val dispatchUptimeMs = android.os.SystemClock.uptimeMillis()
+                    val dispatchElapsedMs = android.os.SystemClock.elapsedRealtime()
+                    runCatching {
+                        RuntimeLog.normal("手势", entry.request.description,
+                            "TAP_DISPATCH_ATTEMPT; requestId=${entry.request.id}; " +
+                                "dispatchUptimeMs=$dispatchUptimeMs; dispatchElapsedMs=$dispatchElapsedMs; " +
+                                "preferredBounds=${intent.preferredBounds}; targetBounds=${intent.targetBounds}; " +
+                                "trajectory=${command.gesture.commands}; durationMs=${command.gesture.durationMs}")
+                    }
+                }
             }
         }.getOrElse {
             if (synchronized(lock) { entry.attempted }) GestureSubmission.REJECTED
@@ -305,7 +317,7 @@ internal class GestureEngine(
         synchronized(entry.completion) {
             val alreadyDelivered = entry.completion.isDone
             val fact = "${entry.request.intent.javaClass.simpleName}: $status; $reason" +
-                "; returnDelayMs=${entry.returnDelayMs}" +
+                "; returnDelayMs=${entry.returnDelayMs}; requestId=${entry.request.id}" +
                 (if (alreadyDelivered) "; 调用结果已交付，物理事实继续记录" else "")
             if (status == GestureStatus.COMPLETED || reason == "cancelled_before_dispatch" || reason.startsWith("caller_cancelled") ||
                 (reason == "closed" && status == GestureStatus.NOT_DISPATCHED) ||
