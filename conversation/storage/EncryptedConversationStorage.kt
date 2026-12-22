@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(24);
+            d.writeInt(25);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -203,8 +203,8 @@ internal object ConversationCodec {
             state.privateReplies.forEach { ledger ->
                 d.scope(ledger.scope)
                 d.writeInt(ledger.count)
-                d.writeUTF(ledger.image.name)
-                d.writeUTF(ledger.interception.name)
+                d.writeBoolean(ledger.imageSent)
+                d.writeBoolean(ledger.interceptionEnabled)
                 d.nullable(ledger.imageAttempt)
             }
         }
@@ -214,7 +214,8 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size in 4..MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
-            check(d.readInt() == 24)
+            val version = d.readInt()
+            check(version == 24 || version == 25)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -290,9 +291,19 @@ internal object ConversationCodec {
             }
             val roundRecords = rounds()
             val privateReplies = List(d.count(MAX_IDENTITIES)) {
-                PrivateReplyLedger(d.scope(), d.count(Int.MAX_VALUE),
-                    PrivateReplyFollowUps.Status.valueOf(d.readUTF()),
-                    PrivateReplyFollowUps.Status.valueOf(d.readUTF()), d.nullable())
+                val scope = d.scope()
+                val count = d.count(Int.MAX_VALUE)
+                if (version == 24) {
+                    // Decode existing v2 facts only; legacy intentions never become executable work.
+                    val image = d.readUTF()
+                    val interception = d.readUTF()
+                    val attempt = d.nullable()
+                    val statuses = setOf("NOT_DUE", "PENDING", "COMPLETED")
+                    check(image in statuses && interception in statuses)
+                    check(attempt == null || image == "PENDING")
+                    check(interception != "COMPLETED" || image != "PENDING")
+                    PrivateReplyLedger(scope, count, image == "COMPLETED", interception == "COMPLETED", attempt)
+                } else PrivateReplyLedger(scope, count, d.readBoolean(), d.readBoolean(), d.nullable())
             }
             check(d.read() == -1)
             State(histories, tasks, visits, emptyList(), roundRecords, privateReplies).also(::validate)
@@ -304,10 +315,8 @@ internal object ConversationCodec {
         check(s.privateReplies.map { it.scope }.distinct().size == s.privateReplies.size)
         s.privateReplies.forEach { ledger ->
             check(ledger.scope.accountId == ConversationScope.LOCAL_PARTITION && ledger.count > 0)
-            check(ledger.imageAttempt == null || (ledger.image == PrivateReplyFollowUps.Status.PENDING &&
+            check(ledger.imageAttempt == null || (!ledger.imageSent && !ledger.interceptionEnabled &&
                 ledger.imageAttempt.isNotBlank() && ledger.imageAttempt.length <= 512))
-            check(ledger.interception != PrivateReplyFollowUps.Status.COMPLETED ||
-                ledger.image != PrivateReplyFollowUps.Status.PENDING)
         }
         check(s.visits.size <= MAX_VISITS)
         check(s.identities.size <= MAX_IDENTITIES)

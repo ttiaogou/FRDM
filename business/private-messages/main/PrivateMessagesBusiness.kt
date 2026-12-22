@@ -5,7 +5,6 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationVisits
-import com.freedom.conversation.api.ConversationScope
 import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.conversation.api.VisitCheckpoint
@@ -45,26 +44,6 @@ class PrivateMessagesBusiness(
 ) {
     private val configuration = PrivateReplyConfiguration(service)
 
-    private fun reconcileFollowUps(scope: ConversationScope, settings: PrivateReplyConfiguration.Settings): PrivateReplyFollowUps.Progress {
-        val saved = followUps.privateReplyProgress(scope)
-        val withdrawImage = settings.image == 0 &&
-            saved.image == PrivateReplyFollowUps.Status.PENDING && saved.imageAttempt == null
-        val withdrawInterception = settings.interception == 0 &&
-            saved.interception == PrivateReplyFollowUps.Status.PENDING
-        val progress = if (withdrawImage || withdrawInterception)
-            followUps.withdrawPrivateFollowUps(scope, withdrawImage, withdrawInterception)
-        else saved
-        val imageDue = settings.image > 0 && progress.count >= settings.image &&
-            progress.image == PrivateReplyFollowUps.Status.NOT_DUE &&
-            progress.interception != PrivateReplyFollowUps.Status.COMPLETED
-        val interceptionDue = settings.interception > 0 &&
-            progress.count >= settings.interception &&
-            progress.interception == PrivateReplyFollowUps.Status.NOT_DUE &&
-            progress.image != PrivateReplyFollowUps.Status.PENDING
-        return if (imageDue || interceptionDue)
-            followUps.armPrivateFollowUps(scope, imageDue, interceptionDue)
-        else progress
-    }
     private val id = "private-messages"
 
     fun execute() {
@@ -274,54 +253,47 @@ class PrivateMessagesBusiness(
         return true
     }
 
-    private fun executeFollowUps(
-        target: MessageTarget, settings: PrivateReplyConfiguration.Settings?,
-        beforeChild: () -> Unit = {}
+    private fun afterReply(
+        target: MessageTarget, settings: PrivateReplyConfiguration.Settings
     ): Pair<MessageOutcome, Boolean>? {
-        fun failure(result: PrivateFollowUpResult): Pair<MessageOutcome, Boolean> {
-            val outcome = when (result.status) {
-                PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
-                PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
-                else -> MessageOutcome.FAILED
-            }
-            return outcome to false
-        }
-        if (settings == null) return null
-        repeat(2) {
-            if (Thread.currentThread().isInterrupted) return MessageOutcome.CANCELLED to false
-            val progress = reconcileFollowUps(target.scope, settings)
-            val imagePending = progress.image == PrivateReplyFollowUps.Status.PENDING
-            if (!imagePending && progress.interception != PrivateReplyFollowUps.Status.PENDING) return null
-            val child = if (imagePending) ImageSendTransaction(service, gesture, progress.imageAttempt,
-                { followUps.reservePrivateImage(target.scope, it) }, { followUps.releasePrivateImage(target.scope, it) },
-                target::matches)
-            else InterceptionTransaction(service, gesture, target::matches)
+        val progress = followUps.privateReplyProgress(target.scope)
+        if (progress.interceptionEnabled) return null
 
-            beforeChild()
+        fun execute(child: PrivateFollowUpTransaction, image: Boolean): Pair<MessageOutcome, Boolean>? {
+            if (Thread.currentThread().isInterrupted) return MessageOutcome.CANCELLED to false
             val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
                 RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_DATA_${failure.code}")
                 return (if ((child as? ImageSendTransaction)?.checkpoint != null)
                     MessageOutcome.SEND_UNKNOWN else MessageOutcome.FAILED) to false
             }
-            val checkpoint = (child as? ImageSendTransaction)?.checkpoint
             if (receipt.status != PrivateFollowUpResult.Status.COMPLETED) {
-                if (imagePending && settings.interception > 0 &&
-                    (receipt.status == PrivateFollowUpResult.Status.UNKNOWN || checkpoint != null)) {
-                    try {
-                        followUps.withdrawPrivateFollowUps(target.scope, image = false, interception = true)
-                    } catch (_: ConversationDataException) {
-                        RuntimeLog.fault("私聊", "业务结果", "IMAGE_INTERCEPTION_CANCEL_UNCONFIRMED")
-                    }
+                val outcome = when (receipt.status) {
+                    PrivateFollowUpResult.Status.UNKNOWN -> MessageOutcome.SEND_UNKNOWN
+                    PrivateFollowUpResult.Status.CANCELLED -> MessageOutcome.CANCELLED
+                    else -> MessageOutcome.FAILED
                 }
-                return failure(receipt)
+                return outcome to false
             }
             val recorded = try {
-                followUps.completePrivateFollowUp(target.scope, imagePending, checkpoint)
+                followUps.completePrivateFollowUp(target.scope, image, (child as? ImageSendTransaction)?.checkpoint)
             } catch (_: ConversationDataException) { false }
             if (!recorded) {
                 RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_RECORD_UNCONFIRMED")
                 return MessageOutcome.RETRYABLE to false
             }
+            return null
+        }
+
+        if (!progress.imageSent && (progress.imageAttempt != null ||
+                settings.image > 0 && progress.count >= settings.image)) {
+            val image = ImageSendTransaction(service, gesture, progress.imageAttempt,
+                { followUps.reservePrivateImage(target.scope, it) }, { followUps.releasePrivateImage(target.scope, it) },
+                target::matches)
+            execute(image, true)?.let { return it }
+        }
+        if (settings.interception > 0 && progress.count >= settings.interception) {
+            val interception = InterceptionTransaction(service, gesture, target::matches)
+            execute(interception, false)?.let { return it }
         }
         return null
     }
@@ -333,18 +305,10 @@ class PrivateMessagesBusiness(
             fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
                 return outcome to (!Thread.currentThread().isInterrupted && child.returnToList() == true)
             }
-            val settings = configuration.read()
-            executeFollowUps(target, settings) {
-                intakePage?.recycle()
-                intakePage = null
-            }?.let { return it }
             val progress = followUps.privateReplyProgress(target.scope)
-            when (progress.interception) {
-                PrivateReplyFollowUps.Status.COMPLETED -> {
-                    return returnToList(if (initialRequest.taskId in progress.unresolvedTextTaskIds)
-                        MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
-                }
-                PrivateReplyFollowUps.Status.PENDING, PrivateReplyFollowUps.Status.NOT_DUE -> Unit
+            if (progress.interceptionEnabled) {
+                return returnToList(if (initialRequest.taskId in progress.unresolvedTextTaskIds)
+                    MessageOutcome.SEND_UNKNOWN else MessageOutcome.NO_REPLY)
             }
             val message = createMessage(target)
             var request = initialRequest
@@ -356,13 +320,13 @@ class PrivateMessagesBusiness(
                 val result = receipt.outcome
                 if (result in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED, MessageOutcome.SEND_UNKNOWN))
                     return result to false
-                if (result in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)) {
+                if (result == MessageOutcome.SENT) {
                     sent = true
                     if (Thread.currentThread().isInterrupted) return result to false
                     val latest = configuration.read()
                     if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE")
-                    executeFollowUps(target, latest)?.let { return it }
-                    if (followUps.privateReplyProgress(target.scope).interception == PrivateReplyFollowUps.Status.COMPLETED)
+                    else afterReply(target, latest)?.let { return it }
+                    if (followUps.privateReplyProgress(target.scope).interceptionEnabled)
                         return returnToList(result)
                 }
                 if (result != MessageOutcome.SENT || receipt.appended.none {

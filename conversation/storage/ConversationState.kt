@@ -34,11 +34,11 @@ internal data class ContactIdentity(
 internal data class PrivateReplyLedger(
     val scope: ConversationScope,
     val count: Int,
-    val image: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
-    val interception: PrivateReplyFollowUps.Status = PrivateReplyFollowUps.Status.NOT_DUE,
+    val imageSent: Boolean = false,
+    val interceptionEnabled: Boolean = false,
     val imageAttempt: String? = null
 ) {
-    fun progress() = PrivateReplyFollowUps.Progress(count, image, interception, imageAttempt)
+    fun progress() = PrivateReplyFollowUps.Progress(count, imageSent, interceptionEnabled, imageAttempt)
 }
 
 internal data class State(
