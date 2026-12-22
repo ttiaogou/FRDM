@@ -15,6 +15,7 @@ import android.graphics.Point
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -25,6 +26,8 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
 import com.freedom.R
+import com.freedom.MainActivity
+import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.runButtonBackground
 import com.freedom.ui.components.renderHostRunControl
@@ -41,6 +44,8 @@ class FloatingWindowService : Service() {
     private var image: ImageView? = null
     private var params: WindowManager.LayoutParams? = null
     private var capsule: View? = null
+    private val clicks = FloatingClickPair()
+    private var wakeOnly = false
     private var animation: ValueAnimator? = null
     private var screen = Point()
     private var right = true
@@ -164,8 +169,20 @@ class FloatingWindowService : Service() {
             clampY((screen.y * 0.42f).roundToInt())
         )
         holder.setOnClickListener {
-            if (tucked) dock(false)
-            toggleRunControl(this)
+            if (tucked) {
+                clicks.reset()
+                dock(false)
+            } else if (clicks.click(SystemClock.uptimeMillis())) {
+                val stopping = FreedomAccessibilityService.isRunning
+                toggleRunControl(this)
+                if (stopping) {
+                    val failure = floatingPlatformFailure {
+                        startActivity(Intent(this, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    }
+                    if (failure != null) Toast.makeText(this, "无法返回宿主首页", Toast.LENGTH_SHORT).show()
+                }
+            }
             scheduleIdle()
         }
         holder.setOnTouchListener { view, event -> handleTouch(view, event) }
@@ -190,6 +207,8 @@ class FloatingWindowService : Service() {
                 animation?.cancel()
                 pressed = true
                 dragged = false
+                wakeOnly = tucked
+                if (wakeOnly) clicks.reset()
                 val waking = tucked || p.width != width ||
                     capsule?.alpha != EXPANDED_BACKGROUND_ALPHA
                 if (waking) dock(false)
@@ -206,6 +225,7 @@ class FloatingWindowService : Service() {
                 val dy = event.rawY - downY
                 if (!dragged && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
                     dragged = true
+                    clicks.reset()
                     animation?.cancel()
                     capsule?.alpha = EXPANDED_BACKGROUND_ALPHA
                     view.isPressed = false
@@ -221,13 +241,15 @@ class FloatingWindowService : Service() {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 pressed = false
                 view.isPressed = false
+                if (event.actionMasked == MotionEvent.ACTION_CANCEL) clicks.reset()
                 if (dragged) {
                     right = p.x + width / 2 >= screen.x / 2
                     dock(false)
-                } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                } else if (event.actionMasked == MotionEvent.ACTION_UP && !wakeOnly) {
                     view.performClick()
                 }
                 dragged = false
+                wakeOnly = false
                 scheduleIdle()
                 return true
             }
@@ -260,6 +282,7 @@ class FloatingWindowService : Service() {
         val p = params ?: return
         animation?.cancel()
         tucked = hide
+        if (hide) clicks.reset()
         val startX = p.x
         val startWidth = p.width
         val startAlpha = capsule?.alpha ?: EXPANDED_BACKGROUND_ALPHA
@@ -303,6 +326,7 @@ class FloatingWindowService : Service() {
         super.onConfigurationChanged(newConfig)
         val p = params ?: return
         animation?.cancel()
+        clicks.reset()
         val fraction = p.y.toFloat() / screen.y.coerceAtLeast(1)
         screen = readScreen()
         val visibleWidth = if (tucked) width - hiddenWidth else width
@@ -317,6 +341,7 @@ class FloatingWindowService : Service() {
         main.removeCallbacksAndMessages(null)
         animation?.cancel()
         animation = null
+        clicks.reset()
         val view = launcher
         launcher = null
         image = null
@@ -407,4 +432,20 @@ internal fun floatingClampY(
     return y.coerceIn(top, bottom)
 }
 
+/** Only expanded-button clicks participate in the original 600 ms pair. */
+internal class FloatingClickPair {
+    private var first: Long? = null
 
+    fun click(now: Long): Boolean {
+        if (isPending(now)) {
+            reset()
+            return true
+        }
+        first = now
+        return false
+    }
+
+    fun isPending(now: Long): Boolean = first?.let { now - it in 0L..600L } == true
+
+    fun reset() { first = null }
+}
