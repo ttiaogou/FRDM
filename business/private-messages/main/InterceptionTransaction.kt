@@ -46,6 +46,32 @@ internal class InterceptionTransaction(
         } finally { if (!kept) page.recycle() }
     }
 
+    @Suppress("DEPRECATION")
+    private fun awaitRoot(accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        while (active()) {
+            val boundary = currentChange()
+            val page = service.rootInActiveWindow
+            if (page != null) {
+                var kept = false
+                try {
+                    if (page.packageName?.toString() != MOMO) return null
+                    if (nativeActive(page) && accept(page)) {
+                        kept = true
+                        return page.owned()
+                    }
+                } finally { if (!kept) page.recycle() }
+            }
+            if (!awaitChange(boundary, null)) return null
+        }
+        return null
+    }
+
+    private fun actionable(target: Rect?): Boolean {
+        val coordinates = gestureTool.coordinates() ?: return false
+        return target != null && target.valid() &&
+            Rect.intersects(target, Rect(0, 0, coordinates.widthPixels, coordinates.heightPixels))
+    }
+
     private fun click(page: AccessibilityNodeInfo, target: Rect?): Boolean {
         if (target == null) {
             if (active()) RuntimeLog.fault("拦截", "点击目标", "TARGET_UNAVAILABLE")
@@ -58,10 +84,7 @@ internal class InterceptionTransaction(
                      arrived: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (!click(page, target)) return null
         releaseRoots()
-        return readRoot(arrived) ?: run {
-            if (active()) RuntimeLog.fault("拦截", "节点识别", "NEXT_CONTROL_UNAVAILABLE")
-            null
-        }
+        return awaitRoot(arrived)
     }
 
     private fun handBack(result: PrivateFollowUpResult = PrivateFollowUpResult(PrivateFollowUpResult.Status.COMPLETED, true, "INTERCEPTION_ON_RETURNED")): PrivateFollowUpResult {
@@ -93,29 +116,35 @@ internal class InterceptionTransaction(
             }
             RuntimeLog.normal("拦截", "入口目标", "头像入口已识别")
             var settings = move(chat, avatar,
-                { InterceptionPage.settings(it) != null })
+                { actionable(InterceptionPage.settings(it)) && InterceptionPage.settingsOn(it) != null })
                 ?: return returnUnavailable("INTERCEPTION_SETTINGS_UNCONFIRMED")
             if (InterceptionPage.settingsOn(settings) != true) {
-                var control = move(settings, InterceptionPage.settings(settings), { InterceptionPage.checked(it) != null })
+                var control = move(settings, InterceptionPage.settings(settings), { InterceptionPage.checked(it) == true || actionable(InterceptionPage.offSwitch(it)) })
                     ?: return returnUnavailable("INTERCEPTION_CONTROL_UNCONFIRMED")
                 if (InterceptionPage.checked(control) == false) {
                     if (!click(control, InterceptionPage.offSwitch(control)))
                         return returnUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                     releaseRoots()
-                    control = readRoot { InterceptionPage.checked(it) != null }
-                        ?: return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
+                    control = awaitRoot { InterceptionPage.checked(it) == true }
+                        ?: return returnUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 }
                 if (InterceptionPage.checked(control) != true)
                     return finishUnavailable("INTERCEPTION_SWITCH_UNCONFIRMED")
                 RuntimeLog.normal("拦截", "开关结果", "已开启")
                 if (!recordEnabled()) RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
+                releaseRoots()
+                control = awaitRoot { actionable(InterceptionPage.dismiss(it)) }
+                    ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 settings = move(control, InterceptionPage.dismiss(control),
-                    { parentMatches(it) || InterceptionPage.settings(it) != null })
+                    { parentMatches(it) || (InterceptionPage.settings(it) != null && actionable(InterceptionPage.back(it))) })
                     ?: return returnUnavailable("INTERCEPTION_DISMISS_UNCONFIRMED")
                 if (parentMatches(settings)) return handBack()
             } else if (!recordEnabled()) {
                 RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
             }
+            releaseRoots()
+            settings = awaitRoot { InterceptionPage.settings(it) != null && actionable(InterceptionPage.back(it)) }
+                ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
             move(settings, InterceptionPage.back(settings), parentMatches)
                 ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
             return handBack()
