@@ -61,9 +61,12 @@ class NearbyBrowseBusiness(
                     return
                 }
                 if (!roundActive) {
+                    val target = NearbyPage.refreshControl(root) ?: return
+                    if (gesture.tap(service, root, target, description = "nearby-entry-refresh") != GestureStatus.COMPLETED) return
                     roundActive = true
                     report("ROUND_STARTED")
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
+                    continue
                 }
                 if (!drive(root)) return
             } catch (_: InterruptedException) {
