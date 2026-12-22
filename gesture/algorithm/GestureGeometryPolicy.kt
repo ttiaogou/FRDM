@@ -67,7 +67,7 @@ internal object GestureGeometryPolicy {
 
     /**
      * Samples uniformly from the safe inward region of the intersection of all verified bounds.
-     * A center-point fallback is deliberately not provided: invalid or tiny targets are rejected.
+     * Narrow targets retain their available pixel coordinates.
      */
     fun sampleTapPoint(
         preferredBounds: ScreenRect,
@@ -100,33 +100,24 @@ internal object GestureGeometryPolicy {
         }
         val width = bounds.width.toFloat()
         val height = bounds.height.toFloat()
-        if (width <= 1f || height <= 1f) return null
-        val insetX = width * insetRatio
-        val insetY = height * insetRatio
+        val insetX = minOf(width * insetRatio, (width - 1f) / 2f)
+        val insetY = minOf(height * insetRatio, (height - 1f) / 2f)
         val left = bounds.left + insetX
         val top = bounds.top + insetY
         val right = bounds.right - 1f - insetX
         val bottom = bounds.bottom - 1f - insetY
-        if (right - left < 2f || bottom - top < 2f) return null
         return GestureCoordinateRegion(left, top, right, bottom)
     }
 
-    /** Creates a short, non-zero tap stroke fully inside the exact validated safe region. */
+    /** A stationary Android touch needs only its sampled point. */
     fun createTapCommands(
         point: GesturePoint,
         safeBounds: ScreenRect,
-        random: Random = Random.Default
+        @Suppress("UNUSED_PARAMETER") random: Random = Random.Default
     ): List<GesturePathCommand>? {
         val region = tapValidationRegion(safeBounds) ?: return null
         if (!region.contains(point)) return null
-        val candidates = listOf(
-            GesturePoint(point.x + 1f, point.y + 1f),
-            GesturePoint(point.x - 1f, point.y + 1f),
-            GesturePoint(point.x + 1f, point.y - 1f),
-            GesturePoint(point.x - 1f, point.y - 1f)
-        ).filter(region::contains)
-        val end = candidates.randomOrNull(random) ?: return null
-        return listOf(GesturePathCommand.MoveTo(point), GesturePathCommand.LineTo(end))
+        return listOf(GesturePathCommand.MoveTo(point))
     }
 
     /**
