@@ -399,6 +399,7 @@ class ReceivedGreetingsBusiness(
                     if (Thread.currentThread().isInterrupted)
                         return@visitWork MessageOutcome.CANCELLED to false
                     RuntimeLog.normal("招呼", "会话目标", "SELECTED_ROW_NO_LONGER_AVAILABLE")
+                    if (existing != null) return@visitWork MessageOutcome.RETRYABLE to true
                     work.defer()
                     work.attempted(row, visit)
                     if (current.forward == false) {
