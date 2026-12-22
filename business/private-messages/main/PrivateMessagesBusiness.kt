@@ -51,7 +51,10 @@ class PrivateMessagesBusiness(
     fun execute() {
         var admitted = false
         var complete = false
+        val repliedUsers = mutableSetOf<String>()
         try {
+            val limit = configuration.read()?.replyUsers ?: 0
+            fun limitReached() = limit > 0 && repliedUsers.size >= limit
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
                 if (Thread.currentThread().isInterrupted) return null
@@ -80,7 +83,7 @@ class PrivateMessagesBusiness(
                 if (readBoundary || list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }) false
                 else if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
             } ?: return) { }
-            while (step { page, tree, entry, owned ->
+            while (!limitReached() && (step { page, tree, entry, owned ->
                 val list = entry.node
                 val rows = conversationNodes(list, owned).sortedByDescending { it.bounds.top }.toList()
                 for (row in rows) {
@@ -92,12 +95,12 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "UNREAD_TARGET_UNAVAILABLE")
                         return@step null
                     }
-                    return@step processVisit(page, list, row, name, fields)
+                    return@step processVisit(page, list, row, name, fields, repliedUsers)
                 }
                 if (list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) false
                 else if (submitScroll(page, tree, entry, VerticalSwipeDirection.DOWN)) true else null
-            } ?: return) { }
-            while (step { page, tree, entry, owned ->
+            } ?: return)) { }
+            while (!limitReached() && (step { page, tree, entry, owned ->
                 val history = visits()
                 if (history.isEmpty()) return@step false
                 val list = entry.node
@@ -120,17 +123,18 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "HISTORY_IDENTITY_UNCONFIRMED")
                         return@step null
                     }
-                    return@step processVisit(page, list, row, name, fields, historical = true)
+                    return@step processVisit(page, list, row, name, fields, repliedUsers, historical = true)
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
                     return@step if (submitScroll(page, tree, entry, VerticalSwipeDirection.UP)) true else null
                 false
-            } ?: return) { }
-            complete = visits().isEmpty()
+            } ?: return)) { }
+            complete = limitReached() || visits().isEmpty()
         } catch (_: RuntimeException) {
             RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED")
         } finally {
-            if (admitted) RuntimeLog.normal("私聊", "业务结果", if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED")
+            if (admitted) RuntimeLog.normal("私聊", "业务结果",
+                "${if (complete) "ROUND_COMPLETE" else "ROUND_DEFERRED"}; repliedUsers=${repliedUsers.size}")
         }
     }
 
@@ -300,7 +304,7 @@ class PrivateMessagesBusiness(
     }
 
     private fun executeVisit(child: ConversationTransaction, initialRequest: MessageRequest, target: MessageTarget,
-                             admittedPage: AccessibilityNodeInfo): Pair<MessageOutcome, Boolean> {
+                             admittedPage: AccessibilityNodeInfo, onSent: () -> Unit): Pair<MessageOutcome, Boolean> {
         var intakePage: AccessibilityNodeInfo? = admittedPage
         try {
             fun returnToList(outcome: MessageOutcome): Pair<MessageOutcome, Boolean> {
@@ -322,6 +326,7 @@ class PrivateMessagesBusiness(
                     return result to false
                 if (result == MessageOutcome.SENT) {
                     sent = true
+                    onSent()
                     if (Thread.currentThread().isInterrupted) return result to false
                     val latest = configuration.read()
                     if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE")
@@ -363,6 +368,7 @@ class PrivateMessagesBusiness(
     private fun processVisit(page: AccessibilityNodeInfo, list: AccessibilityNodeInfo,
                              row: AccessibilityNodeInfo, name: String,
                              fields: List<AccessibilityNodeInfo>,
+                             repliedUsers: MutableSet<String>,
                              historical: Boolean = false): Boolean? {
         val rowKey = if (historical) null else rowKey(name, fields.asSequence())
         RuntimeLog.normal("私聊", "会话目标", "historical=$historical; rowKey=$rowKey")
@@ -454,7 +460,7 @@ class PrivateMessagesBusiness(
                     admittedPage.recycle()
                     return@visitWork (failure ?: MessageOutcome.FAILED) to false
                 }
-                val result = executeVisit(child, request, target, admittedPage)
+                val result = executeVisit(child, request, target, admittedPage) { repliedUsers.add(contact) }
                 if (result.second && result.first in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)) {
                     runCatching {
                         val actual = visits().filter { it.taskId == matchedVisit.taskId }
