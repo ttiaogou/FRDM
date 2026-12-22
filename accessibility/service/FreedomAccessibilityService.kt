@@ -33,6 +33,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         @Volatile
         private var nativeService: FreedomAccessibilityService? = null
 
+        var onRunFactsChanged: (() -> Unit)? = null
         val isConnected: Boolean get() = nativeService != null
         val isRunning: Boolean get() = nativeService?.running == true
         val isTargetWindow: Boolean get() = nativeService?.targetWindow == true
@@ -48,6 +49,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             if (packageName == targetPackage) return
             targetPackage = packageName
             nativeService?.targetWindow = false
+            onRunFactsChanged?.invoke()
         }
     }
 
@@ -177,6 +179,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
         }
         RuntimeLog.normal("原生服务", "连接", "target=$targetPackage")
+        onRunFactsChanged?.invoke()
     }
 
     private fun configureEvents() {
@@ -194,6 +197,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             @Suppress("DEPRECATION")
             root?.recycle()
         }
+        val changed = targetWindow != belongsToTarget
         synchronized(nativeChange) {
             if (!connected) return
             targetWindow = belongsToTarget
@@ -202,6 +206,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 nativeChange.notifyAll()
             }
         }
+        if (changed || event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) onRunFactsChanged?.invoke()
     }
 
     override fun onInterrupt() {
@@ -218,6 +223,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
         if (nativeService === this) {
             nativeService = null
+            onRunFactsChanged?.invoke()
             RuntimeLog.normal("原生服务", "断开", "原生服务连接已解除")
         }
         businessThread?.shutdownNow()

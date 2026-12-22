@@ -102,8 +102,8 @@ class UiHost(
         if (hasWindowFocus) onSystemBarsDark(Color.luminance(barPaint.color) < 0.179f)
     }
 
-    fun refreshConnectionState() {
-        homePage.refreshConnectionState()
+    fun refreshConnectionState(startFeedback: Boolean = false) {
+        homePage.refreshConnectionState(startFeedback)
     }
 
     fun refreshFloatingState() {

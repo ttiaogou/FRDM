@@ -14,6 +14,8 @@ import com.freedom.business.privatemessages.PrivateReplyConfiguration
 import com.freedom.ui.floating.FloatingWindowService
 import android.widget.Toast
 import com.freedom.ui.UiHost
+import com.freedom.ui.components.homeRunRefresh
+import com.freedom.ui.components.refreshRunControls
 import com.freedom.ui.ocr.INSTALL_REQUEST_CODE
 import com.freedom.ocr.OcrPluginInstallAction
 import java.io.File
@@ -95,6 +97,8 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         FloatingWindowService.stateChanged = { uiHost?.refreshFloatingState() }
+        homeRunRefresh = { uiHost?.refreshConnectionState(it) }
+        refreshRunControls()
     }
 
     override fun onResume() {
@@ -105,6 +109,7 @@ class MainActivity : Activity() {
             if (Settings.canDrawOverlays(this)) setFloatingEnabled(true)
         }
         uiHost?.onHostResumed()
+        refreshRunControls()
     }
 
     override fun onPause() {
@@ -113,6 +118,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         FloatingWindowService.stateChanged = null
+        homeRunRefresh = null
         super.onStop()
     }
 

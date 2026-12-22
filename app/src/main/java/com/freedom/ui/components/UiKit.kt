@@ -2,6 +2,11 @@ package com.freedom.ui.components
 
 import android.app.Dialog
 import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.widget.Toast
+import com.freedom.accessibility.service.FreedomAccessibilityService
+import com.freedom.ui.floating.FloatingWindowService
 import android.graphics.Typeface
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -187,5 +192,46 @@ internal fun ImageView.renderRunControl(connected: Boolean, running: Boolean, ta
         running -> "停止业务"
         connected -> "启动业务"
         else -> "无障碍服务未连接"
+    }
+}
+
+internal var homeRunRefresh: ((Boolean) -> Unit)? = null
+
+internal fun refreshRunControls(startFeedback: Boolean = false) {
+    homeRunRefresh?.invoke(startFeedback)
+    FloatingWindowService.refreshRunControl(startFeedback)
+}
+
+internal fun ImageView.renderHostRunControl(startFeedback: Boolean = false) {
+    renderRunControl(FreedomAccessibilityService.isConnected,
+        FreedomAccessibilityService.isRunning,
+        startFeedback || FreedomAccessibilityService.isTargetWindow)
+}
+
+internal fun toggleRunControl(context: Context) {
+    if (FreedomAccessibilityService.isRunning) {
+        FreedomAccessibilityService.stopBusiness()
+        refreshRunControls()
+        return
+    }
+    if (!FreedomAccessibilityService.isConnected) {
+        Toast.makeText(context, "无障碍服务未连接", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val launch = context.packageManager.getLaunchIntentForPackage(FreedomAccessibilityService.targetPackage)
+    if (launch == null) {
+        Toast.makeText(context, "无法打开目标应用", Toast.LENGTH_SHORT).show()
+        return
+    }
+    if (!FreedomAccessibilityService.startBusiness()) return
+    refreshRunControls(true)
+    try {
+        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        FreedomAccessibilityService.stopBusiness()
+        refreshRunControls()
+    } catch (_: SecurityException) {
+        FreedomAccessibilityService.stopBusiness()
+        refreshRunControls()
     }
 }

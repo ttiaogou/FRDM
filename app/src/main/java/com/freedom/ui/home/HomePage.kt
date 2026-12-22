@@ -1,7 +1,6 @@
 package com.freedom.ui.home
 
 import android.animation.ValueAnimator
-import android.content.ActivityNotFoundException
 import android.content.res.ColorStateList
 import android.text.InputType
 import android.view.Gravity
@@ -29,7 +28,8 @@ import com.freedom.ui.components.label
 import com.freedom.ui.components.line
 import com.freedom.ui.components.showUiDialog
 import com.freedom.ui.components.runButtonBackground
-import com.freedom.ui.components.renderRunControl
+import com.freedom.ui.components.renderHostRunControl
+import com.freedom.ui.components.toggleRunControl
 import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
@@ -73,12 +73,8 @@ class HomePage(
     private val targetName get() = if (selectedPackage == FreedomAccessibilityService.DEFAULT_TARGET) "陌陌" else selectedPackage
     private var runControl: ImageView? = null
 
-    fun refreshConnectionState() {
-        runControl?.renderRunControl(
-            FreedomAccessibilityService.isConnected,
-            FreedomAccessibilityService.isRunning,
-            FreedomAccessibilityService.isTargetWindow
-        )
+    fun refreshConnectionState(startFeedback: Boolean = false) {
+        runControl?.renderHostRunControl(startFeedback)
     }
     private var edgeTracking = false
     private var edgeDownX = 0f
@@ -494,38 +490,13 @@ class HomePage(
                 background = runButtonBackground(context, 28f)
                 scaleType = ImageView.ScaleType.CENTER
                 setOnClickListener {
-                    toggleBusiness()
-                    refreshConnectionState()
+                    toggleRunControl(context)
                 }
             }
             runControl = control
             refreshConnectionState()
             addView(control, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(56)))
         }
-
-    private fun toggleBusiness() {
-        if (FreedomAccessibilityService.isRunning) {
-            FreedomAccessibilityService.stopBusiness()
-            return
-        }
-        if (!FreedomAccessibilityService.isConnected) {
-            Toast.makeText(context, "无障碍服务未连接", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val launch = context.packageManager.getLaunchIntentForPackage(selectedPackage)
-        if (launch == null) {
-            Toast.makeText(context, "无法打开目标应用", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (!FreedomAccessibilityService.startBusiness()) return
-        try {
-            context.startActivity(launch)
-        } catch (_: ActivityNotFoundException) {
-            FreedomAccessibilityService.stopBusiness()
-        } catch (_: SecurityException) {
-            FreedomAccessibilityService.stopBusiness()
-        }
-    }
 
     private fun chooseTarget() {
         val content = vertical(context).apply {
