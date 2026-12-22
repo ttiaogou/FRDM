@@ -7,6 +7,8 @@ import com.freedom.runtimelog.RuntimeLog
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import com.freedom.transactions.page.activeBounds
+import com.freedom.transactions.page.safeViewport
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
@@ -33,11 +35,10 @@ import kotlin.random.Random
 /** Only the selected personal-feed list and its required local evidence. */
 internal class PersonalFeed(
     val regions: List<Rect>,
-    val scroll: Rect?,
     val end: Boolean
 ) {
     companion object {
-        fun readConfirmed(surface: ProfileSurface, preferSwipe: Boolean): PersonalFeed? {
+        fun readConfirmed(surface: ProfileSurface): PersonalFeed? {
             val tree = surface.tree
             val pager = tree.find("pagertabcontent")?.singleOrNull {
                 it.kind == "ViewPager" && it.node.isVisibleToUser && it.node.bounds.valid()
@@ -58,16 +59,14 @@ internal class PersonalFeed(
                     val label = node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
                         ?: node.contentDescription?.toString()?.trim().orEmpty()
                     if (node.id("loading_more_text") && label == "已加载全部" || label == "双向关注后可查看更多动态")
-                        return PersonalFeed(emptyList(), null, true)
+                        return PersonalFeed(emptyList(), true)
                 }
-                val scroll = visible.maxByOrNull { it.width().toLong() * it.height() }
-                if (preferSwipe && scroll != null) return PersonalFeed(emptyList(), scroll, false)
                 val regions = tree.walk(listEntry) { it === listEntry }.drop(1).map { it.node }
                     .filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
                         dynamicContentRegions(row).mapNotNull { it.intersection(row.bounds) }
                             .flatMap { region -> visible.mapNotNull { it.intersection(region) } }
                     }.filter { it.width() > 2 && it.height() > 2 }.distinct().toList()
-                PersonalFeed(regions, scroll, false)
+                PersonalFeed(regions, false)
             } catch (_: NodeUnavailable) { null }
         }
     }
@@ -169,6 +168,28 @@ internal class PersonalDynamicTransaction(
         return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "INTERRUPTED")
     }
 
+    @Suppress("DEPRECATION")
+    private fun bottomActions(page: AccessibilityNodeInfo): List<Rect> =
+        listOf("打招呼", "关注").flatMap { label ->
+            val nodes = page.findAccessibilityNodeInfosByText(label)
+            try {
+                nodes.filter { it.isVisibleToUser && it.text?.toString()?.trim() == label }
+                    .map { it.bounds }
+            } finally { nodes.forEach { if (it !== page) it.recycle() } }
+        }
+
+    @Suppress("DEPRECATION")
+    private fun listEnded(page: AccessibilityNodeInfo): Boolean {
+        val nodes = page.findAccessibilityNodeInfosByText("已加载全部") +
+            page.findAccessibilityNodeInfosByText("双向关注后可查看更多动态")
+        return try {
+            nodes.any {
+                it.isVisibleToUser && ((it.id("loading_more_text") && it.text?.toString()?.trim() == "已加载全部") ||
+                    it.text?.toString()?.trim() == "双向关注后可查看更多动态")
+            }
+        } finally { nodes.forEach { if (it !== page) it.recycle() } }
+    }
+
     private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Boolean {
         if (interrupted()) return false
         val entering = readingDurationMs == null
@@ -188,32 +209,15 @@ internal class PersonalDynamicTransaction(
             RuntimeLog.normal("个人动态", "阅读开始", "count=$count")
         }
         val preferSwipe = random.nextInt(100) < 70
-        val (page, facts) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason)) }) { root ->
-            PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
-                when (profileTabSelection(surface)) {
-                    true -> true to PersonalFeed.readConfirmed(surface, preferSwipe)
-                    false -> if (!entering) false to null else null
-                    null -> null
-                }
-            }
+        val (page, window) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason)) }) { root ->
+            activeBounds(root)
         }
-        val (selectedTab, list) = facts
         run {
-            if (!selectedTab) {
-                time.pause(clock())
-                if (!interrupted()) {
-                    report("PERSONAL_DYNAMIC_TAB_CHANGED", "FAULT")
-                    done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED,
-                        "PERSONAL_DYNAMIC_TAB_CHANGED"))
-                }
-                return false
-            }
-            // The confirmed personal-list tab owns this active time, not its local
-            // scroll/card geometry. Reading completion takes priority over further actions.
             time.resume(clock())
             val total = checkNotNull(readingDurationMs)
             val elapsed = time.elapsed(clock())
-            if (elapsed >= total || list?.end == true) {
+            val ended = listEnded(page)
+            if (elapsed >= total || ended) {
                 time.pause(clock())
                 roots.remove(page)
                 page.recycle()
@@ -221,13 +225,8 @@ internal class PersonalDynamicTransaction(
                 RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_READING_COMPLETED")
                 done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED))
             }
-            if (list == null || (list.scroll == null && list.regions.isEmpty())) {
-                val reason = "PERSONAL_DYNAMIC_ACTION_TARGET_UNAVAILABLE"
-                report(reason, "FAULT")
-                done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason))
-            }
-            val scrollRegion = list.scroll
-            if (list.regions.isNotEmpty() && (!preferSwipe || scrollRegion == null)) {
+            val list = if (preferSwipe) null else PageTree.read(page)?.let(::ProfileSurface)?.use { PersonalFeed.readConfirmed(it) }
+            if (list != null && list.regions.isNotEmpty()) {
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 time.pause(clock())
                 val status = gestureTool.tap(service, page, list.regions.random(random))
@@ -247,7 +246,7 @@ internal class PersonalDynamicTransaction(
                 }
                 return true
             }
-            val region = scrollRegion ?: return false
+            val region = safeViewport(window, bottomActions(page)) ?: return false
             val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll")
             if (status == GestureStatus.COMPLETED) {
                 return true
