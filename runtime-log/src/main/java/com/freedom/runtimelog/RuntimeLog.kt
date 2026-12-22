@@ -47,6 +47,9 @@ object RuntimeLog {
         val eventTime = event.eventTime
         val eventType = event.eventType
         val eventWindowId = event.windowId
+        if (eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            isolate { recordScroll(event, received) }
+        }
         synchronized(snapshotLock) {
             // Keep only the latest event while a capture is queued or running.
             pendingSnapshot = capture@{
@@ -61,6 +64,43 @@ object RuntimeLog {
             }
             if (!snapshotScheduled) scheduleSnapshot()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recordScroll(event: android.view.accessibility.AccessibilityEvent, received: Long) {
+        val data = org.json.JSONObject()
+            .put("eventTime", event.eventTime)
+            .put("receivedElapsedRealtime", received)
+            .put("eventWindowId", event.windowId)
+            .put("packageName", event.packageName?.toString() ?: org.json.JSONObject.NULL)
+            .put("className", event.className?.toString() ?: org.json.JSONObject.NULL)
+            .put("scrollX", event.scrollX)
+            .put("scrollY", event.scrollY)
+            .put("maxScrollX", event.maxScrollX)
+            .put("maxScrollY", event.maxScrollY)
+            .put("fromIndex", event.fromIndex)
+            .put("toIndex", event.toIndex)
+            .put("itemCount", event.itemCount)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            data.put("scrollDeltaX", event.scrollDeltaX)
+            data.put("scrollDeltaY", event.scrollDeltaY)
+        }
+        val source = event.source
+        try {
+            if (source != null) {
+                val bounds = android.graphics.Rect()
+                source.getBoundsInScreen(bounds)
+                data.put("source", org.json.JSONObject()
+                    .put("viewIdResourceName", source.viewIdResourceName ?: org.json.JSONObject.NULL)
+                    .put("className", source.className?.toString() ?: org.json.JSONObject.NULL)
+                    .put("windowId", source.windowId)
+                    .put("scrollable", source.isScrollable)
+                    .put("boundsInScreen", org.json.JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom)))
+            } else data.put("source", org.json.JSONObject.NULL)
+        } finally {
+            source?.recycle()
+        }
+        record("原生滚动", "TYPE_VIEW_SCROLLED", data.toString(), false)
     }
 
     // Called with snapshotLock held. Keep one capture in flight through persistence.
