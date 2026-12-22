@@ -54,8 +54,9 @@ internal class PersonalFeed(val regions: List<Rect>) {
             // The native card's content section follows its header, independently of its action bar.
             val card = tree.walk(row) { it.kind == "FrameLayout" }
                 .firstOrNull { it.kind == "ViewGroup" } ?: return emptyList()
-            val body = tree.walk(card) { it === card }.drop(1).elementAtOrNull(1)
-                ?.takeIf { it.kind == "ViewGroup" } ?: return emptyList()
+            val sections = tree.walk(card) { it === card }.drop(1).take(2).toList()
+            if (sections.firstOrNull()?.kind != "ViewGroup") return emptyList()
+            val body = sections.getOrNull(1)?.takeIf { it.kind == "ViewGroup" } ?: return emptyList()
             val content = tree.walk(body).drop(1).toList()
             return content.filter { entry ->
                 val node = entry.node
