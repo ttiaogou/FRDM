@@ -453,7 +453,7 @@ class ConversationData internal constructor(
                 if (checkpoint == null || old.imageAttempt != checkpoint) return@synchronized false
                 old.copy(imageSent = true, imageAttempt = null)
             } else {
-                if (checkpoint != null || old.imageAttempt != null)
+                if (checkpoint != null)
                     return@synchronized false
                 old.copy(interceptionEnabled = true)
             }

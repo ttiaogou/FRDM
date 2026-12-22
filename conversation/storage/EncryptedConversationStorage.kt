@@ -315,7 +315,7 @@ internal object ConversationCodec {
         check(s.privateReplies.map { it.scope }.distinct().size == s.privateReplies.size)
         s.privateReplies.forEach { ledger ->
             check(ledger.scope.accountId == ConversationScope.LOCAL_PARTITION && ledger.count > 0)
-            check(ledger.imageAttempt == null || (!ledger.imageSent && !ledger.interceptionEnabled &&
+            check(ledger.imageAttempt == null || (!ledger.imageSent &&
                 ledger.imageAttempt.isNotBlank() && ledger.imageAttempt.length <= 512))
         }
         check(s.visits.size <= MAX_VISITS)
