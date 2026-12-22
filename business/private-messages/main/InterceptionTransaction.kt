@@ -116,8 +116,8 @@ internal class InterceptionTransaction(
             } else if (!recordEnabled()) {
                 RuntimeLog.fault("拦截", "事实保存", "INTERCEPTION_RECORD_UNCONFIRMED")
             }
-            if (!click(settings, InterceptionPage::back))
-                return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
+            move(settings, InterceptionPage::back, parentMatches)
+                ?: return returnUnavailable("INTERCEPTION_RETURN_UNCONFIRMED")
             return handBack()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

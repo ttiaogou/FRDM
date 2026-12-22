@@ -254,7 +254,8 @@ class PrivateMessagesBusiness(
     }
 
     private fun afterReply(
-        target: MessageTarget, settings: PrivateReplyConfiguration.Settings
+        target: MessageTarget, settings: PrivateReplyConfiguration.Settings,
+        returnToList: (MessageOutcome) -> Pair<MessageOutcome, Boolean>
     ): Pair<MessageOutcome, Boolean>? {
         val progress = followUps.privateReplyProgress(target.scope)
         if (progress.interceptionEnabled) return null
@@ -290,6 +291,7 @@ class PrivateMessagesBusiness(
                 { try { followUps.completePrivateFollowUp(target.scope, false) }
                   catch (_: ConversationDataException) { false } }, target::matches)
             execute(interception, false)?.let { return it }
+            return returnToList(MessageOutcome.SENT)
         }
         return null
     }
@@ -321,9 +323,7 @@ class PrivateMessagesBusiness(
                     if (Thread.currentThread().isInterrupted) return result to false
                     val latest = configuration.read()
                     if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE")
-                    else afterReply(target, latest)?.let { return it }
-                    if (followUps.privateReplyProgress(target.scope).interceptionEnabled)
-                        return returnToList(result)
+                    else afterReply(target, latest, ::returnToList)?.let { return it }
                 }
                 if (result != MessageOutcome.SENT || receipt.appended.none {
                         it.direction == com.freedom.conversation.api.Direction.INCOMING && !it.nonReplyMedia
