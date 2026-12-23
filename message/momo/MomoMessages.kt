@@ -241,13 +241,17 @@ object MomoMessages {
         var previous: Rect? = null
         for ((local, position) in ordered) {
             val roots = local.filter { it.id == ROOT }.distinctBy { it.node }
-            for (entry in (roots + local.filter { it.id == "message_tv_timestamp" && visible(it) }).distinctBy { it.node }.sortedBy { it.node.bounds.top }) {
+            for (entry in (roots + local.filter { it.id == "message_tv_timestamp" && visible(it) }).distinctBy { it.node }.sortedBy { entry ->
+                if (entry.id != ROOT) entry.node.bounds.top else local.firstOrNull {
+                    it.id == CONTAINER && it.parents.lastOrNull { parent -> resource(parent) == ROOT } == entry.node
+                }?.node?.bounds?.top ?: entry.node.bounds.top
+            }) {
                 if (entry.id == "message_tv_timestamp") {
-                    val text = entry.node.text?.toString()?.substringBefore("  ")?.trim()?.takeIf { it.isNotBlank() } ?: continue
-                rows += MessageRow(entry.node.bounds, null, null, MessageDirection.TIME,
-                    DirectionEvidence.AMBIGUOUS, MessageKind.TIME, RowStatus.CONFIRMED,
-                    ContentQuality.VERIFIED, text, emptyList(), text, digest(text), digest(text), null,
-                    structureConfirmed = false)
+                    val text = entry.node.text?.toString()?.let { Regex("""^\s*(\d{2}-\d{2} \d{2}:\d{2})(?:\s|$)""").find(it)?.groupValues?.get(1) } ?: continue
+                    rows += MessageRow(entry.node.bounds, null, null, MessageDirection.TIME,
+                        DirectionEvidence.AMBIGUOUS, MessageKind.TIME, RowStatus.CONFIRMED,
+                        ContentQuality.VERIFIED, text, emptyList(), text, digest(text), digest(text), null,
+                        structureConfirmed = false)
                     continue
                 }
                 val root = entry.node
