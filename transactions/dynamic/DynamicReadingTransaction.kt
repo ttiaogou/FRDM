@@ -127,7 +127,7 @@ interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(alreadyEntered: Boolean = false): Result
+    fun execute(entryTapDispatched: Boolean = false): Result
 }
 
 fun createDynamicDetailTransaction(
@@ -172,7 +172,7 @@ internal class DynamicReadingTransaction(
         return Result(Status.COMPLETED, true)
     }
 
-    override fun execute(alreadyEntered: Boolean): Result {
+    override fun execute(entryTapDispatched: Boolean): Result {
         var entered: ReadingKind? = null
         var started = 0L
         var deadline = 0L
@@ -182,7 +182,7 @@ internal class DynamicReadingTransaction(
         var completed = 0
         var facts: ReadingContent? = null
         try {
-            if (!alreadyEntered) {
+            if (!entryTapDispatched) {
                 val entry = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE")
                 try {
                     if (entry.packageName?.toString() != MOMO) return detailScopeLeft(false)
