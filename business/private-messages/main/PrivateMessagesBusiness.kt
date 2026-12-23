@@ -498,12 +498,15 @@ class PrivateMessagesBusiness(
                     RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
                     return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 }
-                val fresh = if (try {
-                    before.packageName?.toString() == "com.immomo.momo" && PageTree.read(before)?.use { privateList(it) != null } == true
-                } catch (failure: Throwable) {
+                val sourceTree = PageTree.read(before)
+                val sourceEntry = try { sourceTree?.let(::privateList) }
+                catch (failure: Throwable) {
+                    sourceTree?.close()
                     before.recycle()
                     throw failure
-                }) before else {
+                }
+                val fresh = if (sourceEntry != null) before else {
+                    sourceTree?.close()
                     val action = try { profile.returnFromProfile(before) } finally { before.recycle() }
                     if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED)
                         return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
@@ -513,12 +516,13 @@ class PrivateMessagesBusiness(
                     }
                 }
                 if (fresh.packageName?.toString() != "com.immomo.momo" || Thread.currentThread().isInterrupted) {
+                    if (sourceEntry != null) sourceTree?.close()
                     fresh.recycle()
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
                 }
                 try {
-                    val clicked = PageTree.read(fresh)?.use { tree ->
-                        val entry = privateList(tree) ?: run {
+                    val clicked = (if (sourceEntry != null) sourceTree else PageTree.read(fresh))?.use { tree ->
+                        val entry = sourceEntry ?: privateList(tree) ?: run {
                             RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
                             return@use false
                         }
