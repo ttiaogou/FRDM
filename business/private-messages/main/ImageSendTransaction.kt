@@ -69,20 +69,18 @@ internal class ImageSendTransaction(
         while (active()) {
             val boundary = currentChange()
             val page = service.rootInActiveWindow ?: return null
-            run {
-                var kept = false
-                try {
-                    if (page.packageName?.toString() != MOMO) return null
-                    val usable = nativeActive(page)
-                    val value = if (usable) locate(page) else null
-                    if (value != null) {
-                        kept = true
-                        page.owned()
-                        return page to value
-                    }
-                    if (usable && leave(page)) return null
-                } finally { if (!kept) page.recycle() }
-            }
+            var kept = false
+            try {
+                if (page.packageName?.toString() != MOMO) return null
+                val usable = nativeActive(page)
+                val value = if (usable) locate(page) else null
+                if (value != null) {
+                    kept = true
+                    page.owned()
+                    return page to value
+                }
+                if (usable && leave(page)) return null
+            } finally { if (!kept) page.recycle() }
             if (!wait || !awaitChange(boundary, null)) return null
         }
         return null

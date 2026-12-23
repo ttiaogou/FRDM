@@ -165,33 +165,31 @@ class PrivateMessagesBusiness(
             while (!Thread.currentThread().isInterrupted) {
                 val boundary = currentChange()
                 val page = service.rootInActiveWindow ?: return
-                run {
-                    try {
-                        if (page.packageName?.toString() != "com.immomo.momo") return
-                        val clicked = PageTree.read(page)?.use { tree ->
-                            val target = tree.find("close_container")?.firstNotNullOfOrNull { entry ->
-                                val node = entry.node
-                                if (!node.isClickable || !node.isEnabled || !node.isVisibleToUser)
-                                    return@firstNotNullOfOrNull null
-                                val area = node.bounds.intersection(tree.window)
-                                    ?.takeIf(gesture::hasTapRegion) ?: return@firstNotNullOfOrNull null
-                                for (index in 0 until node.childCount) {
-                                    val child = node.getChild(index) ?: continue
-                                    try {
-                                        if (label(child) == "列表") return@firstNotNullOfOrNull area
-                                    } finally { child.recycle() }
-                                }
-                                null
-                            } ?: return@use null
-                            gesture.tap(service, page, target) == GestureStatus.COMPLETED
-                        }
-                        if (clicked != null) {
-                            if (clicked) RuntimeLog.normal("私聊", "招呼入口", "GREETING_LIST_CLICK_COMPLETED")
-                            else RuntimeLog.fault("私聊", "招呼入口", "GREETING_LIST_CLICK_FAILED")
-                            return
-                        }
-                    } finally { page.recycle() }
-                }
+                try {
+                    if (page.packageName?.toString() != "com.immomo.momo") return
+                    val clicked = PageTree.read(page)?.use { tree ->
+                        val target = tree.find("close_container")?.firstNotNullOfOrNull { entry ->
+                            val node = entry.node
+                            if (!node.isClickable || !node.isEnabled || !node.isVisibleToUser)
+                                return@firstNotNullOfOrNull null
+                            val area = node.bounds.intersection(tree.window)
+                                ?.takeIf(gesture::hasTapRegion) ?: return@firstNotNullOfOrNull null
+                            for (index in 0 until node.childCount) {
+                                val child = node.getChild(index) ?: continue
+                                try {
+                                    if (label(child) == "列表") return@firstNotNullOfOrNull area
+                                } finally { child.recycle() }
+                            }
+                            null
+                        } ?: return@use null
+                        gesture.tap(service, page, target) == GestureStatus.COMPLETED
+                    }
+                    if (clicked != null) {
+                        if (clicked) RuntimeLog.normal("私聊", "招呼入口", "GREETING_LIST_CLICK_COMPLETED")
+                        else RuntimeLog.fault("私聊", "招呼入口", "GREETING_LIST_CLICK_FAILED")
+                        return
+                    }
+                } finally { page.recycle() }
                 if (!awaitChange(boundary, null)) return
             }
         } catch (_: RuntimeException) {
