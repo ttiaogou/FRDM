@@ -229,35 +229,48 @@ class FreedomAccessibilityService : AccessibilityService() {
                 nativeChange.notifyAll()
             }
         }
-        if (changed || windowChanged) onRunFactsChanged?.invoke()
-        if (wechatEventCaptureEnabled && activePackage == WECHAT_OBSERVATION_PACKAGE &&
-            eventPackage == WECHAT_OBSERVATION_PACKAGE) {
+        // Window transitions and missing package facts are evidence, not content authorization.
+        if (wechatEventCaptureEnabled && (windowChanged ||
+                eventPackage == WECHAT_OBSERVATION_PACKAGE ||
+                (eventPackage == null && (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)))) {
             val eventSequence = ++researchEventSequence
             val eventId = "$researchEventStreamId:$eventSequence"
-            val facts = nativeRecordFacts(event)
+            val facts = org.json.JSONObject()
                 .put("eventId", eventId)
                 .put("eventStreamId", researchEventStreamId)
                 .put("eventSequence", eventSequence)
                 .put("eventType", event.eventType)
                 .put("eventTime", event.eventTime)
                 .put("receivedElapsedRealtime", received)
-                .put("packageName", eventPackage)
+                .put("packageName", eventPackage ?: org.json.JSONObject.NULL)
                 .put("eventWindowId", event.windowId)
-                .put("activePackage", activePackage)
-                .put("action", event.action)
-                .put("movementGranularity", event.movementGranularity)
-                .put("contentChangeTypes", event.contentChangeTypes)
-                .put("recordCount", event.recordCount)
+                .put("activePackage", activePackage ?: org.json.JSONObject.NULL)
             if (android.os.Build.VERSION.SDK_INT >= 28) {
                 facts.put("windowChanges", event.windowChanges)
             }
-            val records = org.json.JSONArray()
-            for (index in 0 until event.recordCount) {
-                records.put(nativeRecordFacts(event.getRecord(index)))
+            val confirmedWechat = eventPackage == WECHAT_OBSERVATION_PACKAGE &&
+                activePackage == WECHAT_OBSERVATION_PACKAGE
+            facts.put("recordAttributesCaptured", confirmedWechat)
+            if (confirmedWechat) {
+                val attributes = nativeRecordFacts(event)
+                val keys = attributes.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    facts.put(key, attributes.get(key))
+                }
+                facts.put("action", event.action)
+                    .put("movementGranularity", event.movementGranularity)
+                    .put("contentChangeTypes", event.contentChangeTypes)
+                    .put("recordCount", event.recordCount)
+                val records = org.json.JSONArray()
+                for (index in 0 until event.recordCount) {
+                    records.put(nativeRecordFacts(event.getRecord(index)))
+                }
+                facts.put("records", records)
             }
-            facts.put("records", records)
             RuntimeLog.nativeEvent(facts.toString())
         }
+        if (changed || windowChanged) onRunFactsChanged?.invoke()
         if (activePackage != null && (belongsToTarget || activePackage == WECHAT_OBSERVATION_PACKAGE)) {
             RuntimeLog.snapshot(this, activePackage, event, received)
         }
