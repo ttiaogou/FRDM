@@ -178,10 +178,13 @@ internal class DynamicReadingTransaction(
             return Result(Status.FAILED, false, reason)
         }
         val surface = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
-        val close = surface?.close
+        if (surface == null)
+            return returnToParent(parentMatches, readingFailure = reason) {
+                gestureTool.edgeBack(service, page, description = "dynamic-unexpected-recovery")
+            }
+        val close = surface.close
         if (close == null) {
-            RuntimeLog.fault("动态详情", "返回结果",
-                if (surface == null) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_RETURN_CONTROL_UNAVAILABLE")
+            RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_CONTROL_UNAVAILABLE")
             return Result(Status.FAILED, false, reason)
         }
         return returnToParent(parentMatches, readingFailure = reason) { gestureTool.tap(service, page, close) }
@@ -214,9 +217,11 @@ internal class DynamicReadingTransaction(
                         (completed >= planned && now - since >= interval))
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
-                        val kind = entered
-                        if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
-                        return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
+                        val reason = if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST"
+                        RuntimeLog.fault("动态详情", "事务结果", reason)
+                        return returnToParent(parentMatches, readingFailure = reason) {
+                            gestureTool.edgeBack(service, page, description = "dynamic-unexpected-recovery")
+                        }
                     }
                     if (entered == null) {
                         entered = surface.kind
