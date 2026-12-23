@@ -494,12 +494,27 @@ class PrivateMessagesBusiness(
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
                 if (profileOutcome == MessageOutcome.CANCELLED)
                     return@visitWork MessageOutcome.CANCELLED to false
-                val returnAction = profile.returnFromProfile()
-                if (Thread.currentThread().isInterrupted)
+                val before = service.rootInActiveWindow ?: run {
+                    RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
+                    return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
+                }
+                val returnAction = try {
+                    if (before.packageName?.toString() != "com.immomo.momo")
+                        return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
+                    if (PageTree.read(before)?.use { privateList(it) != null } == true) {
+                        return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to true
+                    }
+                    profile.returnFromProfile(before)
+                } finally { before.recycle() }
+                if (Thread.currentThread().isInterrupted || returnAction == ProfileVisitTransaction.Status.CANCELLED)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
                 val fresh = service.rootInActiveWindow ?: run {
-                    if (returnAction != ProfileVisitTransaction.Status.CANCELLED) RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
+                    RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
                     return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
+                }
+                if (fresh.packageName?.toString() != "com.immomo.momo") {
+                    fresh.recycle()
+                    return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
                 }
                 try {
                     val clicked = PageTree.read(fresh)?.use { tree ->
