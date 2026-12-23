@@ -226,12 +226,12 @@ internal class PersonalDynamicTransaction(
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 time.pause(clock())
                 val status = gestureTool.tap(service, page, list.regions.random(random))
-                if (status != GestureStatus.COMPLETED) {
-                    done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, "DYNAMIC_ENTRY_" + status.name))
-                }
+                if (status != GestureStatus.COMPLETED)
+                    RuntimeLog.normal("个人动态", "入口动作结果", status.name)
+                if (interrupted()) throw InterruptedException()
                 roots.remove(page)
                 page.recycle()
-                val returned = createDetail().execute(entryTapDispatched = true)
+                val returned = createDetail().execute(entryTapAttempted = true)
                 if (!returned.returnedToParent || returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
