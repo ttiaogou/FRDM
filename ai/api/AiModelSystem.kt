@@ -3,6 +3,7 @@ package com.freedom.ai.api
 import android.content.Context
 import com.freedom.ai.config.*
 import com.freedom.ai.generation.*
+import com.freedom.runtimelog.RuntimeLog
 
 /** Reply generation is the only AI capability granted to message transactions. */
 fun interface AiReplyGenerator {
@@ -129,18 +130,29 @@ class AiModelSystem internal constructor(
         for (attempt in 1..2) {
             if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt - 1)
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.NATIVE_TEXT
+            fun failure(code: AiError, detail: String? = null) {
+                val fact = "attempt=$attempt; mode=$mode; code=$code" + (detail?.let { "; $it" } ?: "")
+                if (code == AiError.CANCELLED || code == AiError.SAFETY_BLOCKED)
+                    RuntimeLog.normal("AI", "请求结果", fact)
+                else RuntimeLog.fault("AI", "请求结果", fact)
+            }
             val payload = payloadFor(mode)
             val response = try {
                 transport.call(snapshot, payload)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                failure(AiError.CANCELLED, "TRANSPORT_INTERRUPTED")
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             } catch (_: Exception) {
                 WireResult.Error(AiError.TRANSPORT)
             }
-            if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
+            if (!active()) {
+                failure(AiError.CANCELLED, "AFTER_TRANSPORT")
+                return AiResult.Failure(AiError.CANCELLED, attempt)
+            }
             when (response) {
                 is WireResult.Error -> {
+                    failure(response.code, response.detail)
                     if (response.code in setOf(
                             AiError.CANCELLED, AiError.SAFETY_BLOCKED, AiError.INVALID_CONTEXT,
                             AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED
@@ -152,12 +164,13 @@ class AiModelSystem internal constructor(
                     when (val parsed = AiProtocol.parseReply(response.text, mode)) {
                         is ParsedReply.Reply -> {
                             if (AiProtocol.blockedDraft(parsed.draft)) {
+                                failure(AiError.SAFETY_BLOCKED, "REMOTE_DRAFT")
                                 return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
                             }
                             return AiResult.Decision(parsed.draft, attempt)
                         }
                         ParsedReply.NoReply -> return AiResult.NoReply(attempt)
-                        ParsedReply.Invalid -> Unit
+                        is ParsedReply.Invalid -> failure(AiError.INVALID_PROTOCOL, parsed.reason)
                     }
                 }
             }

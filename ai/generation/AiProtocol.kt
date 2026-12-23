@@ -11,7 +11,7 @@ internal enum class AiAction { REPLY, WAIT, DO_NOT_REPLY }
 internal sealed interface ParsedReply {
     class Reply(val draft: String) : ParsedReply
     data object NoReply : ParsedReply
-    data object Invalid : ParsedReply
+    class Invalid(val reason: String) : ParsedReply
 }
 
 internal object AiProtocol {
@@ -192,33 +192,34 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
         if (mode == Mode.NATIVE_TEXT) {
             val draft = raw.trim()
             if (draft == NO_REPLY_MARKER) return ParsedReply.NoReply
-            if (NO_REPLY_MARKER in draft || safeText(draft) == null) return ParsedReply.Invalid
+            if (NO_REPLY_MARKER in draft) return ParsedReply.Invalid("MIXED_NO_REPLY_MARKER")
+            if (safeText(draft) == null) return ParsedReply.Invalid("INVALID_NATIVE_TEXT")
             return ParsedReply.Reply(draft)
         }
         val values = try {
             readObject(normalize(raw))
         } catch (_: Exception) {
-            return ParsedReply.Invalid
+            return ParsedReply.Invalid("JSON_SYNTAX")
         }
         val strict = setOf("action", "reason", "draft")
         if (values.keys != strict && values.keys != strict + "reasonDetail")
-            return ParsedReply.Invalid
-        val actionValue = values["action"] ?: return ParsedReply.Invalid
+            return ParsedReply.Invalid("JSON_FIELDS")
+        val actionValue = values["action"] ?: return ParsedReply.Invalid("MISSING_ACTION")
         val action = AiAction.entries.firstOrNull { it.name == actionValue }
-            ?: return ParsedReply.Invalid
+            ?: return ParsedReply.Invalid("UNKNOWN_ACTION")
         val reason = values["reason"]
-            ?: return ParsedReply.Invalid
-        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return ParsedReply.Invalid
+            ?: return ParsedReply.Invalid("MISSING_REASON")
+        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return ParsedReply.Invalid("INVALID_REASON")
         val detail = values["reasonDetail"]
         if ("reasonDetail" in values && (detail.isNullOrBlank() || detail.length > 1000))
-            return ParsedReply.Invalid
+            return ParsedReply.Invalid("INVALID_REASON_DETAIL")
         val draft = values["draft"]
         if (action == AiAction.REPLY) {
-            if (draft.isNullOrBlank()) return ParsedReply.Invalid
-            if (draft.length > 2000) return ParsedReply.Invalid
+            if (draft.isNullOrBlank()) return ParsedReply.Invalid("EMPTY_DRAFT")
+            if (draft.length > 2000) return ParsedReply.Invalid("DRAFT_TOO_LONG")
             if (draft != draft.trim() || draft.any { Character.isISOControl(it) && it != '\n' && it != '\t' })
-                return ParsedReply.Invalid
-        } else if (draft != null) return ParsedReply.Invalid
+                return ParsedReply.Invalid("INVALID_DRAFT_FORMAT")
+        } else if (draft != null) return ParsedReply.Invalid("NON_REPLY_WITH_DRAFT")
         return if (action == AiAction.REPLY) ParsedReply.Reply(checkNotNull(draft)) else ParsedReply.NoReply
     }
 
