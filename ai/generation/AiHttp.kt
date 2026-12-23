@@ -38,10 +38,8 @@ internal class AiHttp(
         if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
         val connection = try {
             openConnection(URL(model.endpoint()))
-        } catch (
-            _: Exception
-        ) {
-            return WireResult.Error(AiError.TRANSPORT)
+        } catch (error: Exception) {
+            return WireResult.Error(AiError.TRANSPORT, "stage=OPEN_CONNECTION; exception=${error.javaClass.simpleName}")
         }
         try {
             connection.requestMethod = "POST"
@@ -69,11 +67,12 @@ internal class AiHttp(
             val body = connection.inputStream.use { readBounded(it, model.timeoutMillis) }
                 ?: return WireResult.Error(if (!Thread.currentThread().isInterrupted) AiError.RESPONSE_TOO_LARGE else AiError.CANCELLED)
             return if (!Thread.currentThread().isInterrupted) decode(model, body) else WireResult.Error(AiError.CANCELLED)
-        } catch (_: SocketTimeoutException) {
-            return WireResult.Error(AiError.TIMEOUT)
-        } catch (_: Exception) {
+        } catch (error: SocketTimeoutException) {
+            return WireResult.Error(AiError.TIMEOUT, "exception=${error.javaClass.simpleName}")
+        } catch (error: Exception) {
             val interrupted = Thread.currentThread().isInterrupted
-            return WireResult.Error(if (interrupted) AiError.CANCELLED else AiError.TRANSPORT)
+            return WireResult.Error(if (interrupted) AiError.CANCELLED else AiError.TRANSPORT,
+                "exception=${error.javaClass.simpleName}")
         } finally {
             connection.disconnect()
         }

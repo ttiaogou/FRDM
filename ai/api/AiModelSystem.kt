@@ -143,14 +143,16 @@ class AiModelSystem internal constructor(
                 Thread.currentThread().interrupt()
                 failure(AiError.CANCELLED, "TRANSPORT_INTERRUPTED")
                 return AiResult.Failure(AiError.CANCELLED, attempt)
-            } catch (_: Exception) {
-                WireResult.Error(AiError.TRANSPORT)
+            } catch (error: Exception) {
+                WireResult.Error(AiError.TRANSPORT, "exception=${error.javaClass.simpleName}")
             }
             if (!active()) {
+                if (response is WireResult.Error && response.code != AiError.CANCELLED)
+                    failure(response.code, response.detail)
                 failure(AiError.CANCELLED, "AFTER_TRANSPORT")
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             }
-            when (response) {
+            val remoteError = when (response) {
                 is WireResult.Error -> {
                     failure(response.code, response.detail)
                     if (response.code in setOf(
@@ -159,6 +161,7 @@ class AiModelSystem internal constructor(
                         )
                     )
                         return AiResult.Failure(response.code, attempt)
+                    response.code
                 }
                 is WireResult.Body -> {
                     when (val parsed = AiProtocol.parseReply(response.text, mode)) {
@@ -170,7 +173,10 @@ class AiModelSystem internal constructor(
                             return AiResult.Decision(parsed.draft, attempt)
                         }
                         ParsedReply.NoReply -> return AiResult.NoReply(attempt)
-                        is ParsedReply.Invalid -> failure(AiError.INVALID_PROTOCOL, parsed.reason)
+                        is ParsedReply.Invalid -> {
+                            failure(AiError.INVALID_PROTOCOL, parsed.reason)
+                            AiError.INVALID_PROTOCOL
+                        }
                     }
                 }
             }
@@ -180,8 +186,8 @@ class AiModelSystem internal constructor(
                     .map(String::trim).filter(String::isNotEmpty)
                 val selected = candidates.indices.randomOrNull()
                 if (selected == null) {
-                    RuntimeLog.normal("AI", "本地兜底选择", "candidateCount=0; selected=none")
-                    return AiResult.NoReply(attempt)
+                    RuntimeLog.fault("AI", "本地兜底选择", "candidateCount=0; selected=none; outcome=NO_CANDIDATE")
+                    return AiResult.Failure(remoteError, attempt)
                 }
                 val fallback = candidates[selected]
                 val fact = "candidateCount=${candidates.size}; selected=${selected + 1}; " +
@@ -197,6 +203,7 @@ class AiModelSystem internal constructor(
                 delay(2500L)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                failure(AiError.CANCELLED, "RETRY_DELAY_INTERRUPTED")
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             }
         }
