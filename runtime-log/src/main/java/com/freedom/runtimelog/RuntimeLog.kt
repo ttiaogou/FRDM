@@ -57,6 +57,16 @@ object RuntimeLog {
     fun fault(source: String, action: String, result: String) =
         isolate { record(source, action, result, true) }
 
+    /**
+     * Persist one already-detached native callback fact per invocation.
+     * The caller owns authorization and must extract event attributes before returning
+     * from onAccessibilityEvent; this layer never retains an AccessibilityEvent.
+     * Native-event logging is not coupled to the coalesced node-snapshot collector.
+     */
+    fun nativeEvent(result: String) = isolate {
+        record("原生事件", "callback", result, false)
+    }
+
     /** The producer must not modify the encoded bytes after submission. */
     fun image(source: String, action: String, result: String, fault: Boolean,
               bytes: ByteArray, length: Int) = isolate {
