@@ -253,8 +253,7 @@ internal class PersonalDynamicTransaction(
             }
             return true
         }
-        val region = window
-        val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll")
+        val status = gestureTool.swipeUp(service, page, operationRegion, "personal-dynamic-list-scroll")
         if (status == GestureStatus.COMPLETED) {
             return true
         }
