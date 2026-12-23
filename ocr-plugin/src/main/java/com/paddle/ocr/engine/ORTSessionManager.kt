@@ -34,7 +34,7 @@ class ORTSessionManager(
     private var activeRequest: RequestScope? = null
 
     private fun trace(requestId: String, stage: String, detail: String = "") {
-        runCatching { Log.i("FreedomOcrEngine", "OCR_NATIVE_STAGE requestId=$requestId;stage=$stage;elapsedMs=${SystemClock.elapsedRealtime()};$detail") }
+        runCatching { Log.i("FreedomOcrEngine", "OCR_NATIVE_STAGE requestId=$requestId;stage=$stage;elapsedMs=${SystemClock.elapsedRealtime()};uptimeMs=${SystemClock.uptimeMillis()};$detail") }
     }
 
     private inline fun <T> traced(requestId: String, stage: String, block: () -> T): T {
@@ -61,6 +61,7 @@ class ORTSessionManager(
         val dueAt = initial.softDeadlineAtMs
         try {
             deadline.setTerminationHandler {
+                runCatching { trace(requestId, "TERMINATION_CLAIMED", deadline.traceFacts()) }
                 runCatching { traced(requestId, "TERMINATE") { options.setTerminate(true) } }.onFailure { failure ->
                     runCatching { Log.e("FreedomOcrEngine", "OCR termination signal failed;requestId=$requestId", failure) }
                 }
@@ -303,7 +304,7 @@ class ORTSessionManager(
         check(scope.deadline.recordCompletedProgress(progressSequence, modelName)) {
             "Completed OCR progress sequence was not monotonic"
         }
-        trace(scope.requestId, "PROGRESS", "model=$modelName;sequence=$progressSequence")
+        runCatching { trace(scope.requestId, "PROGRESS", "model=$modelName;${scope.deadline.traceFacts()}") }
         return output
     }
 

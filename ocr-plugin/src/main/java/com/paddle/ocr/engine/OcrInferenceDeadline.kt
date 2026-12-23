@@ -251,6 +251,15 @@ internal class OcrInferenceDeadline(
             nowMs() >= hardDeadline
         }
 
+    // Diagnostic read only: unlike snapshot(), this must not freeze or advance the deadline.
+    @Synchronized
+    fun traceFacts(): String {
+        val now = nowMs()
+        val soft = frozenSoftDeadlineAtMs ?: softDeadlineAtMs
+        val hard = saturatedAdd(soft, exitGraceMs)
+        return "status=$status;lastProgressMs=$lastProgressAtMs;sequence=$lastProgressSequence;softMs=$soft;hardMs=$hard;actualMs=$now;softDeltaMs=${now - soft};hardDeltaMs=${now - hard};terminationClaimed=$terminationClaimed;retired=$retired"
+    }
+
     @Synchronized
     fun snapshot(): Snapshot {
         if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()

@@ -272,11 +272,17 @@ class OcrPluginService : Service() {
                 // The synchronous engine call has returned (including its RunOptions cleanup).
                 // Keep engineLock and the hard watchdog until the unhealthy engine is retired.
                 retireAfterHardExit = null
+                runCatching { Log.i(LOG_TAG, "OCR_RECOVERY_FACT requestId=$requestId;stage=NATIVE_TIMEOUT_RETURN;elapsedMs=${SystemClock.elapsedRealtime()};uptimeMs=${SystemClock.uptimeMillis()};${inferenceDeadline.traceFacts()}") }
                 val released = retireTimedOutAcquisition(acquisition, "INFERENCE_TIMEOUT")
+                runCatching { Log.i(LOG_TAG, "OCR_RECOVERY_FACT requestId=$requestId;stage=ENGINE_RETIRE_RETURN;released=$released;elapsedMs=${SystemClock.elapsedRealtime()};uptimeMs=${SystemClock.uptimeMillis()}") }
                 if (released) retireAfterHardExit = { true } else recovery.escalateReleaseFailure()
                 throw timeout
             } finally {
-                finishRecovery(recovery, hardWatchdog, retireAfterHardExit)
+                try {
+                    finishRecovery(recovery, hardWatchdog, retireAfterHardExit)
+                } finally {
+                    runCatching { Log.i(LOG_TAG, "OCR_RECOVERY_FACT requestId=$requestId;stage=RECOVERY_FINISH;reason=${recovery.failureReason()};elapsedMs=${SystemClock.elapsedRealtime()};uptimeMs=${SystemClock.uptimeMillis()};${inferenceDeadline.traceFacts()}") }
+                }
             }
         }
     }
@@ -343,6 +349,9 @@ class OcrPluginService : Service() {
             OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS else OcrEngineRecoveryGuard.HARD_EXIT_BUDGET_MS
         val dueAt = inferenceDeadline?.hardDeadlineAtMs() ?: (startedAt + budgetMs)
         val recovery = OcrEngineRecoveryGuard(ENGINE_FAILURE, startedAt, SystemClock::elapsedRealtime, { reason ->
+            runCatching {
+                Log.i(LOG_TAG, "OCR_RECOVERY_FACT requestId=$requestId;phase=$phase;stage=ESCALATED;reason=$reason;elapsedMs=${SystemClock.elapsedRealtime()};uptimeMs=${SystemClock.uptimeMillis()};initialDueMs=$dueAt;${inferenceDeadline?.traceFacts().orEmpty()}")
+            }
             reportEngineFailure(requestId, reason, phase)
         }, phase, inferenceDeadline, onQuarantined = { fault ->
             scheduleQuarantinedProcessExit(requestId, fault)
