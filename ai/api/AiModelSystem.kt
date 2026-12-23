@@ -14,6 +14,7 @@ interface AiConfiguration {
     fun settings(): AiSettings
     fun saveModel(model: ModelSettings, keyChange: KeyChange = KeyChange.Keep): AiSettings
     fun savePersonalization(value: Personalization): AiSettings
+    fun saveFallbackReply(value: String): AiSettings
 }
 
 /** Independent AI boundary. Configuration calls and generation run on the caller's worker. */
@@ -55,7 +56,7 @@ class AiModelSystem internal constructor(
                                 }.trim()
                     }
                     StoredSettings(
-                        next, key, previous.personalization
+                        next, key, previous.personalization, previous.fallbackReply
                     )
                 }.publicSettings()
         }
@@ -65,9 +66,16 @@ class AiModelSystem internal constructor(
             repository
                 .update { previous ->
                     StoredSettings(
-                        previous.model, previous.key, value
+                        previous.model, previous.key, value, previous.fallbackReply
                     )
                 }.publicSettings()
+        }
+
+    override fun saveFallbackReply(value: String): AiSettings =
+        synchronized(lock) {
+            repository.update { previous ->
+                StoredSettings(previous.model, previous.key, previous.personalization, value)
+            }.publicSettings()
         }
 
     private fun ready(value: StoredSettings) =

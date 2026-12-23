@@ -201,7 +201,8 @@ sealed interface KeyChange {
 class AiSettings(
     val model: ModelSettings,
     val keyLength: Int,
-    val personalization: Personalization
+    val personalization: Personalization,
+    val fallbackReply: String = ""
 )
 
 enum class AiRole { USER, ASSISTANT }

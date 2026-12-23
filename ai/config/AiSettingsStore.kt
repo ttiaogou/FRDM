@@ -17,9 +17,10 @@ import javax.crypto.spec.GCMParameterSpec
 internal class StoredSettings(
     val model: ModelSettings = ModelSettings(),
     val key: String = "",
-    val personalization: Personalization = Personalization()
+    val personalization: Personalization = Personalization(),
+    val fallbackReply: String = ""
 ) {
-    fun publicSettings() = AiSettings(model, key.length, personalization)
+    fun publicSettings() = AiSettings(model, key.length, personalization, fallbackReply)
 }
 
 /** Decode authenticated settings; legacy explicitly disabled keys must be re-entered. */
@@ -51,7 +52,8 @@ internal fun decodeStoredSettings(j: JSONObject): StoredSettings {
                 else -> id
             }
         }, PersonalizationMode.valueOf(j.optString("personalizationMode", "PRESET")),
-            j.optString("customDescription", ""))
+            j.optString("customDescription", "")),
+        j.optString("fallbackReply", "")
     )
 }
 
@@ -128,6 +130,7 @@ internal class AiSettingsStore(
             .put("styles", JSONArray(value.personalization.ids))
             .put("personalizationMode", value.personalization.mode.name)
             .put("customDescription", value.personalization.customDescription)
+            .put("fallbackReply", value.fallbackReply)
             .toString()
             .toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -158,7 +161,8 @@ internal class AiSettingsStore(
                 actual.key == value.key &&
                 actual.personalization.ids == value.personalization.ids &&
                 actual.personalization.mode == value.personalization.mode &&
-                actual.personalization.customDescription == value.personalization.customDescription
+                actual.personalization.customDescription == value.personalization.customDescription &&
+                actual.fallbackReply == value.fallbackReply
         ) { "CONFIG_VERIFY_FAILED" }
         return actual
     }
