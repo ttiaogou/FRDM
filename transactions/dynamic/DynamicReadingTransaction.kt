@@ -165,20 +165,29 @@ internal class DynamicReadingTransaction(
         parentMatches: (AccessibilityNodeInfo) -> Boolean,
         readingFailure: String? = null
     ): Result {
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val status = gestureTool.tap(service, page, close)
-        if (status == GestureStatus.COMPLETED)
-            RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
-
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val current = service.rootInActiveWindow
+        val readingStatus = if (readingFailure == null) Status.COMPLETED else Status.FAILED
         val confirmed = try {
-            current != null && current.packageName?.toString() == MOMO && parentMatches(current)
-        } finally { current?.recycle() }
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val status = gestureTool.tap(service, page, close)
+            if (status == GestureStatus.COMPLETED)
+                RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val current = service.rootInActiveWindow
+            try {
+                current != null && current.packageName?.toString() == MOMO && parentMatches(current)
+            } finally { current?.recycle() }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
+            return Result(readingStatus, false, readingFailure ?: "INTERRUPTED")
+        }
+        if (Thread.currentThread().isInterrupted) {
+            RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
+            return Result(readingStatus, confirmed, readingFailure ?: "INTERRUPTED")
+        }
         val reason = readingFailure ?: if (!confirmed) "DETAIL_PARENT_UNCONFIRMED" else null
         if (!confirmed) RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
-        return Result(if (readingFailure == null) Status.COMPLETED else Status.FAILED, confirmed, reason)
+        return Result(readingStatus, confirmed, reason)
     }
 
     private fun finishReadingFailure(
@@ -188,7 +197,7 @@ internal class DynamicReadingTransaction(
         parentMatches: (AccessibilityNodeInfo) -> Boolean
     ): Result {
         RuntimeLog.fault("动态详情", "事务结果", reason)
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        if (Thread.currentThread().isInterrupted) return Result(Status.FAILED, false, reason)
         if (page == null || page.packageName?.toString() != MOMO)
             return Result(Status.FAILED, false, reason)
         if (parentMatches(page)) return Result(Status.FAILED, true, reason)
@@ -211,7 +220,7 @@ internal class DynamicReadingTransaction(
             if (!entryTapAttempted) {
                 val entry = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
                 try {
-                    if (entry.packageName?.toString() != MOMO) return detailScopeLeft(false)
+                    if (entry.packageName?.toString() != MOMO) return detailScopeLeft(Status.CANCELLED, false)
                     val targets = dynamicEntryRegions(entry, random)
                     if (targets == null) {
                         RuntimeLog.normal("动态详情", "事务结果", "ENTRY_TARGET_UNAVAILABLE")
@@ -225,14 +234,19 @@ internal class DynamicReadingTransaction(
                 } finally { entry.recycle() }
             }
             while (!Thread.currentThread().isInterrupted) {
-                val page = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
+                val returnOnly = facts != null && (completed >= planned || clock() >= deadline)
+                val page = service.rootInActiveWindow ?: run {
+                    if (!returnOnly) return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
+                    RuntimeLog.fault("动态详情", "返回结果", "ROOT_UNAVAILABLE")
+                    return Result(Status.COMPLETED, false, "ROOT_UNAVAILABLE")
+                }
                 var released = false
                 fun release() { if (!released) { page.recycle(); released = true } }
                 try {
                     if (page.packageName?.toString() != MOMO) return detailScopeLeft(false)
                     val returnOnly = facts != null && (completed >= planned || clock() >= deadline)
                     if (returnOnly && entered == ReadingKind.ORDINARY) {
-                        if (parentMatches(page)) return detailScopeLeft(true)
+                        if (parentMatches(page)) return detailScopeLeft(Status.COMPLETED, true)
                         if (departed(page)) return detailScopeLeft(false)
                     }
                     if (entered == null && parentMatches(page))
@@ -306,7 +320,7 @@ internal class DynamicReadingTransaction(
                         if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (!returnOnly && entered == ReadingKind.ORDINARY) {
-                            if (parentMatches(page)) return detailScopeLeft(true)
+                            if (parentMatches(page)) return detailScopeLeft(Status.COMPLETED, true)
                             if (departed(page)) return detailScopeLeft(false)
                         }
                         val close = surface.close
@@ -339,7 +353,7 @@ internal class DynamicReadingTransaction(
     }
 }
 
-private fun detailScopeLeft(returned: Boolean): Result {
+private fun detailScopeLeft(status: Status, returned: Boolean): Result {
     RuntimeLog.normal("动态详情", "事务结果", "DYNAMIC_SCOPE_LEFT")
-    return Result(Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
+    return Result(status, returned, "DYNAMIC_SCOPE_LEFT")
 }
