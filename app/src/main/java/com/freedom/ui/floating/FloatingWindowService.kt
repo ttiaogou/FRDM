@@ -44,6 +44,7 @@ class FloatingWindowService : Service() {
     private var image: ImageView? = null
     private var params: WindowManager.LayoutParams? = null
     private var capsule: View? = null
+    private var captureNotice: View? = null
     private val clicks = FloatingClickPair()
     private var wakeOnly = false
     private var animation: ValueAnimator? = null
@@ -255,11 +256,12 @@ class FloatingWindowService : Service() {
                         } else if (FreedomAccessibilityService.startWechatCapture()) {
                             view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                             dock(true)
-                            "微信研究采集已启动"
+                            showCaptureNotice()
+                            null
                         } else {
                             "无法启动微信研究采集：请确认采集功能已开放、无障碍已连接、陌陌业务已停止且当前为微信"
                         }
-                        Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show()
+                        if (feedback != null) Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show()
                     } else {
                         view.performClick()
                     }
@@ -271,6 +273,38 @@ class FloatingWindowService : Service() {
             }
         }
         return true
+    }
+
+    private fun showCaptureNotice() {
+        captureNotice?.let(::removeWindow)
+        captureNotice = null
+        val notice = android.widget.TextView(this).apply {
+            text = "正在采集"
+            textSize = 16f
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xE6333333.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        val layout = windowParams(dp(144), dp(48), 0, 0).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(80)
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        try {
+            windows.addView(notice, layout)
+            captureNotice = notice
+            main.postDelayed({
+                if (captureNotice === notice) {
+                    captureNotice = null
+                    removeWindow(notice)
+                }
+            }, 3_000L)
+        } catch (e: RuntimeException) {
+            Toast.makeText(this, "正在采集", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun applyPosition(
@@ -355,6 +389,8 @@ class FloatingWindowService : Service() {
     override fun onDestroy() {
         if (active === this) active = null
         main.removeCallbacksAndMessages(null)
+        captureNotice?.let(::removeWindow)
+        captureNotice = null
         animation?.cancel()
         animation = null
         clicks.reset()
