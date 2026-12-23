@@ -26,6 +26,7 @@ import com.freedom.gesture.api.GestureApi
 class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         const val DEFAULT_TARGET = "com.immomo.momo"
+        private const val WECHAT_OBSERVATION_PACKAGE = "com.tencent.mm"
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
@@ -202,14 +203,16 @@ class FreedomAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         val eventPackage = event.packageName?.toString()
         // Event metadata only filters unrelated content; the active root remains authoritative.
-        if (!windowChanged && eventPackage != null && eventPackage != targetPackage) return
+        if (!windowChanged && eventPackage != null && eventPackage != targetPackage &&
+            eventPackage != WECHAT_OBSERVATION_PACKAGE) return
         val root = rootInActiveWindow
-        val belongsToTarget = try {
-            root?.packageName?.toString() == targetPackage
+        val activePackage = try {
+            root?.packageName?.toString()
         } finally {
             @Suppress("DEPRECATION")
             root?.recycle()
         }
+        val belongsToTarget = activePackage == targetPackage
         val changed = targetWindow != belongsToTarget
         synchronized(nativeChange) {
             if (!connected) return
@@ -222,7 +225,9 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
         }
         if (changed || windowChanged) onRunFactsChanged?.invoke()
-        if (belongsToTarget) RuntimeLog.snapshot(this, targetPackage, event, received)
+        if (activePackage != null && (belongsToTarget || activePackage == WECHAT_OBSERVATION_PACKAGE)) {
+            RuntimeLog.snapshot(this, activePackage, event, received)
+        }
     }
 
     override fun onInterrupt() {
