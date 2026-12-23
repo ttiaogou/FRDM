@@ -127,14 +127,14 @@ internal class DynamicReadingTransaction(
 
     private fun returnToParent(
         page: AccessibilityNodeInfo,
-        close: Rect,
+        close: Rect?,
         parentMatches: (AccessibilityNodeInfo) -> Boolean,
         readingFailure: String? = null
     ): Result {
         val readingStatus = if (readingFailure == null) Status.COMPLETED else Status.FAILED
         val confirmed = try {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val status = gestureTool.tap(service, page, close)
+            val status = if (close == null) gestureTool.edgeBack(service, page) else gestureTool.tap(service, page, close)
             if (status == GestureStatus.COMPLETED)
                 RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -209,6 +209,8 @@ internal class DynamicReadingTransaction(
                     if (parentMatches(page))
                         return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST",
                             parentConfirmed = true)
+                    if (DynamicReadingPage.isLocationCheckIn(page))
+                        return returnToParent(page, null, parentMatches)
                     if (departed(page)) return detailScopeLeft(Status.CANCELLED, false)
                     val now = clock()
                     val returnOnly = facts != null && (now >= deadline ||
@@ -226,7 +228,7 @@ internal class DynamicReadingTransaction(
                             return executeImageDetail(service, gestureTool, text, clock, random, navigationPause)
                         }
                     }
-                    if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION && facts == null) {
+                    if (surface.kind != ReadingKind.VIDEO && facts == null) {
                         val native = DynamicText.nativeCounts(surface.body, surface.comments)
                         val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
                         val richness = ReadingPolicy.assess(content)
@@ -260,22 +262,21 @@ internal class DynamicReadingTransaction(
                     val actualNow = clock()
                     val remaining = minOf(interval - (actualNow - since), deadline - actualNow)
                     val readingEnded = actualNow >= deadline || (completed < planned && surface.viewport == null)
-                    if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION && !readingEnded && remaining > 0L) {
+                    if (surface.kind != ReadingKind.VIDEO && !readingEnded && remaining > 0L) {
                         RuntimeLog.normal("动态详情", "阅读停留", "kind=$entered; completed=$completed; planned=$planned; elapsedMs=${actualNow - started}; remainingMs=$remaining")
                         release()
                         navigationPause(remaining)
                         continue
                     }
-                    if (surface.kind == ReadingKind.VIDEO || surface.kind == ReadingKind.LOCATION || surface.bottom || completed >= planned || readingEnded) {
+                    if (surface.kind == ReadingKind.VIDEO || surface.bottom || completed >= planned || readingEnded) {
                         val reason = when {
-                            surface.kind == ReadingKind.LOCATION -> "LOCATION_SKIP"
                             surface.kind == ReadingKind.VIDEO -> "VIDEO"
                             actualNow >= deadline -> "BUDGET_ENDED"
                             surface.bottom -> "BOTTOM"
                             completed >= planned -> "PLAN_COMPLETED"
                             else -> "VIEWPORT_UNAVAILABLE"
                         }
-                        if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION)
+                        if (surface.kind != ReadingKind.VIDEO)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (Thread.currentThread().isInterrupted) {
                             RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")

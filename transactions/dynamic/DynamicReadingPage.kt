@@ -19,7 +19,7 @@ import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 
-internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO, LOCATION }
+internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO }
 
 internal data class ReadingSurface(
     val kind: ReadingKind,
@@ -39,6 +39,22 @@ private fun AccessibilityNodeInfo.returnBounds() = bounds.takeIf { isVisibleToUs
 internal object DynamicReadingPage {
     private val digits = Regex("""^\d+$""")
 
+    fun isLocationCheckIn(root: AccessibilityNodeInfo): Boolean {
+        val w = activeBounds(root) ?: return false
+        val nodes = ReadingNodes(root, w)
+        return with(nodes) {
+            try {
+                root.walk { !it.kind("RecyclerView") }.any { node ->
+                    node.kind("ViewGroup") && childOrNull(node, 1)?.let {
+                        it.kind("TextView") && it.text?.toString() == "地点打卡" && it.isVisibleToUser
+                    } == true
+                }
+            } catch (_: NodeUnavailable) {
+                false
+            } finally { release() }
+        }
+    }
+
     @Suppress("DEPRECATION")
     fun read(root: AccessibilityNodeInfo, entered: ReadingKind? = null, facts: Boolean = true, returnOnly: Boolean = false): ReadingSurface? {
         val w = activeBounds(root) ?: return null
@@ -47,19 +63,6 @@ internal object DynamicReadingPage {
         try {
             // A selected feed is not a detail. Find only the required page anchors.
             if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
-
-            if (entered == null || entered == ReadingKind.LOCATION) {
-                val toolbar = root.walk { !it.kind("RecyclerView") }.firstOrNull { node ->
-                    node.kind("ViewGroup") && childOrNull(node, 1)?.let {
-                        it.kind("TextView") && it.text?.toString() == "地点打卡" && it.isVisibleToUser
-                    } == true
-                }
-                if (toolbar != null) {
-                    val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.returnBounds()
-                    return ReadingSurface(ReadingKind.LOCATION, close, null)
-                }
-                if (entered == ReadingKind.LOCATION) return null
-            }
 
             val media = if (entered == null) named("lua_global_media_view", "RelativeLayout") else null
             if (entered == ReadingKind.VIDEO || (media != null && media.children().any { it.kind("View") } &&
