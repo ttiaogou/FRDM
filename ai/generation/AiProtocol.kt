@@ -84,14 +84,14 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
             email.containsMatchIn(normalized)
     }
 
-    /** Validate only transport format and size. The caller supplies the already
+    /** Validate only text format. The caller supplies the already
      * admitted body; do not classify symbols, strip text or judge recognition. */
     fun safeText(text: String): String? =
         text.takeIf {
-            it.isNotBlank() && it.length <= 2000 &&
+            it.isNotBlank() &&
                 it.codePoints().noneMatch { cp ->
                     cp in 0xD800..0xDFFF ||
-                        Character.isISOControl(cp) && cp != 10 && cp != 9
+                        Character.isISOControl(cp) && cp != 10 && cp != 13 && cp != 9
                 }
         }
 
@@ -102,7 +102,7 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
                 .put("type", "string")
                 .put("enum", JSONArray(listOf("REPLY", "DO_NOT_REPLY", "WAIT")))
         )
-        properties.put("draft", JSONObject().put("type", JSONArray(listOf("string", "null"))).put("maxLength", 2000))
+        properties.put("draft", JSONObject().put("type", JSONArray(listOf("string", "null"))))
         return JSONObject()
             .put("type", "object")
             .put("additionalProperties", false)
@@ -158,11 +158,11 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
                 .put("stream", false)
             if (model.provider == AiProvider.DEEPSEEK) {
                 payload
-                    .put("max_tokens", 256)
+                    .put("max_tokens", 1024)
                     .put("thinking", JSONObject().put("type", "disabled"))
                 if (strict) payload.put("response_format", JSONObject().put("type", "json_object"))
             } else {
-                payload.put("max_completion_tokens", 256)
+                payload.put("max_completion_tokens", 1024)
                 if (strict) payload.put(
                     "response_format",
                     JSONObject()
@@ -198,11 +198,9 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
         val draft = values["draft"]
         if (action == AiAction.REPLY) {
             if (draft.isNullOrBlank()) return ParsedReply.Invalid("EMPTY_DRAFT")
-            if (draft.length > 2000) return ParsedReply.Invalid("DRAFT_TOO_LONG")
-            if (draft != draft.trim() || draft.any { Character.isISOControl(it) && it != '\n' && it != '\t' })
-                return ParsedReply.Invalid("INVALID_DRAFT_FORMAT")
+            if (safeText(draft) == null) return ParsedReply.Invalid("INVALID_DRAFT_FORMAT")
         } else if (draft != null) return ParsedReply.Invalid("NON_REPLY_WITH_DRAFT")
-        return if (action == AiAction.REPLY) ParsedReply.Reply(checkNotNull(draft)) else ParsedReply.NoReply
+        return if (action == AiAction.REPLY) ParsedReply.Reply(checkNotNull(draft).trim()) else ParsedReply.NoReply
     }
 
     // Compatibility: an explicitly fenced object or the first complete prefixed object.
