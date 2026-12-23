@@ -263,6 +263,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
         if (changed || windowChanged) onRunFactsChanged?.invoke()
         var snapshotEventId: String? = null
+        var wechatListBounds: android.graphics.Rect? = null
         // Window transitions and missing package facts are evidence, not content authorization.
         if (captureSessionId != null && captureSessionId == wechatCaptureSessionId && (windowChanged ||
                 eventPackage == WECHAT_OBSERVATION_PACKAGE ||
@@ -335,7 +336,19 @@ class FreedomAccessibilityService : AccessibilityService() {
                 }
                 facts.put("factsCaptureFinishedElapsedRealtime", android.os.SystemClock.elapsedRealtime())
                 RuntimeLog.nativeEvent(facts.toString())
-                if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
+                if (activePackage == WECHAT_OBSERVATION_PACKAGE) {
+                    snapshotEventId = eventId
+                    val node = facts.optJSONObject("source")?.optJSONObject("node")
+                    if (node?.optString("className") == "androidx.recyclerview.widget.RecyclerView" &&
+                        node.optString("viewIdResourceName") == "com.tencent.mm:id/bp0" &&
+                        node.optInt("windowId", -1) == activeRootWindowId) {
+                        val rect = node.optJSONArray("boundsInScreen")
+                        if (rect != null && rect.length() == 4) {
+                            wechatListBounds = android.graphics.Rect(rect.getInt(0), rect.getInt(1),
+                                rect.getInt(2), rect.getInt(3)).takeUnless { it.isEmpty }
+                        }
+                    }
+                }
             } catch (failure: Exception) {
                 RuntimeLog.nativeEvent(org.json.JSONObject().put("captureSessionId", captureSessionId)
                     .put("eventSequence", researchEventSequence).put("errorType", failure.javaClass.name).toString())
@@ -348,7 +361,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
                         event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
                         event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
-                    wechatScreenshot?.capture(captureSessionId, snapshotEventId, activeRootWindowId, received) {
+                    wechatScreenshot?.capture(captureSessionId, snapshotEventId, activeRootWindowId, received, wechatListBounds) {
                         wechatCaptureSessionId == captureSessionId
                     }
                 }

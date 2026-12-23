@@ -29,7 +29,7 @@ class WechatScreenshot(private val service: AccessibilityService) {
         } finally { root.recycle() }
     }
 
-    fun capture(sessionId: String, eventId: String, windowId: Int, received: Long, active: () -> Boolean) {
+    fun capture(sessionId: String, eventId: String, windowId: Int, received: Long, listBounds: Rect?, active: () -> Boolean) {
         val facts = JSONObject().put("captureSessionId", sessionId).put("eventId", eventId)
             .put("windowId", windowId).put("receivedElapsedRealtime", received)
         fun report(status: String) {
@@ -91,6 +91,7 @@ class WechatScreenshot(private val service: AccessibilityService) {
                                                     .put("status", "CAPTURED")
                                                 RuntimeLog.image("微信截图", "原生采集", facts.toString(), false,
                                                     encoded, encoded.size)
+                                                WechatListOcr.recognize(service, crop, region, listBounds, sessionId, eventId, active)
                                             } else report("ENCODE_OR_WINDOW_INVALID")
                                         } finally { if (crop !== software) crop.recycle() }
                                     }
