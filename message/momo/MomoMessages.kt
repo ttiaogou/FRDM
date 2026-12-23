@@ -239,19 +239,30 @@ object MomoMessages {
     ): List<MessageRow> {
         val rows = ArrayList<MessageRow>()
         var previous: Rect? = null
+        var pendingTime: String? = null
         for ((local, position) in ordered) {
             val roots = local.filter { it.id == ROOT }.distinctBy { it.node }
+            val labels = local.filter { it.id == "message_tv_timestamp" && visible(it) }
+            val external = labels.filter { entry -> entry.parents.none { resource(it) == ROOT } }
+            fun labelText(entry: Entry?) = entry?.node?.text?.toString()
+                ?.takeIf { it.isNotBlank() && it.length <= 80 }
             for (rootEntry in roots) {
                 val root = rootEntry.node
                 // The common one-root slot is already scoped by ChatRead.row.
                 val scoped = if (roots.size == 1) local else local.filter { entry ->
                     entry.node == root || entry.parents.lastOrNull { resource(it) == ROOT } == root
                 }
+                val ownLabel = labelText(labels.firstOrNull { it.parents.any { parent -> parent == root } })
+                val precedingLabel = if (roots.size == 1)
+                    labelText(external.lastOrNull { it.node.bounds.top <= root.bounds.top }) else null
                 val parsed = parseRow(root, scoped, previous,
-                    position?.takeIf { roots.size == 1 })
+                    position?.takeIf { roots.size == 1 }, ownLabel ?: precedingLabel ?: pendingTime)
                 rows += parsed
+                pendingTime = null
                 previous = root.bounds
             }
+            pendingTime = if (roots.isEmpty()) labelText(external.lastOrNull()) ?: pendingTime
+                else labelText(external.lastOrNull { it.node.bounds.top > roots.last().node.bounds.top })
         }
         return rows
     }
@@ -260,7 +271,8 @@ object MomoMessages {
         row: AccessibilityNodeInfo,
         entries: List<Entry>,
         previous: Rect?,
-        nativeRowIndex: Int?
+        nativeRowIndex: Int?,
+        timeLabel: String?
     ): MessageRow {
         fun rootPath(e: Entry): List<AccessibilityNodeInfo>? {
             val nearest = e.parents.indexOfLast { resource(it) == ROOT }
@@ -317,7 +329,7 @@ object MomoMessages {
             return MessageRow(
                 row.bounds, bubble, avatar, direction, evidence, kind, status, quality,
                 raw, frozen(tokens), projection, identity, digest(raw.orEmpty()), crop, projectionStatus,
-                structureConfirmed = structureConfirmed
+                structureConfirmed = structureConfirmed, timeLabel = timeLabel
             )
         }
 

@@ -116,7 +116,7 @@ internal object MessageVisualOcr {
                 row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
                 row.directionEvidence, row.kind, row.status, row.quality, row.rawText, row.tokens,
                 row.textProjection, row.visualIdentity, row.contentRevision, row.ocrRegion,
-                row.projectionStatus, p.evidence, row.structureConfirmed
+                row.projectionStatus, p.evidence, row.structureConfirmed, row.timeLabel
             )
         }
         return MessageRow(
@@ -124,7 +124,7 @@ internal object MessageVisualOcr {
             row.directionEvidence, p.kind, if (row.direction == MessageDirection.UNKNOWN) RowStatus.UNKNOWN_DIRECTION else RowStatus.CONFIRMED,
             p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.visualIdentity,
-            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
+            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed, row.timeLabel
         )
     }
 

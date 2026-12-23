@@ -65,7 +65,8 @@ internal fun bindObservation(
                 ContentQuality.UNEXPOSED -> Quality.UNRESOLVED
             },
             row.rawText, row.textProjection, at, null,
-            ProjectionCoverage.valueOf(row.projectionStatus.name), row.projectionConfidence
+            ProjectionCoverage.valueOf(row.projectionStatus.name), row.projectionConfidence,
+            row.timeLabel
         )
     }
 }
