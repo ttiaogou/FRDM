@@ -170,16 +170,15 @@ internal class DynamicReadingTransaction(
         readingFailure: String? = null
     ): Result {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        var after = currentChange()
         val status = gestureTool.tap(service, page, close)
         if (status == GestureStatus.COMPLETED)
             RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
         else
             RuntimeLog.fault("动态详情", "返回动作", "DYNAMIC_RETURN_" + status.name)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val confirmationDeadline = clock() + 800L
         var confirmed = false
         while (!Thread.currentThread().isInterrupted) {
+            val observed = currentChange()
             val current = service.rootInActiveWindow
             try {
                 if (current != null) {
@@ -192,9 +191,7 @@ internal class DynamicReadingTransaction(
                 }
             } finally { current?.recycle() }
             if (status != GestureStatus.COMPLETED) break
-            val remaining = confirmationDeadline - clock()
-            if (remaining <= 0L || !awaitChange(after, remaining)) break
-            after = currentChange()
+            if (!awaitChange(observed, 0L)) break
         }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val reason = readingFailure ?: if (!confirmed) "DETAIL_PARENT_UNCONFIRMED" else null
