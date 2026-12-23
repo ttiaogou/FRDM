@@ -125,7 +125,7 @@ object RuntimeLog {
         }
     }
 
-    fun snapshot(service: android.accessibilityservice.AccessibilityService, targetPackage: String, event: android.view.accessibility.AccessibilityEvent, received: Long) = isolate {
+    fun snapshot(service: android.accessibilityservice.AccessibilityService, targetPackage: String, event: android.view.accessibility.AccessibilityEvent, received: Long, eventId: String? = null) = isolate {
         if (storage == null) return@isolate
         val eventTime = event.eventTime
         val eventType = event.eventType
@@ -139,7 +139,7 @@ object RuntimeLog {
                 val root = service.rootInActiveWindow ?: return@capture null
                 try {
                     if (root.packageName?.toString() != targetPackage) return@capture null
-                    NodeSnapshot.capture(root, eventTime, eventType, eventWindowId, received)
+                    NodeSnapshot.capture(root, eventTime, eventType, eventWindowId, received, eventId)
                 } finally {
                     @Suppress("DEPRECATION")
                     root.recycle()

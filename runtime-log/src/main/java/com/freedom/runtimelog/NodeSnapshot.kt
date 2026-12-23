@@ -15,7 +15,7 @@ internal class NodeSnapshot(
 
     companion object {
         @Suppress("DEPRECATION")
-        fun capture(root: AccessibilityNodeInfo, eventTime: Long, eventType: Int, eventWindowId: Int, received: Long): NodeSnapshot {
+        fun capture(root: AccessibilityNodeInfo, eventTime: Long, eventType: Int, eventWindowId: Int, received: Long, eventId: String? = null): NodeSnapshot {
             val timestamp = System.currentTimeMillis()
             val started = SystemClock.elapsedRealtime()
             val nodes = JSONArray()
@@ -78,7 +78,8 @@ internal class NodeSnapshot(
                 .put("captureMs", finished - started)
                 .put("nodeCount", nodes.length())
                 .put("missingChildren", missing)
-                .put("nodes", nodes))
+                .put("nodes", nodes)
+                .apply { if (eventId != null) put("eventId", eventId) })
         }
     }
 }

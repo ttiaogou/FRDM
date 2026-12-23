@@ -229,6 +229,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 nativeChange.notifyAll()
             }
         }
+        var snapshotEventId: String? = null
         // Window transitions and missing package facts are evidence, not content authorization.
         if (wechatEventCaptureEnabled && (windowChanged ||
                 eventPackage == WECHAT_OBSERVATION_PACKAGE ||
@@ -269,10 +270,11 @@ class FreedomAccessibilityService : AccessibilityService() {
                 facts.put("records", records)
             }
             RuntimeLog.nativeEvent(facts.toString())
+            if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
         }
         if (changed || windowChanged) onRunFactsChanged?.invoke()
         if (activePackage != null && (belongsToTarget || activePackage == WECHAT_OBSERVATION_PACKAGE)) {
-            RuntimeLog.snapshot(this, activePackage, event, received)
+            RuntimeLog.snapshot(this, activePackage, event, received, snapshotEventId)
         }
     }
 
