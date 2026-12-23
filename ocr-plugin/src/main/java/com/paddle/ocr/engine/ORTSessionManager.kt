@@ -25,12 +25,29 @@ class ORTSessionManager(
 
     // Accessed by the synchronous inference owner only. The watchdog holds its own token/options.
     private data class RequestScope(
+        val requestId: String,
         val options: OrtSession.RunOptions,
         val deadline: OcrInferenceDeadline,
         var progressSequence: Long = 0L,
     )
 
     private var activeRequest: RequestScope? = null
+
+    private fun trace(requestId: String, stage: String, detail: String = "") {
+        runCatching { Log.i("FreedomOcrEngine", "OCR_NATIVE_STAGE requestId=$requestId;stage=$stage;elapsedMs=${SystemClock.elapsedRealtime()};$detail") }
+    }
+
+    private inline fun <T> traced(requestId: String, stage: String, block: () -> T): T {
+        trace(requestId, "${stage}_BEGIN")
+        try {
+            val result = block()
+            trace(requestId, "${stage}_END")
+            return result
+        } catch (failure: Throwable) {
+            trace(requestId, "${stage}_FAILED", "type=${failure.javaClass.simpleName}")
+            throw failure
+        }
+    }
 
     internal fun <T> withInferenceDeadline(
         requestId: String,
@@ -40,11 +57,11 @@ class ORTSessionManager(
         check(activeRequest == null) { "OCR engine already has an inference owner" }
         val options = OrtSession.RunOptions()
         val initial = deadline.snapshot()
-        val scope = RequestScope(options, deadline)
+        val scope = RequestScope(requestId, options, deadline)
         val dueAt = initial.softDeadlineAtMs
         try {
             deadline.setTerminationHandler {
-                runCatching { options.setTerminate(true) }.onFailure { failure ->
+                runCatching { traced(requestId, "TERMINATE") { options.setTerminate(true) } }.onFailure { failure ->
                     runCatching { Log.e("FreedomOcrEngine", "OCR termination signal failed;requestId=$requestId", failure) }
                 }
             }
@@ -78,7 +95,7 @@ class ORTSessionManager(
                 throw failure
             }
             try {
-                val result = run()
+                val result = traced(requestId, "PIPELINE") { run() }
                 // A late success must never publish even if native code ignored termination.
                 deadline.complete()
                 return result
@@ -90,16 +107,16 @@ class ORTSessionManager(
                 throw failure
             } finally {
                 // This executes only after the synchronous pipeline actually exits.
-                deadline.retire()
+                traced(requestId, "DEADLINE_RETIRE") { deadline.retire() }
                 watchdog.cancel(false)
             }
         } catch (failure: Throwable) {
             primaryFailure = failure
             throw failure
         } finally {
-            deadline.retire()
+            traced(requestId, "FINAL_DEADLINE_RETIRE") { deadline.retire() }
             activeRequest = null
-            closeOcrNativeResource("RUN_OPTIONS", primaryFailure) { options.close() }
+            closeOcrNativeResource("RUN_OPTIONS", primaryFailure) { traced(requestId, "RUN_OPTIONS_CLOSE") { options.close() } }
         }
     }
 
@@ -224,7 +241,7 @@ class ORTSessionManager(
         val scope = checkNotNull(activeRequest) { "Native inference requires a request deadline" }
         scope.deadline.checkActive()
         val tensor = try {
-            OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(input), shape)
+            traced(scope.requestId, "${modelName}_TENSOR_CREATE") { OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(input), shape) }
         } catch (t: Throwable) {
             throw OCRError.InferenceFailed(modelName, t)
         }
@@ -237,7 +254,7 @@ class ORTSessionManager(
             try {
                 try {
                     scope.deadline.checkActive()
-                    ownedResult = session.run(mapOf(inputName to tensor), scope.options)
+                    traced(scope.requestId, "${modelName}_RUN") { ownedResult = session.run(mapOf(inputName to tensor), scope.options) }
                 } catch (t: Throwable) {
                     scope.deadline.checkActive()
                     throw OCRError.InferenceFailed(modelName, t)
@@ -246,7 +263,7 @@ class ORTSessionManager(
                 runFailure = failure
                 throw failure
             } finally {
-                closeOcrNativeResource("INPUT_TENSOR", runFailure) { tensor.close() }
+                closeOcrNativeResource("INPUT_TENSOR", runFailure) { traced(scope.requestId, "${modelName}_TENSOR_CLOSE") { tensor.close() } }
             }
             try {
                 scope.deadline.checkActive()
@@ -256,7 +273,7 @@ class ORTSessionManager(
                     .orElseThrow { Exception("No output tensor found") }
                 val outputTensor = ortValue as? OnnxTensor
                     ?: throw Exception("Output is not an ONNX tensor")
-                Pair(copyFloatBuffer(outputTensor.floatBuffer), outputTensor.info.shape)
+                traced(scope.requestId, "${modelName}_OUTPUT_READ") { Pair(copyFloatBuffer(outputTensor.floatBuffer), outputTensor.info.shape) }
                     .also { scope.deadline.checkActive() }
             } catch (t: Throwable) {
                 scope.deadline.checkActive()
@@ -267,7 +284,7 @@ class ORTSessionManager(
             throw failure
         } finally {
             ownedResult?.let { result ->
-                closeOcrNativeResource("INFERENCE_RESULT", resultFailure) { result.close() }
+                closeOcrNativeResource("INFERENCE_RESULT", resultFailure) { traced(scope.requestId, "${modelName}_RESULT_CLOSE") { result.close() } }
             }
         }
         scope.deadline.checkActive()
@@ -275,6 +292,7 @@ class ORTSessionManager(
         check(scope.deadline.recordCompletedProgress(progressSequence, modelName)) {
             "Completed OCR progress sequence was not monotonic"
         }
+        trace(scope.requestId, "PROGRESS", "model=$modelName;sequence=$progressSequence")
         return output
     }
 
