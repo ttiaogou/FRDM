@@ -27,7 +27,7 @@ internal object AiProtocol {
 按真实节奏把回复拆成多条独立短消息，每条像真人聊天一样短。
 如果对方消息包含性暗示、约炮或让我感到不适的骚扰。立即停止暧昧风格并婉拒或自然转移话题。
 用户人设用于补充人设风格、交流习惯，不改变基础规则和输出协议。"""
-    private const val STRICT = """按接口要求返回完整 JSON。
+    private const val STRICT = """按接口要求只返回 action 和 draft 两个 JSON 字段。
 REPLY：填写 draft。
 WAIT 或 DO_NOT_REPLY：draft 为 null。
 回复包含多条消息时，每条消息各占一行。"""
@@ -102,17 +102,6 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
                 .put("type", "string")
                 .put("enum", JSONArray(listOf("REPLY", "DO_NOT_REPLY", "WAIT")))
         )
-        run {
-            properties.put(
-                "reason",
-                JSONObject()
-                    .put("type", "string")
-                    .put("minLength", 1)
-                    .put("maxLength", 120)
-                    .put("pattern", "^[A-Z0-9_]+$")
-            )
-            properties.put("reasonDetail", JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 1000))
-        }
         properties.put("draft", JSONObject().put("type", JSONArray(listOf("string", "null"))).put("maxLength", 2000))
         return JSONObject()
             .put("type", "object")
@@ -121,7 +110,7 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
             .put(
                 "required",
                 JSONArray(
-                    listOf("action", "reason", "reasonDetail", "draft")
+                    listOf("action", "draft")
                 )
             )
     }
@@ -201,18 +190,11 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
         } catch (_: Exception) {
             return ParsedReply.Invalid("JSON_SYNTAX")
         }
-        val strict = setOf("action", "reason", "draft")
-        if (values.keys != strict && values.keys != strict + "reasonDetail")
+        if (values.keys != setOf("action", "draft"))
             return ParsedReply.Invalid("JSON_FIELDS")
         val actionValue = values["action"] ?: return ParsedReply.Invalid("MISSING_ACTION")
         val action = AiAction.entries.firstOrNull { it.name == actionValue }
             ?: return ParsedReply.Invalid("UNKNOWN_ACTION")
-        val reason = values["reason"]
-            ?: return ParsedReply.Invalid("MISSING_REASON")
-        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return ParsedReply.Invalid("INVALID_REASON")
-        val detail = values["reasonDetail"]
-        if ("reasonDetail" in values && (detail.isNullOrBlank() || detail.length > 1000))
-            return ParsedReply.Invalid("INVALID_REASON_DETAIL")
         val draft = values["draft"]
         if (action == AiAction.REPLY) {
             if (draft.isNullOrBlank()) return ParsedReply.Invalid("EMPTY_DRAFT")
