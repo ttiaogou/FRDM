@@ -128,6 +128,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
+    private var wechatScreenshot: com.freedom.message.wechat.WechatScreenshot? = null
     private var businessThread: ExecutorService? = null
     private var gesture: GestureApi? = null
     private var privateMessages: PrivateMessagesBusiness? = null
@@ -141,6 +142,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (nativeService === this) return
         nativeService?.disconnect()
         nativeService = this
+        wechatScreenshot = com.freedom.message.wechat.WechatScreenshot(this)
         val gestures = AndroidGestureSystem.create(this)
         gesture = gestures
         val data = ConversationData.forProcess(this)
@@ -342,6 +344,14 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (activePackage == WECHAT_OBSERVATION_PACKAGE) {
             if (captureSessionId != null && captureSessionId == wechatCaptureSessionId && snapshotEventId != null) {
                 RuntimeLog.snapshot(this, activePackage, event, received, snapshotEventId)
+                if (eventPackage == WECHAT_OBSERVATION_PACKAGE && activeRootWindowId != null &&
+                    (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                        event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+                        event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
+                    wechatScreenshot?.capture(captureSessionId, snapshotEventId, activeRootWindowId, received) {
+                        wechatCaptureSessionId == captureSessionId
+                    }
+                }
             }
         } else if (activePackage != null && belongsToTarget) {
             RuntimeLog.snapshot(this, activePackage, event, received)
@@ -400,7 +410,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 val children = org.json.JSONArray()
                 val childCount = node.getInt("childCount")
                 for (index in 0 until childCount) {
-                    children.put(nativeRelatedNodeFacts(descendants = true) { source.getChild(index) }
+                    children.put(nativeRelatedNodeFacts { source.getChild(index) }
                         .put("index", index))
                 }
                 result.put("children", children)
@@ -447,7 +457,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun nativeRelatedNodeFacts(descendants: Boolean = false, acquire: () -> android.view.accessibility.AccessibilityNodeInfo?): org.json.JSONObject {
+    private fun nativeRelatedNodeFacts(acquire: () -> android.view.accessibility.AccessibilityNodeInfo?): org.json.JSONObject {
         val started = android.os.SystemClock.elapsedRealtime()
         val result = org.json.JSONObject().put("captureStartedElapsedRealtime", started)
         try {
@@ -462,14 +472,6 @@ class FreedomAccessibilityService : AccessibilityService() {
                 }
                 val facts = nativeNodeFacts(node, packageName)
                 result.put("node", facts)
-                if (descendants) {
-                    val children = org.json.JSONArray()
-                    result.put("children", children)
-                    for (index in 0 until facts.getInt("childCount")) {
-                        children.put(nativeRelatedNodeFacts(descendants = true) { node.getChild(index) }
-                            .put("index", index))
-                    }
-                }
                 return result.put("status", "CAPTURED")
             } finally {
                 node.recycle()
@@ -546,6 +548,8 @@ class FreedomAccessibilityService : AccessibilityService() {
             onRunFactsChanged?.invoke()
             RuntimeLog.normal("原生服务", "断开", "原生服务连接已解除")
         }
+        wechatScreenshot?.close()
+        wechatScreenshot = null
         businessThread?.shutdownNow()
         businessThread = null
         privateMessages = null

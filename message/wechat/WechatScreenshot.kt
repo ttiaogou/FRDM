@@ -1,0 +1,112 @@
+package com.freedom.message.wechat
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.os.SystemClock
+import com.freedom.runtimelog.RuntimeLog
+import com.freedom.transactions.screenshot.captureNative
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Research only: one native screenshot in flight, no event or node retained. */
+internal class WechatScreenshot(private val service: AccessibilityService) {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val busy = AtomicBoolean(false)
+
+    @Suppress("DEPRECATION")
+    private fun activeBounds(windowId: Int): Rect? {
+        val root = service.rootInActiveWindow ?: return null
+        try {
+            if (root.packageName?.toString() != "com.tencent.mm" || root.windowId != windowId) return null
+            val window = root.window ?: return null
+            try {
+                return Rect().also { window.getBoundsInScreen(it) }.takeUnless { it.isEmpty }
+            } finally { window.recycle() }
+        } finally { root.recycle() }
+    }
+
+    fun capture(sessionId: String, eventId: String, windowId: Int, received: Long, active: () -> Boolean) {
+        val facts = JSONObject().put("captureSessionId", sessionId).put("eventId", eventId)
+            .put("windowId", windowId).put("receivedElapsedRealtime", received)
+        fun report(status: String) {
+            RuntimeLog.normal("微信截图", "原生采集", facts.put("status", status).toString())
+        }
+        if (!busy.compareAndSet(false, true)) {
+            report("BUSY")
+            return
+        }
+        try {
+            worker.execute {
+                try {
+                    if (!active()) return@execute
+                    if (Build.VERSION.SDK_INT < 30) {
+                        report("UNSUPPORTED_API")
+                        return@execute
+                    }
+                    val bounds = activeBounds(windowId)
+                    if (bounds == null) {
+                        report("WINDOW_UNAVAILABLE")
+                        return@execute
+                    }
+                    facts.put("windowBounds", bounds.flattenToString())
+                        .put("requestElapsedRealtime", SystemClock.elapsedRealtime())
+                    captureNative(service, windowId, bounds,
+                        contentMatches = { active() && activeBounds(windowId) == bounds },
+                        waitMillis = { 2000L },
+                        unavailable = { _, _ -> report("UNAVAILABLE") },
+                        invalid = { report("INVALID") },
+                        platformFailure = { isolated ->
+                            facts.put("isolated", isolated)
+                            report("PLATFORM_FAILURE")
+                        },
+                        consume = { bitmap, source, isolated ->
+                            facts.put("captureReturnedElapsedRealtime", SystemClock.elapsedRealtime())
+                                .put("isolated", isolated)
+                                .put("sourceBounds", source.flattenToString())
+                                .put("width", bitmap.width).put("height", bitmap.height)
+                            val software = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            if (software == null) {
+                                report("COPY_FAILED")
+                            } else {
+                                try {
+                                    // Display capture is cropped to the authorized window before persistence.
+                                    val region = Rect(bounds)
+                                    if (!region.intersect(source)) {
+                                        report("INVALID_REGION")
+                                    } else {
+                                        val crop = if (isolated) software else Bitmap.createBitmap(software,
+                                            region.left - source.left, region.top - source.top,
+                                            region.width(), region.height())
+                                        try {
+                                            val bytes = ByteArrayOutputStream()
+                                            if (crop.compress(Bitmap.CompressFormat.PNG, 100, bytes) &&
+                                                active() && activeBounds(windowId) == bounds) {
+                                                val encoded = bytes.toByteArray()
+                                                facts.put("savedBounds", region.flattenToString())
+                                                    .put("savedWidth", crop.width).put("savedHeight", crop.height)
+                                                    .put("status", "CAPTURED")
+                                                RuntimeLog.image("微信截图", "原生采集", facts.toString(), false,
+                                                    encoded, encoded.size)
+                                            } else report("ENCODE_OR_WINDOW_INVALID")
+                                        } finally { if (crop !== software) crop.recycle() }
+                                    }
+                                } finally { software.recycle() }
+                            }
+                        })
+                } catch (failure: Exception) {
+                    facts.put("errorType", failure.javaClass.name)
+                    report("FAILED")
+                } finally { busy.set(false) }
+            }
+        } catch (failure: RuntimeException) {
+            busy.set(false)
+            report("SUBMISSION_FAILED")
+        }
+    }
+
+    fun close() { worker.shutdownNow() }
+}
