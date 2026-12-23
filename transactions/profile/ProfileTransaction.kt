@@ -51,12 +51,6 @@ private fun ProfileSurface.hasProfileTabs(): Boolean = tabTitles?.any { title ->
         (label.startsWith("动态") || label in setOf("关于他", "关于她", "关于TA"))
 } == true
 
-internal fun profileBackControl(root: AccessibilityNodeInfo): Rect? =
-    PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
-        if (!surface.hasProfileTabs()) return@use null
-        surface.tree.find("iv_back")?.firstOrNull { surface.tree.usable(it) }?.node?.bounds
-    }
-
 internal class IdRead(
     val value: String?,
     val conflict: Boolean
@@ -293,14 +287,25 @@ internal class ProfileTransaction(
             report("PAGE_DEPARTED", "NORMAL")
             return ProfileVisitTransaction.Status.CANCELLED
         }
-        val backTarget = profileBackControl(page)
-        if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
-        if (backTarget == null) {
-            RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE")
+        val backTarget = PageTree.read(page)?.let(::ProfileSurface)?.use { surface ->
+            val recognized = surface.hasProfileTabs()
+            if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
+            if (!recognized) {
+                report("PROFILE_RETURN_SURFACE_UNCONFIRMED", "FAULT")
+                return ProfileVisitTransaction.Status.UNKNOWN
+            }
+            surface.tree.find("iv_back")?.firstOrNull { surface.tree.usable(it) }?.node?.bounds
+        } ?: run {
+            if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
+            report("PROFILE_RETURN_TARGET_UNCONFIRMED", "FAULT")
             return ProfileVisitTransaction.Status.FAILED
         }
+        if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
-        if (gestureTool.tap(service, page, backTarget, description = "资料返回") != GestureStatus.COMPLETED) {
+        val status = gestureTool.tap(service, page, backTarget, description = "资料返回")
+        if (status != GestureStatus.COMPLETED) {
+            if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
+            report("PROFILE_RETURN_ACTION_${status.name}", "FAULT")
             return ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
