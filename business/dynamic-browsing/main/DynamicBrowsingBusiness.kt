@@ -158,10 +158,8 @@ class DynamicBrowsingBusiness(
         try {
             while (!Thread.currentThread().isInterrupted) {
                 val page = service.rootInActiveWindow ?: run {
-                    if (recoveryAttempted) {
-                        roundDurationMs = null
+                    if (recoveryAttempted)
                         RuntimeLog.fault("动态首页", "恢复结果", "ROOT_UNAVAILABLE")
-                    }
                     return
                 }
                 var owned: AccessibilityNodeInfo? = page
@@ -178,10 +176,8 @@ class DynamicBrowsingBusiness(
                             gesture.edgeBack(service, page, description = "dynamic-home-unexpected-recovery")
                             continue
                         }
-                        if (recoveryAttempted) {
+                        if (recoveryAttempted)
                             RuntimeLog.fault("动态首页", "恢复结果", "HOME_RECOVERY_UNCONFIRMED")
-                            roundDurationMs = null
-                        }
                         return
                     }
                     if (roundDurationMs == null) {
@@ -244,7 +240,6 @@ class DynamicBrowsingBusiness(
                 } finally { owned?.recycle() }
             }
         } catch (_: InterruptedException) {
-            roundDurationMs = null
             Thread.currentThread().interrupt()
         } finally {
             if (recoveryAttempted || Thread.currentThread().isInterrupted) roundDurationMs = null
