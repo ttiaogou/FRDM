@@ -248,24 +248,32 @@ class ReceivedGreetingsBusiness(
             if (Thread.currentThread().isInterrupted)
                 return@visitWork MessageOutcome.CANCELLED to false
             val profile = createProfile(visit.contactId)
-            val profileOutcome = run profileWork@{
-                val identity = profile.captureIdentity()
-                if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
-                    return@profileWork MessageOutcome.CANCELLED
-                val captured = identity.contactId ?: return@profileWork MessageOutcome.IDENTITY_UNAVAILABLE
-                try {
-                    visits.bindVisit(visit, captured)
-                } catch (_: RuntimeException) {
-                    report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
-                    return@profileWork MessageOutcome.RETRYABLE
+            val profileOutcome = try {
+                run profileWork@{
+                    val identity = profile.captureIdentity()
+                    if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
+                        return@profileWork MessageOutcome.CANCELLED
+                    val captured = identity.contactId ?: return@profileWork MessageOutcome.IDENTITY_UNAVAILABLE
+                    try {
+                        visits.bindVisit(visit, captured)
+                    } catch (_: RuntimeException) {
+                        report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
+                        return@profileWork MessageOutcome.RETRYABLE
+                    }
+                    contact = captured
+                    val dynamics = profile.browsePersonalDynamics(10)
+                    if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
+                        return@profileWork MessageOutcome.CANCELLED
+                    if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
+                        return@profileWork MessageOutcome.RETRYABLE
+                    null
                 }
-                contact = captured
-                val dynamics = profile.browsePersonalDynamics(10)
-                if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
-                    return@profileWork MessageOutcome.CANCELLED
-                if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
-                    return@profileWork MessageOutcome.RETRYABLE
-                null
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                MessageOutcome.CANCELLED
+            } catch (_: RuntimeException) {
+                report("PROFILE_EXECUTION_UNCONFIRMED", "FAULT")
+                MessageOutcome.RETRYABLE
             }
             if (Thread.currentThread().isInterrupted)
                 return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
@@ -273,16 +281,18 @@ class ReceivedGreetingsBusiness(
             val alreadyReturned = try {
                 source != null && source.packageName?.toString() == "com.immomo.momo" && GreetingList.read(source) != null
             } finally { source?.recycle() }
-            if (!alreadyReturned) profile.returnFromProfile()
+            if (!alreadyReturned && profileOutcome == MessageOutcome.CANCELLED)
+                return@visitWork MessageOutcome.CANCELLED to false
+            val returnAction = if (!alreadyReturned) profile.returnFromProfile() else null
             if (Thread.currentThread().isInterrupted)
                 return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
             val fresh = service.rootInActiveWindow ?: run {
-                report("SOURCE_NOT_CONFIRMED", "FAULT")
+                if (returnAction != ProfileVisitTransaction.Status.CANCELLED) report("SOURCE_NOT_CONFIRMED", "FAULT")
                 return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
             }
             try {
                 val current = (if (fresh.packageName?.toString() == "com.immomo.momo") GreetingList.read(fresh) else null) ?: run {
-                    report("SOURCE_NOT_CONFIRMED", "FAULT")
+                    if (returnAction != ProfileVisitTransaction.Status.CANCELLED) report("SOURCE_NOT_CONFIRMED", "FAULT")
                     return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 }
                 if (profileOutcome != null) return@visitWork profileOutcome to true
