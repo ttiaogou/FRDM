@@ -163,13 +163,28 @@ internal class DynamicReadingTransaction(
         parentMatches: (AccessibilityNodeInfo) -> Boolean
     ): Result {
         RuntimeLog.fault("动态详情", "事务结果", reason)
-        if (Thread.currentThread().isInterrupted) return Result(Status.FAILED, false, reason)
-        if (page == null || page.packageName?.toString() != MOMO)
+        if (Thread.currentThread().isInterrupted) {
+            RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
+            return Result(Status.FAILED, false, reason)
+        }
+        if (page == null) {
+            RuntimeLog.fault("动态详情", "返回结果", "ROOT_UNAVAILABLE")
+            return Result(Status.FAILED, false, reason)
+        }
+        if (page.packageName?.toString() != MOMO)
             return Result(Status.FAILED, false, reason)
         if (parentMatches(page)) return Result(Status.FAILED, true, reason)
-        if (departed(page)) return Result(Status.FAILED, false, reason)
-        val close = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)?.close
-            ?: return Result(Status.FAILED, false, reason)
+        if (departed(page)) {
+            RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
+            return Result(Status.FAILED, false, reason)
+        }
+        val surface = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
+        val close = surface?.close
+        if (close == null) {
+            RuntimeLog.fault("动态详情", "返回结果",
+                if (surface == null) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_RETURN_CONTROL_UNAVAILABLE")
+            return Result(Status.FAILED, false, reason)
+        }
         return returnToParent(page, close, parentMatches, readingFailure = reason)
     }
 
