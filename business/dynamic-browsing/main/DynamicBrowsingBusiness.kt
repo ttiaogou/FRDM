@@ -10,6 +10,10 @@ import com.freedom.gesture.api.tap
 import com.freedom.ocr.OcrRecognition
 import com.freedom.runtimelog.RuntimeLog
 import com.freedom.transactions.dynamic.DynamicDetailTransaction
+import com.freedom.transactions.dynamic.dynamicContentRegions
+import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.intersection
+import com.freedom.transactions.page.visibleRegion
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import com.freedom.transactions.page.homeList
 import com.freedom.transactions.page.MOMO
@@ -34,8 +38,6 @@ class DynamicBrowsingBusiness(
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean,
     private val ocr: OcrRecognition? = null
 ) {
     private var roundDurationMs: Long? = null
@@ -116,6 +118,38 @@ class DynamicBrowsingBusiness(
         finally { owned.forEach { if (it !== page) it.recycle() } }
     }
 
+    /** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
+    @Suppress("DEPRECATION")
+    private fun dynamicEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
+        val tree = PageTree.read(page) ?: return emptyList()
+        var selected: List<Rect>? = null
+        var count = 0
+        return try {
+            val pager = (tree.find("pagertabcontent") ?: return emptyList()).singleOrNull {
+                it.kind == "ViewPager" && it.node.visibleRegion()
+            } ?: return null
+            val list = tree.walk(pager) { it.node.isVisibleToUser && !it.node.kind("RecyclerView") }.singleOrNull {
+                it.kind == "RecyclerView" && it.node.visibleRegion() && it.node.bounds.intersection(pager.node.bounds) != null
+            } ?: return null
+            for (entry in tree.walk(list) { it === list }.drop(1)) {
+                val node = entry.node
+                if (!node.kind("FrameLayout") || !node.usable() || node.protectedText()) continue
+                val viewport = entry.parents.fold(node.bounds.intersection(tree.window)) { region, parent ->
+                    region?.intersection(parent.bounds)
+                } ?: continue
+                val regions = dynamicContentRegions(node).mapNotNull { it.intersection(viewport) }
+                if (regions.isEmpty()) continue
+                val outside = overlappingControls(page, node, viewport) ?: return emptyList()
+                val safe = regions.flatMap { region ->
+                    outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } }
+                }.filter { it.width() > 2 && it.height() > 2 }.distinct()
+                if (safe.isNotEmpty() && random.nextInt(++count) == 0) selected = safe
+            }
+            selected
+        } catch (_: NodeUnavailable) { emptyList() }
+        finally { tree.close() }
+    }
+
     @Suppress("DEPRECATION")
     fun execute() {
         try {
@@ -143,30 +177,38 @@ class DynamicBrowsingBusiness(
                         finish(page)
                         return
                     }
-                    var targetPage = page
                     var region = if (random.nextInt(100) < 70) dynamicHomeScrollRegion(page) else null
                     if (region == null) {
-                        owned = null
-                        page.recycle()
-                        val result = createDynamicDetailTransaction(service, gesture, ocr, currentChange = currentChange, awaitChange = awaitChange).execute()
-                        if (result.status != DynamicDetailTransaction.Result.Status.COMPLETED || !result.returnedToParent) {
-                            roundDurationMs = null
-                            return
+                        val targets = dynamicEntryRegions(page, random)
+                        if (targets != null) {
+                            if (targets.isEmpty()) {
+                                RuntimeLog.fault("动态首页", "入口目标", "ENTRY_REGION_UNAVAILABLE")
+                                roundDurationMs = null
+                                return
+                            }
+                            RuntimeLog.normal("动态首页", "入口目标", "内容区域已识别")
+                            val status = gesture.tap(service, page, targets.random(random))
+                            if (status != GestureStatus.COMPLETED)
+                                RuntimeLog.normal("动态首页", "入口动作结果", status.name)
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            owned = null
+                            page.recycle()
+                            val result = createDynamicDetailTransaction(service, gesture, ocr).execute { current -> homeCategory(current) == "动态" }
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            if (result.status != DynamicDetailTransaction.Result.Status.COMPLETED || !result.returnedToParent) {
+                                roundDurationMs = null
+                                return
+                            }
+                            continue
                         }
-                        if (result.reason != "ENTRY_TARGET_UNAVAILABLE") continue
-
-                        // The original no-content fallback uses a fresh home root.
-                        targetPage = service.rootInActiveWindow ?: return
-                        owned = targetPage
-                        if (homeCategory(targetPage) != "动态") return
                         if (clock() - started >= checkNotNull(roundDurationMs)) {
                             owned = null
-                            finish(targetPage)
+                            finish(page)
                             return
                         }
-                        region = dynamicHomeScrollRegion(targetPage) ?: return
+                        region = dynamicHomeScrollRegion(page) ?: return
                     }
-                    if (gesture.swipeUp(service, targetPage, region, "dynamic-list-scroll") != GestureStatus.COMPLETED) {
+                    if (gesture.swipeUp(service, page, region, "dynamic-list-scroll") != GestureStatus.COMPLETED) {
                         roundDurationMs = null
                         return
                     }

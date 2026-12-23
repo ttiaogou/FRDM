@@ -110,15 +110,59 @@ class NearbyBrowseBusiness(
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
                 val child = createProfile()
-                val visit = if (gesture.tap(service, page, target) == GestureStatus.COMPLETED)
-                    child.browsePersonalDynamics(10) else null
-                val returnResult = visit?.returnStatus ?: if (visit?.status == ProfileVisitTransaction.Status.COMPLETED)
-                    child.returnFromProfile() else null
-                val returned = returnResult == ProfileVisitTransaction.Status.COMPLETED
+                val entryStatus = gesture.tap(service, page, target)
+                if (entryStatus != GestureStatus.COMPLETED)
+                    RuntimeLog.normal("附近", "资料入口动作结果", entryStatus.name)
+                if (Thread.currentThread().isInterrupted) {
+                    stopRound()
+                    return false
+                }
+                val visit = child.browsePersonalDynamics(10)
+                if (Thread.currentThread().isInterrupted) {
+                    stopRound()
+                    return false
+                }
+                val before = service.rootInActiveWindow ?: run {
+                    report("SOURCE_NOT_CONFIRMED", "FAULT")
+                    stopRound("ROUND_DEFERRED")
+                    return false
+                }
+                val action = try {
+                    if (before.packageName?.toString() != "com.immomo.momo") {
+                        stopRound()
+                        return false
+                    }
+                    if (NearbyPage.selectedCategory(before) == "附近") {
+                        RuntimeLog.normal("附近", "资料查阅结束",
+                            "status=${visit.status}; reason=${visit.reason}; childReturnResult=true")
+                        return true
+                    }
+                    if (visit.status == ProfileVisitTransaction.Status.CANCELLED) {
+                        stopRound()
+                        return false
+                    }
+                    child.returnFromProfile(before)
+                } finally { before.recycle() }
+                if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED) {
+                    stopRound()
+                    return false
+                }
+                val current = service.rootInActiveWindow
+                val returned = try {
+                    if (current != null && current.packageName?.toString() != "com.immomo.momo") {
+                        stopRound()
+                        return false
+                    }
+                    current != null && NearbyPage.selectedCategory(current) == "附近"
+                } finally { current?.recycle() }
+                if (Thread.currentThread().isInterrupted) {
+                    stopRound()
+                    return false
+                }
+                RuntimeLog.normal("附近", "资料查阅结束",
+                    "status=${visit.status}; reason=${visit.reason}; childReturnResult=$returned")
                 if (!returned) {
-                    if (visit?.status == ProfileVisitTransaction.Status.CANCELLED)
-                        RuntimeLog.normal("附近", "资料查阅结束", visit?.reason ?: "CANCELLED")
-                    else RuntimeLog.normal("附近", "资料查阅中断", "childReturnResult=false")
+                    report("SOURCE_NOT_CONFIRMED", "FAULT")
                     stopRound("ROUND_DEFERRED")
                     return false
                 }
