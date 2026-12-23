@@ -242,8 +242,11 @@ class ReceivedGreetingsBusiness(
                 report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                 return@visitWork MessageOutcome.RETRYABLE to false
             }
-            if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
-                return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+            val entryStatus = gesture.tap(service, page, avatar)
+            if (entryStatus != GestureStatus.COMPLETED)
+                RuntimeLog.normal("招呼", "资料入口动作结果", entryStatus.name)
+            if (Thread.currentThread().isInterrupted)
+                return@visitWork MessageOutcome.CANCELLED to false
             val profile = createProfile(visit.contactId)
             val profileOutcome = run profileWork@{
                 val identity = profile.captureIdentity()
