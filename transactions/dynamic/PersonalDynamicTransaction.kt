@@ -235,7 +235,7 @@ internal class PersonalDynamicTransaction(
                     PageTree.read(current)?.let(::ProfileSurface)?.use { profileTabSelection(it) == true } == true
                 }
                 if (interrupted()) throw InterruptedException()
-                if (!returned.returnedToParent || returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
+                if (!returned.returnedToParent) {
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
                             ProfileVisitTransaction.Status.CANCELLED else if (returned.status == DynamicDetailTransaction.Result.Status.COMPLETED)
