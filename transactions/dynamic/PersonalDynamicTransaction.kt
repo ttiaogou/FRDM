@@ -7,7 +7,6 @@ import com.freedom.runtimelog.RuntimeLog
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
-import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.safeViewport
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.kind
@@ -207,7 +206,9 @@ internal class PersonalDynamicTransaction(
         }
         val preferSwipe = random.nextInt(100) < 70
         val (page, window) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason)) }) { root ->
-            if (selectedMainTab(root) != null) null else activeBounds(root)
+            PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
+                surface.tree.window.takeIf { profileTabSelection(surface) == true }
+            }
         }
         run {
             time.resume(clock())
