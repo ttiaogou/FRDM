@@ -27,6 +27,8 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         const val DEFAULT_TARGET = "com.immomo.momo"
         private const val WECHAT_OBSERVATION_PACKAGE = "com.tencent.mm"
+        // Disabled until the authorized research capture entry is implemented (WX02-05).
+        private val wechatEventCaptureEnabled = false
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
@@ -225,6 +227,17 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
         }
         if (changed || windowChanged) onRunFactsChanged?.invoke()
+        if (wechatEventCaptureEnabled && activePackage == WECHAT_OBSERVATION_PACKAGE &&
+            eventPackage == WECHAT_OBSERVATION_PACKAGE) {
+            RuntimeLog.nativeEvent(org.json.JSONObject()
+                .put("eventType", event.eventType)
+                .put("eventTime", event.eventTime)
+                .put("receivedElapsedRealtime", received)
+                .put("packageName", eventPackage)
+                .put("eventWindowId", event.windowId)
+                .put("activePackage", activePackage)
+                .toString())
+        }
         if (activePackage != null && (belongsToTarget || activePackage == WECHAT_OBSERVATION_PACKAGE)) {
             RuntimeLog.snapshot(this, activePackage, event, received)
         }
