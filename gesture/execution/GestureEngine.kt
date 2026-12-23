@@ -25,7 +25,7 @@ internal class GestureEngine(
         val guard: GestureRequestGuard,
         val completion: java.util.concurrent.CompletableFuture<GestureStatus>
     ) {
-        val returnDelayMs = Random.Default.nextLong(500L, 801L)
+        val returnDelayMs = Random.Default.nextLong(800L, 1201L)
         var command: GestureCommand? = null
         var cancelled = false
         var attempted = false
