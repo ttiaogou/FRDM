@@ -280,12 +280,13 @@ class ReceivedGreetingsBusiness(
                 report("SOURCE_NOT_CONFIRMED", "FAULT")
                 return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
             }
-            val fresh = if (try {
-                before.packageName?.toString() == "com.immomo.momo" && GreetingList.read(before) != null
+            val source = try {
+                if (before.packageName?.toString() == "com.immomo.momo") GreetingList.read(before) else null
             } catch (failure: Throwable) {
                 before.recycle()
                 throw failure
-            }) before else {
+            }
+            val fresh = if (source != null) before else {
                 val action = try { profile.returnFromProfile(before) } finally { before.recycle() }
                 if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
@@ -299,7 +300,7 @@ class ReceivedGreetingsBusiness(
                 return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
             }
             try {
-                val current = (if (fresh.packageName?.toString() == "com.immomo.momo") GreetingList.read(fresh) else null) ?: run {
+                val current = source ?: GreetingList.read(fresh) ?: run {
                     report("SOURCE_NOT_CONFIRMED", "FAULT")
                     return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 }
