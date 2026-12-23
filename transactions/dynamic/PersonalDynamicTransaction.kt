@@ -186,7 +186,12 @@ internal class PersonalDynamicTransaction(
             PageTree.read(root)?.let(::ProfileSurface)
         }
         if (entering) {
-            val tab = personalDynamicTab(surface)
+            val tab = try {
+                personalDynamicTab(surface)
+            } catch (failure: Throwable) {
+                surface.close()
+                throw failure
+            }
             if (tab == null || (!tab.selected && tab.bounds == null)) {
                 surface.close()
                 report("CONTROL_UNAVAILABLE", "FAULT")
