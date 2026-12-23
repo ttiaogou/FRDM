@@ -124,6 +124,17 @@ fun GestureApi.doubleTap(service: AccessibilityService, page: AccessibilityNodeI
         GestureExecutionContext(coordinates), description))
 }
 
+/** One edge-back request using the existing window safety and result path. */
+fun GestureApi.edgeBack(service: AccessibilityService, page: AccessibilityNodeInfo,
+                        description: String = "edge-back"): GestureStatus {
+    val coordinates = coordinates() ?: run {
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable")
+        return GestureStatus.NOT_DISPATCHED
+    }
+    return perform(service, page, GestureIntentRequest(java.util.UUID.randomUUID().toString(),
+        GestureIntent.EdgeBack, GestureExecutionContext(coordinates), description))
+}
+
 fun GestureApi.submitDirect(service: AccessibilityService, page: AccessibilityNodeInfo,
                             request: GestureIntentRequest): GestureStatus =
     perform(service, page, request)
