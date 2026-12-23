@@ -178,7 +178,7 @@ internal class DynamicReadingTransaction(
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val reason = readingFailure ?: if (!confirmed) "DETAIL_PARENT_UNCONFIRMED" else null
         if (!confirmed) RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
-        return Result(if (reason == null) Status.COMPLETED else Status.FAILED, confirmed, reason)
+        return Result(if (readingFailure == null) Status.COMPLETED else Status.FAILED, confirmed, reason)
     }
 
     private fun finishReadingFailure(
@@ -241,7 +241,10 @@ internal class DynamicReadingTransaction(
                     if (surface == null) {
                         val kind = entered
                         if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
-                        if (returnOnly) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = parentMatches(page))
+                        if (returnOnly) {
+                            RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_SURFACE_UNCONFIRMED")
+                            return Result(Status.COMPLETED, parentMatches(page), "DETAIL_RETURN_SURFACE_UNCONFIRMED")
+                        }
                         return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
                     }
                     if (entered == null) {
@@ -308,7 +311,8 @@ internal class DynamicReadingTransaction(
                         }
                         val close = surface.close
                         if (close != null) return returnToParent(page, close, parentMatches)
-                        return failed("DETAIL_RETURN_CONTROL_UNAVAILABLE", parentConfirmed = parentMatches(page))
+                        RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_CONTROL_UNAVAILABLE")
+                        return Result(Status.COMPLETED, parentMatches(page), "DETAIL_RETURN_CONTROL_UNAVAILABLE")
                     }
                     val viewport = checkNotNull(surface.viewport)
                     since = clock()
