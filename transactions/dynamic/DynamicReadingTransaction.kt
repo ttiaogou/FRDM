@@ -7,7 +7,6 @@ import com.freedom.transactions.page.PageTree
 import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.walkNodes
-import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.interactionControl
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -17,7 +16,6 @@ import com.freedom.runtimelog.RuntimeLog
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
-import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
@@ -31,41 +29,9 @@ import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import kotlin.random.Random
 
-/** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
-@Suppress("DEPRECATION")
-private fun dynamicEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
-    val tree = PageTree.read(page) ?: return emptyList()
-    var selected: List<Rect>? = null
-    var count = 0
-    return try {
-        val pager = (tree.find("pagertabcontent") ?: return emptyList()).singleOrNull {
-            it.kind == "ViewPager" && it.node.visibleRegion()
-        } ?: return null
-        val list = tree.walk(pager) { it.node.isVisibleToUser && !it.node.kind("RecyclerView") }.singleOrNull {
-            it.kind == "RecyclerView" && it.node.visibleRegion() && it.node.bounds.intersection(pager.node.bounds) != null
-        } ?: return null
-        for (entry in tree.walk(list) { it === list }.drop(1)) {
-            val node = entry.node
-            if (!node.kind("FrameLayout") || !node.usable() || node.protectedText()) continue
-            val viewport = entry.parents.fold(node.bounds.intersection(tree.window)) { region, parent ->
-                region?.intersection(parent.bounds)
-            } ?: continue
-            val regions = dynamicContentRegions(node).mapNotNull { it.intersection(viewport) }
-            if (regions.isEmpty()) continue
-            val outside = overlappingControls(page, node, viewport) ?: return emptyList()
-            val safe = regions.flatMap { region ->
-                outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } }
-            }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-            if (safe.isNotEmpty() && random.nextInt(++count) == 0) selected = safe
-        }
-        selected
-    } catch (_: NodeUnavailable) { emptyList() }
-    finally { tree.close() }
-}
-
 /** Actual content controls of one dynamic card; shared by home and personal dynamic entry. */
 @Suppress("DEPRECATION")
-internal fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
+fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
     if (!row.kind("FrameLayout")) return emptyList()
     val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     fun child(parent: AccessibilityNodeInfo, index: Int): AccessibilityNodeInfo =
@@ -122,37 +88,33 @@ internal fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
     finally { owned.forEach { if (it !== row) it.recycle() } }
 }
 
-/** Reads an entered detail, or locates and clicks a dynamic-home entry first. */
+/** Confirms the detail surface after the parent attempts an entry tap. */
 interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(alreadyEntered: Boolean = false): Result
+    fun execute(parentMatches: (AccessibilityNodeInfo) -> Boolean): Result
 }
 
 fun createDynamicDetailTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
-    ocr: com.freedom.ocr.OcrRecognition?,
-    currentChange: () -> Long,
-    awaitChange: (Long, Long?) -> Boolean
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), currentChange, awaitChange)
+    ocr: com.freedom.ocr.OcrRecognition?
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr))
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val text: DynamicText,
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) : DynamicDetailTransaction {
 
-    private fun failed(reason: String): Result {
+    private fun failed(reason: String, parentConfirmed: Boolean): Result {
         RuntimeLog.fault("动态详情", "事务结果", reason)
-        return Result(Status.FAILED, false, reason)
+        return Result(Status.FAILED, parentConfirmed, reason)
     }
 
     private fun departed(page: AccessibilityNodeInfo): Boolean {
@@ -163,16 +125,70 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun tapReturn(page: AccessibilityNodeInfo, close: Rect): Result {
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val status = gestureTool.tap(service, page, close)
-        if (status != GestureStatus.COMPLETED)
-            return Result(Status.FAILED, false, "DYNAMIC_RETURN_" + status.name)
-        RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
-        return Result(Status.COMPLETED, true)
+    private fun returnToParent(
+        page: AccessibilityNodeInfo,
+        close: Rect,
+        parentMatches: (AccessibilityNodeInfo) -> Boolean,
+        readingFailure: String? = null
+    ): Result {
+        val readingStatus = if (readingFailure == null) Status.COMPLETED else Status.FAILED
+        val confirmed = try {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val status = gestureTool.tap(service, page, close)
+            if (status == GestureStatus.COMPLETED)
+                RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val current = service.rootInActiveWindow
+            try {
+                current != null && current.packageName?.toString() == MOMO && parentMatches(current)
+            } finally { current?.recycle() }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
+            return Result(readingStatus, false, readingFailure ?: "INTERRUPTED")
+        }
+        if (Thread.currentThread().isInterrupted) {
+            RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
+            return Result(readingStatus, confirmed, readingFailure ?: "INTERRUPTED")
+        }
+        val reason = readingFailure ?: if (!confirmed) "DETAIL_PARENT_UNCONFIRMED" else null
+        if (!confirmed) RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
+        return Result(readingStatus, confirmed, reason)
     }
 
-    override fun execute(alreadyEntered: Boolean): Result {
+    private fun finishReadingFailure(
+        reason: String,
+        page: AccessibilityNodeInfo?,
+        entered: ReadingKind,
+        parentMatches: (AccessibilityNodeInfo) -> Boolean
+    ): Result {
+        RuntimeLog.fault("动态详情", "事务结果", reason)
+        if (Thread.currentThread().isInterrupted) {
+            RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
+            return Result(Status.FAILED, false, reason)
+        }
+        if (page == null) {
+            RuntimeLog.fault("动态详情", "返回结果", "ROOT_UNAVAILABLE")
+            return Result(Status.FAILED, false, reason)
+        }
+        if (page.packageName?.toString() != MOMO)
+            return Result(Status.FAILED, false, reason)
+        if (parentMatches(page)) return Result(Status.FAILED, true, reason)
+        if (departed(page)) {
+            RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
+            return Result(Status.FAILED, false, reason)
+        }
+        val surface = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
+        val close = surface?.close
+        if (close == null) {
+            RuntimeLog.fault("动态详情", "返回结果",
+                if (surface == null) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_RETURN_CONTROL_UNAVAILABLE")
+            return Result(Status.FAILED, false, reason)
+        }
+        return returnToParent(page, close, parentMatches, readingFailure = reason)
+    }
+
+    override fun execute(parentMatches: (AccessibilityNodeInfo) -> Boolean): Result {
         var entered: ReadingKind? = null
         var started = 0L
         var deadline = 0L
@@ -182,36 +198,26 @@ internal class DynamicReadingTransaction(
         var completed = 0
         var facts: ReadingContent? = null
         try {
-            if (!alreadyEntered) {
-                val entry = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE")
-                try {
-                    if (entry.packageName?.toString() != MOMO) return detailScopeLeft(false)
-                    val targets = dynamicEntryRegions(entry, random)
-                    if (targets == null) {
-                        RuntimeLog.normal("动态详情", "事务结果", "ENTRY_TARGET_UNAVAILABLE")
-                        return Result(Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE")
-                    }
-                    if (targets.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE")
-                    RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
-                    val status = gestureTool.tap(service, entry, targets.random(random))
-                    if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_ENTRY_" + status.name)
-                } finally { entry.recycle() }
-            }
             while (!Thread.currentThread().isInterrupted) {
-                val boundary = currentChange()
-                val page = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE")
+                val page = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
                 var released = false
                 fun release() { if (!released) { page.recycle(); released = true } }
                 try {
-                    if (page.packageName?.toString() != MOMO) return detailScopeLeft(false)
-                    val returnOnly = facts != null && (completed >= planned || clock() >= deadline)
-                    if (returnOnly && entered == ReadingKind.ORDINARY && departed(page)) return detailScopeLeft(false)
+                    if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
+                    if (page.packageName?.toString() != MOMO)
+                        return detailScopeLeft(Status.CANCELLED, false)
+                    if (parentMatches(page))
+                        return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST",
+                            parentConfirmed = true)
+                    if (departed(page)) return detailScopeLeft(Status.CANCELLED, false)
+                    val now = clock()
+                    val returnOnly = facts != null && (now >= deadline ||
+                        (completed >= planned && now - since >= interval))
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
-                        if (!returnOnly || entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
-                        release()
-                        if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
-                        continue
+                        val kind = entered
+                        if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
+                        return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
                     }
                     if (entered == null) {
                         entered = surface.kind
@@ -271,33 +277,27 @@ internal class DynamicReadingTransaction(
                         }
                         if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
-                        if (!returnOnly && entered == ReadingKind.ORDINARY && departed(page)) return detailScopeLeft(false)
-                        val close = surface.close
-                        if (close != null) return tapReturn(page, close)
-                        release()
-                        var after = boundary
-                        while (awaitChange(after, null)) {
-                            after = currentChange()
-                            val current = service.rootInActiveWindow ?: continue
-                            try {
-                                if (current.packageName?.toString() != MOMO) return detailScopeLeft(false)
-                                if (entered == ReadingKind.ORDINARY && departed(current)) return detailScopeLeft(false)
-                                val returning = DynamicReadingPage.read(current, entered, facts = false, returnOnly = true)
-                                if (returning == null) {
-                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
-                                    continue
-                                }
-                                val target = returning.close ?: continue
-                                return tapReturn(current, target)
-                            } finally { current.recycle() }
+                        if (Thread.currentThread().isInterrupted) {
+                            RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
+                            return Result(Status.COMPLETED, false, "INTERRUPTED")
                         }
-                        return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
+                        val close = surface.close
+                        if (close != null) return returnToParent(page, close, parentMatches)
+                        RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_CONTROL_UNAVAILABLE")
+                        return Result(Status.COMPLETED, false, "DETAIL_RETURN_CONTROL_UNAVAILABLE")
                     }
                     val viewport = checkNotNull(surface.viewport)
                     since = clock()
                     interval = (deadline - since).coerceAtLeast(0L) / (planned - completed)
                     val status = gestureTool.swipeUp(service, page, viewport, "dynamic-vertical")
-                    if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_VERTICAL_" + status.name)
+                    if (status != GestureStatus.COMPLETED) {
+                        release()
+                        val current = service.rootInActiveWindow
+                        return try {
+                            finishReadingFailure("DYNAMIC_VERTICAL_" + status.name, current, checkNotNull(entered),
+                                parentMatches)
+                        } finally { current?.recycle() }
+                    }
                     completed++
                     RuntimeLog.normal("动态详情", "动作推进", "direction=UP; completed=$completed; planned=$planned; actionElapsedMs=${clock() - since}; elapsedMs=${clock() - started}")
                 } finally { release() }
@@ -311,7 +311,7 @@ internal class DynamicReadingTransaction(
     }
 }
 
-private fun detailScopeLeft(returned: Boolean): Result {
+private fun detailScopeLeft(status: Status, returned: Boolean): Result {
     RuntimeLog.normal("动态详情", "事务结果", "DYNAMIC_SCOPE_LEFT")
-    return Result(Status.COMPLETED, returned, "DYNAMIC_SCOPE_LEFT")
+    return Result(status, returned, "DYNAMIC_SCOPE_LEFT")
 }

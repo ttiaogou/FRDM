@@ -242,33 +242,71 @@ class ReceivedGreetingsBusiness(
                 report("PROFILE_AVATAR_UNAVAILABLE", "FAULT")
                 return@visitWork MessageOutcome.RETRYABLE to false
             }
-            if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
-                return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+            val entryStatus = gesture.tap(service, page, avatar)
+            if (entryStatus != GestureStatus.COMPLETED)
+                RuntimeLog.normal("招呼", "资料入口动作结果", entryStatus.name)
+            if (Thread.currentThread().isInterrupted)
+                return@visitWork MessageOutcome.CANCELLED to false
             val profile = createProfile(visit.contactId)
-            val identity = profile.captureIdentity()
-            if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
-                return@visitWork MessageOutcome.CANCELLED to false
-            val captured = identity.contactId ?: return@visitWork MessageOutcome.IDENTITY_UNAVAILABLE to false
-            try {
-                visits.bindVisit(visit, captured)
-            } catch (_: RuntimeException) {
-                report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
-                return@visitWork MessageOutcome.RETRYABLE to false
+            val profileOutcome = try {
+                run profileWork@{
+                    val identity = profile.captureIdentity()
+                    if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
+                        return@profileWork MessageOutcome.CANCELLED
+                    val captured = identity.contactId ?: return@profileWork MessageOutcome.IDENTITY_UNAVAILABLE
+                    try {
+                        visits.bindVisit(visit, captured)
+                    } catch (_: RuntimeException) {
+                        report("IDENTITY_BINDING_UNCONFIRMED", "FAULT")
+                        return@profileWork MessageOutcome.RETRYABLE
+                    }
+                    contact = captured
+                    val dynamics = profile.browsePersonalDynamics(10)
+                    if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
+                        return@profileWork MessageOutcome.CANCELLED
+                    if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
+                        return@profileWork MessageOutcome.RETRYABLE
+                    null
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                MessageOutcome.CANCELLED
             }
-            contact = captured
-            val dynamics = profile.browsePersonalDynamics(10)
-            if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
-                return@visitWork MessageOutcome.CANCELLED to false
-            if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
-                return@visitWork MessageOutcome.RETRYABLE to false
-            if (profile.returnFromProfile() != ProfileVisitTransaction.Status.COMPLETED)
-                return@visitWork MessageOutcome.RETRYABLE to false
-            val fresh = service.rootInActiveWindow ?: run {
+            if (Thread.currentThread().isInterrupted)
+                return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
+            val before = service.rootInActiveWindow ?: run {
                 report("SOURCE_NOT_CONFIRMED", "FAULT")
-                return@visitWork MessageOutcome.RETRYABLE to false
+                return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
+            }
+            val source = try {
+                if (before.packageName?.toString() == "com.immomo.momo") GreetingList.read(before) else null
+            } catch (failure: Throwable) {
+                before.recycle()
+                throw failure
+            }
+            val fresh = if (source != null) before else {
+                if (profileOutcome == MessageOutcome.CANCELLED) {
+                    before.recycle()
+                    return@visitWork MessageOutcome.CANCELLED to false
+                }
+                val action = try { profile.returnFromProfile(before) } finally { before.recycle() }
+                if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED)
+                    return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
+                service.rootInActiveWindow ?: run {
+                    report("SOURCE_NOT_CONFIRMED", "FAULT")
+                    return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
+                }
+            }
+            if (fresh.packageName?.toString() != "com.immomo.momo" || Thread.currentThread().isInterrupted) {
+                fresh.recycle()
+                return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
             }
             try {
-                val current = GreetingList.read(fresh) ?: return@visitWork MessageOutcome.RETRYABLE to false
+                val current = source ?: GreetingList.read(fresh) ?: run {
+                    report("SOURCE_NOT_CONFIRMED", "FAULT")
+                    return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
+                }
+                if (profileOutcome != null) return@visitWork profileOutcome to true
                 val selectedRow = current.rows.singleOrNull { it.name == row.name }
                 if (selectedRow == null) {
                     if (Thread.currentThread().isInterrupted)
@@ -291,6 +329,7 @@ class ReceivedGreetingsBusiness(
                 if (gesture.tap(service, fresh, region) != GestureStatus.COMPLETED)
                     return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
             } finally { fresh.recycle() }
+            val captured = checkNotNull(contact)
             val child = createConversation(ConversationEntry(row.name, captured))
             val admittedPage = service.rootInActiveWindow ?: run {
                 RuntimeLog.fault("招呼", "会话目标", "CONVERSATION_ROOT_UNAVAILABLE")

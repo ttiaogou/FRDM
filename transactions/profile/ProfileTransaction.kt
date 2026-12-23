@@ -45,13 +45,11 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
     }
 }
 
-@Suppress("DEPRECATION")
-internal fun profileBackControl(root: AccessibilityNodeInfo): Rect? {
-    val nodes = root.findAccessibilityNodeInfosByViewId("$MOMO:id/iv_back")
-    return try {
-        nodes.firstOrNull { it.isVisibleToUser && it.isEnabled && it.bounds.valid() }?.bounds
-    } finally { nodes.forEach { it.recycle() } }
-}
+private fun ProfileSurface.hasProfileTabs(): Boolean = tabTitles?.any { title ->
+    val label = title.label()
+    title.tabParent() != null &&
+        (label.startsWith("动态") || label in setOf("关于他", "关于她", "关于TA"))
+} == true
 
 internal class IdRead(
     val value: String?,
@@ -122,7 +120,7 @@ interface ProfileVisitTransaction {
     enum class Outcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
     enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     /** Reading completion does not imply a page return; returnFromProfile owns that action. */
-    data class VisitResult(val status: Status, val reason: String? = null, val returnStatus: Status? = null)
+    data class VisitResult(val status: Status, val reason: String? = null)
     data class Result(
         val outcome: Outcome,
         val contactId: String? = null
@@ -130,7 +128,7 @@ interface ProfileVisitTransaction {
     fun captureIdentity(): Result
     fun browsePersonalDynamics(threshold: Int?): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
-    fun returnFromProfile(): Status
+    fun returnFromProfile(page: AccessibilityNodeInfo): Status
 }
 
 fun createProfileVisitTransaction(
@@ -152,18 +150,6 @@ internal class ProfileTransaction(
 
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
-
-    @Suppress("DEPRECATION")
-    private fun readRoot(): AccessibilityNodeInfo? {
-        if (interrupted()) return null
-        val root = service.rootInActiveWindow ?: return null
-        var retained = false
-        try {
-            if (root.packageName?.toString() != MOMO || interrupted()) return null
-            retained = true
-            return root.owned()
-        } finally { if (!retained) root.recycle() }
-    }
 
     private inline fun <T : Any> readControl(
         onEnded: (String) -> Unit = {},
@@ -201,7 +187,9 @@ internal class ProfileTransaction(
     }
 
     override fun captureIdentity(): ProfileResult = withRoots {
-            val (current, initial) = readControl({ reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId) }
+            val (current, initial) = readControl({ reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
+                profileId(surface).takeIf { id -> id.value != null || id.conflict || surface.hasProfileTabs() }
+            } }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
@@ -243,27 +231,38 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
-                val (page, label) = readControl({ reason ->
-                    return@withRoots if (reason == "CONTROL_UNAVAILABLE")
-                        ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason, returnFromProfile())
-                    else ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, reason)
-                }) { run {
-                    val titles = it.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
-                    try {
-                        val visible = titles.filter { node ->
-                            node.packageName?.toString() == MOMO && node.windowId == it.windowId &&
-                                node.kind("TextView") && node.isVisibleToUser && node.bounds.valid() && !node.protectedText()
-                        }
-                        val labels = visible.map { node ->
-                            node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
-                                ?: node.contentDescription?.toString()?.trim().orEmpty()
-                        }
-                        labels.firstOrNull { it.startsWith("动态") }
-                            ?: if (labels.any { it in setOf("关于他", "关于她", "关于TA") }) "" else null
-                    } finally { titles.forEach { node -> if (node !== it) node.recycle() } }
-                } }
-                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
-                val count = dynamicCount(label)
+        fun readLabel(root: AccessibilityNodeInfo): String? {
+            val titles = root.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+            try {
+                val labels = titles.filter { node ->
+                    node.packageName?.toString() == MOMO && node.windowId == root.windowId &&
+                        node.kind("TextView") && node.isVisibleToUser && node.bounds.valid() && !node.protectedText()
+                }.map { node ->
+                    node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        ?: node.contentDescription?.toString()?.trim().orEmpty()
+                }
+                return labels.firstOrNull { it.startsWith("动态") }
+                    ?: if (labels.any { it in setOf("关于他", "关于她", "关于TA") }) "" else null
+            } finally { titles.forEach { if (it !== root) it.recycle() } }
+        }
+        var (page, label) = readControl({ reason ->
+            return@withRoots ProfileVisitTransaction.VisitResult(
+                if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED
+                else ProfileVisitTransaction.Status.CANCELLED, reason)
+        }, ::readLabel) ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED)
+        if (dynamicCount(label) == 0) {
+            roots.remove(page)
+            page.recycle()
+            Thread.sleep(500L)
+            val fresh = readControl({ reason ->
+                return@withRoots ProfileVisitTransaction.VisitResult(
+                    if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED
+                    else ProfileVisitTransaction.Status.CANCELLED, reason)
+            }, ::readLabel) ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED)
+            page = fresh.first
+            label = fresh.second
+        }
+        val count = dynamicCount(label)
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count != null && count > threshold) {
                     roots.remove(page)
@@ -282,18 +281,34 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(): ProfileVisitTransaction.Status = withRoots {
-        val page = readRoot()
-        val backTarget = page?.let(::profileBackControl)
-        if (page == null || backTarget == null) {
-            RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE")
-            return@withRoots ProfileVisitTransaction.Status.FAILED
+    override fun returnFromProfile(page: AccessibilityNodeInfo): ProfileVisitTransaction.Status {
+        if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
+        if (page.packageName?.toString() != MOMO) {
+            report("PAGE_DEPARTED", "NORMAL")
+            return ProfileVisitTransaction.Status.CANCELLED
         }
+        val backTarget = PageTree.read(page)?.let(::ProfileSurface)?.use { surface ->
+            val recognized = surface.hasProfileTabs()
+            if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
+            if (!recognized) {
+                report("PROFILE_RETURN_SURFACE_UNCONFIRMED", "FAULT")
+                return ProfileVisitTransaction.Status.UNKNOWN
+            }
+            surface.tree.find("iv_back")?.firstOrNull { surface.tree.usable(it) }?.node?.bounds
+        } ?: run {
+            if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
+            report("PROFILE_RETURN_TARGET_UNCONFIRMED", "FAULT")
+            return ProfileVisitTransaction.Status.FAILED
+        }
+        if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
-        if (gestureTool.tap(service, page, backTarget, description = "资料返回") != GestureStatus.COMPLETED) {
-            return@withRoots ProfileVisitTransaction.Status.FAILED
+        val status = gestureTool.tap(service, page, backTarget, description = "资料返回")
+        if (status != GestureStatus.COMPLETED) {
+            if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
+            report("PROFILE_RETURN_ACTION_${status.name}", "FAULT")
+            return ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
-        ProfileVisitTransaction.Status.COMPLETED
+        return ProfileVisitTransaction.Status.COMPLETED
     }
 }
