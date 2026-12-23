@@ -126,15 +126,14 @@ internal class DynamicReadingTransaction(
     }
 
     private fun returnToParent(
-        page: AccessibilityNodeInfo,
-        close: Rect?,
         parentMatches: (AccessibilityNodeInfo) -> Boolean,
-        readingFailure: String? = null
+        readingFailure: String? = null,
+        action: () -> GestureStatus
     ): Result {
         val readingStatus = if (readingFailure == null) Status.COMPLETED else Status.FAILED
         val confirmed = try {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val status = if (close == null) gestureTool.edgeBack(service, page) else gestureTool.tap(service, page, close)
+            val status = action()
             if (status == GestureStatus.COMPLETED)
                 RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -178,14 +177,17 @@ internal class DynamicReadingTransaction(
             RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
             return Result(Status.FAILED, false, reason)
         }
-        val surface = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
+        val fact = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
+        if (fact === LocationCheckIn)
+            return returnToParent(parentMatches, readingFailure = reason) { gestureTool.edgeBack(service, page) }
+        val surface = fact as? ReadingSurface
         val close = surface?.close
         if (close == null) {
             RuntimeLog.fault("动态详情", "返回结果",
                 if (surface == null) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_RETURN_CONTROL_UNAVAILABLE")
             return Result(Status.FAILED, false, reason)
         }
-        return returnToParent(page, close, parentMatches, readingFailure = reason)
+        return returnToParent(parentMatches, readingFailure = reason) { gestureTool.tap(service, page, close) }
     }
 
     override fun execute(parentMatches: (AccessibilityNodeInfo) -> Boolean): Result {
@@ -209,13 +211,14 @@ internal class DynamicReadingTransaction(
                     if (parentMatches(page))
                         return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST",
                             parentConfirmed = true)
-                    if (DynamicReadingPage.isLocationCheckIn(page))
-                        return returnToParent(page, null, parentMatches)
                     if (departed(page)) return detailScopeLeft(Status.CANCELLED, false)
                     val now = clock()
                     val returnOnly = facts != null && (now >= deadline ||
                         (completed >= planned && now - since >= interval))
-                    val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
+                    val fact = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
+                    if (fact === LocationCheckIn)
+                        return returnToParent(parentMatches) { gestureTool.edgeBack(service, page) }
+                    val surface = fact as? ReadingSurface
                     if (surface == null) {
                         val kind = entered
                         if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
@@ -283,7 +286,7 @@ internal class DynamicReadingTransaction(
                             return Result(Status.COMPLETED, false, "INTERRUPTED")
                         }
                         val close = surface.close
-                        if (close != null) return returnToParent(page, close, parentMatches)
+                        if (close != null) return returnToParent(parentMatches) { gestureTool.tap(service, page, close) }
                         RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_CONTROL_UNAVAILABLE")
                         return Result(Status.COMPLETED, false, "DETAIL_RETURN_CONTROL_UNAVAILABLE")
                     }
