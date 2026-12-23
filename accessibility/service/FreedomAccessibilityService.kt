@@ -210,13 +210,17 @@ class FreedomAccessibilityService : AccessibilityService() {
         // Event metadata only filters unrelated content; the active root remains authoritative.
         if (!windowChanged && eventPackage != null && eventPackage != targetPackage &&
             eventPackage != WECHAT_OBSERVATION_PACKAGE) return
+        val activeRootStarted = android.os.SystemClock.elapsedRealtime()
         val root = rootInActiveWindow
+        val activeRootWindowId: Int?
         val activePackage = try {
+            activeRootWindowId = root?.windowId
             root?.packageName?.toString()
         } finally {
             @Suppress("DEPRECATION")
             root?.recycle()
         }
+        val activeRootFinished = android.os.SystemClock.elapsedRealtime()
         val belongsToTarget = activePackage == targetPackage
         val changed = targetWindow != belongsToTarget
         synchronized(nativeChange) {
@@ -246,6 +250,9 @@ class FreedomAccessibilityService : AccessibilityService() {
                 .put("packageName", eventPackage ?: org.json.JSONObject.NULL)
                 .put("eventWindowId", event.windowId)
                 .put("activePackage", activePackage ?: org.json.JSONObject.NULL)
+                .put("activeRootWindowId", activeRootWindowId ?: org.json.JSONObject.NULL)
+                .put("activeRootCaptureStartedElapsedRealtime", activeRootStarted)
+                .put("activeRootCaptureMs", activeRootFinished - activeRootStarted)
             if (android.os.Build.VERSION.SDK_INT >= 28) {
                 facts.put("windowChanges", event.windowChanges)
             }
@@ -291,6 +298,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
                 })
             }
+            facts.put("factsCaptureFinishedElapsedRealtime", android.os.SystemClock.elapsedRealtime())
             RuntimeLog.nativeEvent(facts.toString())
             if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
         }
@@ -330,7 +338,8 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     @Suppress("DEPRECATION")
     private fun nativeSourceFacts(record: android.view.accessibility.AccessibilityRecord): org.json.JSONObject {
-        val result = org.json.JSONObject()
+        val started = android.os.SystemClock.elapsedRealtime()
+        val result = org.json.JSONObject().put("captureStartedElapsedRealtime", started)
         try {
             val source = record.source
             if (source == null) return result.put("status", "NULL")
@@ -359,6 +368,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         } catch (failure: Exception) {
             return result.put("status", "FAILED")
                 .put("errorType", failure.javaClass.name)
+        } finally {
+            result.put("captureMs", android.os.SystemClock.elapsedRealtime() - started)
         }
     }
 
@@ -392,7 +403,8 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     @Suppress("DEPRECATION")
     private fun nativeRelatedNodeFacts(acquire: () -> android.view.accessibility.AccessibilityNodeInfo?): org.json.JSONObject {
-        val result = org.json.JSONObject()
+        val started = android.os.SystemClock.elapsedRealtime()
+        val result = org.json.JSONObject().put("captureStartedElapsedRealtime", started)
         try {
             val node = acquire() ?: return result.put("status", "NULL")
                 .put("node", org.json.JSONObject.NULL)
@@ -411,6 +423,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         } catch (failure: Exception) {
             return result.put("status", "FAILED")
                 .put("errorType", failure.javaClass.name)
+        } finally {
+            result.put("captureMs", android.os.SystemClock.elapsedRealtime() - started)
         }
     }
 
