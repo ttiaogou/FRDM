@@ -11,21 +11,23 @@ import com.freedom.core.accessibility.gesture.*
 
 @Suppress("DEPRECATION")
 private fun permitsWindow(service: AccessibilityService, windowId: Int, area: Rect,
-                          expectedPackage: String): Boolean {
-    if (area.isEmpty) return false
+                          expectedPackage: String, reject: (String) -> Boolean): Boolean {
+    if (area.isEmpty) return reject("trajectory_empty; trajectory=$area")
     val windows = service.windows
     try {
-        val target = windows.singleOrNull { it.id == windowId && it.isActive } ?: return false
-        if (!Rect().also { target.getBoundsInScreen(it) }.contains(area)) return false
-        val root = target.root ?: return false
-        try { if (root.packageName?.toString() != expectedPackage || root.windowId != windowId) return false } finally { root.recycle() }
+        val target = windows.singleOrNull { it.id == windowId && it.isActive }
+            ?: return reject("active_window_mismatch; expected=$windowId; windows=${windows.map { "${it.id}:${it.isActive}" }}")
+        val bounds = Rect().also { target.getBoundsInScreen(it) }
+        if (!bounds.contains(area)) return reject("trajectory_outside_window; window=$bounds; trajectory=$area")
+        val root = target.root ?: return reject("target_root_unavailable; window=$windowId")
+        try { if (root.packageName?.toString() != expectedPackage || root.windowId != windowId) return reject("target_root_mismatch; expected=$expectedPackage/$windowId; actual=${root.packageName}/${root.windowId}") } finally { root.recycle() }
         for (other in windows) {
             if (other.layer <= target.layer || !Rect.intersects(Rect().also { other.getBoundsInScreen(it) }, area)) continue
-            if (other.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || other.isActive || other.isFocused) return false
-            val overlay = other.root ?: return false
+            if (other.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || other.isActive || other.isFocused) return reject("overlapping_window; id=${other.id}; type=${other.type}; layer=${other.layer}; active=${other.isActive}; focused=${other.isFocused}; bounds=${Rect().also { other.getBoundsInScreen(it) }}; trajectory=$area")
+            val overlay = other.root ?: return reject("overlay_root_unavailable; window=${other.id}")
             try {
                 if (overlay.windowId != other.id || overlay.packageName?.toString() != service.packageName ||
-                    overlay.contentDescription?.toString() != "FRDM physical gesture visualization") return false
+                    overlay.contentDescription?.toString() != "FRDM physical gesture visualization") return reject("overlay_identity_mismatch; window=${other.id}; rootWindow=${overlay.windowId}; package=${overlay.packageName}; descriptionMatches=${overlay.contentDescription?.toString() == "FRDM physical gesture visualization"}")
             } finally { overlay.recycle() }
         }
         return true
@@ -44,9 +46,13 @@ private fun GestureApi.perform(
     }
     val windowId = page.windowId
     val guard = GestureRequestGuard { actual, trajectory, _, dispatch ->
-        if (actual !== request) return@GestureRequestGuard false
+        fun reject(reason: String): Boolean {
+            runCatching { RuntimeLog.fault("手势", request.description, "DISPATCH_REJECT; requestId=${request.id}; $reason") }
+            return false
+        }
+        if (actual !== request) return@GestureRequestGuard reject("request_identity_mismatch")
         val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
-        if (!permitsWindow(service, windowId, area, expectedPackage)) return@GestureRequestGuard false
+        if (!permitsWindow(service, windowId, area, expectedPackage, ::reject)) return@GestureRequestGuard false
         dispatch { }
     }
     return try {

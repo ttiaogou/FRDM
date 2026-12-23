@@ -173,6 +173,10 @@ internal class GestureEngine(
     ) {
         val trajectoryBounds = command.gesture.trajectoryBounds()
         var nextSegment = 0
+        fun reject(reason: String): Boolean {
+            runCatching { RuntimeLog.fault("手势", entry.request.description, "DISPATCH_REJECT; requestId=${entry.request.id}; $reason") }
+            return false
+        }
         val guard = GestureDispatchGuard { segmentIndex, action ->
             // The adapter advances only after the preceding retained pointer completed.
             // An independent gesture cannot acquire a continuation authorization.
@@ -182,7 +186,7 @@ internal class GestureEngine(
             val ready = synchronized(lock) {
                 continuation && segmentIndex == nextSegment && current(entry)
             }
-            if (!ready) false
+            if (!ready) reject("segment_not_ready; segment=$segmentIndex; next=$nextSegment; continuation=$continuation")
             else {
                 var invoked = false
                 var accepted = false
@@ -193,9 +197,10 @@ internal class GestureEngine(
                         // The request's caller holds its final dispatch validation boundary here.
                         // Recheck the exact entry, sequence and display after the read,
                         // then keep both boundaries through the actual platform call.
-                        if (invoked || segmentIndex != nextSegment || !current(entry) ||
-                            !validator.coordinatesCurrent(command)
-                        ) false
+                        if (invoked || segmentIndex != nextSegment || !current(entry))
+                            reject("dispatch_entry_changed; segment=$segmentIndex; next=$nextSegment; invoked=$invoked")
+                        else if (!validator.coordinatesCurrent(command))
+                            reject("dispatch_coordinate_context_changed; expected=${command.executionContext.coordinateContext}")
                         else {
                             invoked = true
                             markAttempted()
@@ -244,6 +249,7 @@ internal class GestureEngine(
                 }
             }
         }.getOrElse {
+            reject("dispatch_exception; type=${it.javaClass.simpleName}")
             if (synchronized(lock) { entry.attempted }) GestureSubmission.REJECTED
             else GestureSubmission.DEFERRED_NOT_READY
         }

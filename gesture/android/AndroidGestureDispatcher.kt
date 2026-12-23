@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.os.Handler
 import android.os.HandlerThread
+import com.freedom.runtimelog.RuntimeLog
 import com.freedom.core.accessibility.api.GestureCompletion
 import com.freedom.core.accessibility.api.GestureExecutionPort
 import com.freedom.gesture.api.GestureDispatchGuard
@@ -34,6 +35,9 @@ internal class AndroidGestureDispatcher(
     ): GestureSubmission {
         var dispatchTimestampReported = false
         var firstDispatchRefused = false
+        fun evidence(reason: String) {
+            runCatching { RuntimeLog.fault("手势", "原生派发", "DISPATCH_REJECT; requestId=$commandId; $reason") }
+        }
 
         fun reportPlatformDispatch() {
             if (!dispatchTimestampReported) {
@@ -54,12 +58,14 @@ internal class AndroidGestureDispatcher(
             )
             addAll(spec.additionalStrokes)
         }
-        if (strokes.isEmpty()) return GestureSubmission.DEFERRED_NOT_READY
+        if (strokes.isEmpty()) { evidence("native_strokes_empty"); return GestureSubmission.DEFERRED_NOT_READY }
 
         // Convert every path before beginning platform dispatch. A malformed later segment must
         // never leave a finger-down prefix with no valid continuation or release geometry.
         val paths = strokes.map { stroke ->
-            AndroidGesturePathFactory.create(stroke.commands) ?: return GestureSubmission.DEFERRED_NOT_READY
+            AndroidGesturePathFactory.create(stroke.commands) ?: run {
+                evidence("native_path_invalid"); return GestureSubmission.DEFERRED_NOT_READY
+            }
         }
         val hasContinuation = strokes.drop(1).any { it.continuationOfPrevious }
         if (hasContinuation &&
@@ -88,14 +94,17 @@ internal class AndroidGestureDispatcher(
                         stroke.durationMs,
                         stroke.willContinue
                     )
-                }.getOrNull() ?: run {
+                }.getOrElse {
+                    evidence("native_stroke_build_failed; index=$index; type=${it.javaClass.simpleName}")
                     return GestureSubmission.DEFERRED_NOT_READY
                 }
                 if (!runCatching { builder.addStroke(androidStroke) }.isSuccess) {
+                    evidence("native_add_stroke_failed; index=$index")
                     return GestureSubmission.DEFERRED_NOT_READY
                 }
             }
-            val description = runCatching { builder.build() }.getOrNull() ?: run {
+            val description = runCatching { builder.build() }.getOrElse {
+                evidence("native_description_build_failed; type=${it.javaClass.simpleName}")
                 return GestureSubmission.DEFERRED_NOT_READY
             }
             val accepted = runCatching {
@@ -115,9 +124,13 @@ internal class AndroidGestureDispatcher(
                         callbackHandler
                     )
                     firstDispatchRefused = !result
+                    if (!result) evidence("native_dispatch_returned_false")
                     result
                 }
-            }.getOrDefault(false)
+            }.getOrElse {
+                evidence("native_dispatch_exception; type=${it.javaClass.simpleName}")
+                false
+            }
             return if (accepted) GestureSubmission.ACCEPTED else if (dispatchTimestampReported && !firstDispatchRefused)
                 GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
         }
