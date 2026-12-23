@@ -231,7 +231,7 @@ internal class PersonalDynamicTransaction(
                 }
                 roots.remove(page)
                 page.recycle()
-                val returned = createDetail().execute(alreadyEntered = true)
+                val returned = createDetail().execute(entryTapDispatched = true)
                 if (!returned.returnedToParent || returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
