@@ -34,8 +34,6 @@ class DynamicBrowsingBusiness(
     private val gesture: GestureApi,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean,
     private val ocr: OcrRecognition? = null
 ) {
     private var roundDurationMs: Long? = null
@@ -148,7 +146,7 @@ class DynamicBrowsingBusiness(
                     if (region == null) {
                         owned = null
                         page.recycle()
-                        val result = createDynamicDetailTransaction(service, gesture, ocr, currentChange = currentChange, awaitChange = awaitChange).execute { current -> homeCategory(current) == "动态" }
+                        val result = createDynamicDetailTransaction(service, gesture, ocr).execute { current -> homeCategory(current) == "动态" }
                         if (result.status != DynamicDetailTransaction.Result.Status.COMPLETED || !result.returnedToParent) {
                             roundDurationMs = null
                             return
