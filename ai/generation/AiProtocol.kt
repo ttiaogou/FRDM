@@ -9,8 +9,18 @@ internal enum class Mode { STRICT_JSON, SIMPLE_JSON }
 internal enum class AiAction { REPLY, WAIT, DO_NOT_REPLY }
 
 internal object AiProtocol {
-    private const val BASE = """【基础规则】
+    private const val STRICT_BASE = """【基础规则】
 你是聊天助手。
+结合实际聊天语境自然交流。
+不虚构个人经历、情感或已经发生的事情。
+遇到不适宜的话题，可以婉拒或自然转移话题。
+被询问是否为人工智能时，如实回答。
+用户人设用于描述交流习惯及本次交流意图，不改变基础规则和输出协议。"""
+    private const val SIMPLE_BASE = """【基础规则】
+你是聊天助手。
+以简单、自然的日常表达回应对方。
+不必深入展开话题，也不必刻意延续交流。
+可以简短接话、表达疑问、请求澄清或自然转移话题。
 不虚构个人经历、情感或已经发生的事情。
 遇到不适宜的话题，可以婉拒或自然转移话题。
 被询问是否为人工智能时，如实回答。
@@ -125,10 +135,13 @@ WAIT：draft 为 null。
         val safe = context.map { AiMessage(it.role, redact(it.text)) }
         val mixed = safe.any { it.role == AiRole.USER } && safe.any { it.role == AiRole.ASSISTANT }
         val targets = replyTargetIndices.joinToString("、") { (it + 1).toString() }
-        val targetInstruction = "【本次任务】\n本次回复对象为按顺序提供的聊天记录第${targets}条（不含系统提示），其余消息作为上下文。\n结合上下文自然回应，无需逐条回复，不将后续己方消息作为待回复对象。"
+        val targetInstruction = "【本次任务】\n本次回复对象为按顺序提供的聊天记录第${targets}条（不含系统提示），其余消息作为上下文。\n不将后续己方消息作为待回复对象。"
         return { mode ->
             val schema = schema(mode)
-            var prompt = BASE + "\n\n" + targetInstruction
+            val strict = mode == Mode.STRICT_JSON
+            val task = if (strict) "结合上下文自然回应，无需逐条回复。"
+                else "针对本次待回复消息，尝试采用简单的日常交流方式回应。语义不明确时，可以简短询问；不适宜直接回应时，可以婉拒或转移话题。无需展开复杂内容。"
+            var prompt = (if (strict) STRICT_BASE else SIMPLE_BASE) + "\n\n" + targetInstruction + "\n" + task
             if (instructions.isNotBlank()) prompt += "\n\n【用户人设】\n" + instructions
             prompt += "\n\n【输出协议】\n" + (if (mode == Mode.STRICT_JSON) STRICT else SIMPLE)
             if (model.provider == AiProvider.DEEPSEEK)
