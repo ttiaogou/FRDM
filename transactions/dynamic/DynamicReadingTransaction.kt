@@ -177,10 +177,7 @@ internal class DynamicReadingTransaction(
             RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
             return Result(Status.FAILED, false, reason)
         }
-        val fact = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
-        if (fact === LocationCheckIn)
-            return returnToParent(parentMatches, readingFailure = reason) { gestureTool.edgeBack(service, page) }
-        val surface = fact as? ReadingSurface
+        val surface = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
         val close = surface?.close
         if (close == null) {
             RuntimeLog.fault("动态详情", "返回结果",
@@ -215,10 +212,7 @@ internal class DynamicReadingTransaction(
                     val now = clock()
                     val returnOnly = facts != null && (now >= deadline ||
                         (completed >= planned && now - since >= interval))
-                    val fact = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
-                    if (fact === LocationCheckIn)
-                        return returnToParent(parentMatches) { gestureTool.edgeBack(service, page) }
-                    val surface = fact as? ReadingSurface
+                    val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
                         val kind = entered
                         if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)

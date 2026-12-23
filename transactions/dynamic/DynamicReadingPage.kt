@@ -21,9 +21,6 @@ import com.freedom.reading.ImagePosition
 
 internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO }
 
-internal sealed interface DynamicPageFact
-internal object LocationCheckIn : DynamicPageFact
-
 internal data class ReadingSurface(
     val kind: ReadingKind,
     val close: Rect?,
@@ -36,14 +33,14 @@ internal data class ReadingSurface(
     val images: Int? = null,
     val commentCount: Int? = null,
     val likes: Int? = null
-) : DynamicPageFact
+)
 
 private fun AccessibilityNodeInfo.returnBounds() = bounds.takeIf { isVisibleToUser && isEnabled }
 internal object DynamicReadingPage {
     private val digits = Regex("""^\d+$""")
 
     @Suppress("DEPRECATION")
-    fun read(root: AccessibilityNodeInfo, entered: ReadingKind? = null, facts: Boolean = true, returnOnly: Boolean = false): DynamicPageFact? {
+    fun read(root: AccessibilityNodeInfo, entered: ReadingKind? = null, facts: Boolean = true, returnOnly: Boolean = false): ReadingSurface? {
         val w = activeBounds(root) ?: return null
         val nodes = ReadingNodes(root, w)
         return with(nodes) {
@@ -82,9 +79,6 @@ internal object DynamicReadingPage {
             val lists = mutableListOf<AccessibilityNodeInfo>()
             val headers = mutableListOf<AccessibilityNodeInfo>()
             for (node in root.walk { !it.kind("RecyclerView") }) {
-                if (node.kind("ViewGroup") && childOrNull(node, 1)?.let {
-                        it.kind("TextView") && it.text?.toString() == "地点打卡" && it.isVisibleToUser
-                    } == true) return LocationCheckIn
                 if (!returnOnly && node.kind("RecyclerView")) lists.add(node)
                 if (header(node)) headers.add(node)
             }
