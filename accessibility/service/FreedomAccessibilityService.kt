@@ -249,10 +249,11 @@ class FreedomAccessibilityService : AccessibilityService() {
             if (android.os.Build.VERSION.SDK_INT >= 28) {
                 facts.put("windowChanges", event.windowChanges)
             }
-            val confirmedWechat = eventPackage == WECHAT_OBSERVATION_PACKAGE &&
-                activePackage == WECHAT_OBSERVATION_PACKAGE
-            facts.put("recordAttributesCaptured", confirmedWechat)
-            if (confirmedWechat) {
+            val captureRecordAttributes =
+                (eventPackage == WECHAT_OBSERVATION_PACKAGE || eventPackage == null) &&
+                (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)
+            facts.put("recordAttributesCaptured", captureRecordAttributes)
+            if (captureRecordAttributes) {
                 val attributes = nativeRecordFacts(event)
                 val keys = attributes.keys()
                 while (keys.hasNext()) {
@@ -272,8 +273,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 }
                 facts.put("records", records)
             }
-            if ((eventPackage == WECHAT_OBSERVATION_PACKAGE || eventPackage == null) &&
-                (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)) {
+            if (captureRecordAttributes) {
                 facts.put("source", nativeSourceFacts(event))
             } else {
                 facts.put("source", org.json.JSONObject().put("status", "NOT_REQUESTED"))
