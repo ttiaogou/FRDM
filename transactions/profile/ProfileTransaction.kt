@@ -241,21 +241,13 @@ internal class ProfileTransaction(
                     return@withRoots if (reason == "CONTROL_UNAVAILABLE")
                         ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason)
                     else ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, reason)
-                }) { run {
-                    val titles = it.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
-                    try {
-                        val visible = titles.filter { node ->
-                            node.packageName?.toString() == MOMO && node.windowId == it.windowId &&
-                                node.kind("TextView") && node.isVisibleToUser && node.bounds.valid() && !node.protectedText()
-                        }
-                        val labels = visible.map { node ->
-                            node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
-                                ?: node.contentDescription?.toString()?.trim().orEmpty()
-                        }
+                }) { root ->
+                    PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
+                        val labels = surface.tabTitles?.map { it.label() }.orEmpty()
                         labels.firstOrNull { it.startsWith("动态") }
                             ?: if (labels.any { it in setOf("关于他", "关于她", "关于TA") }) "" else null
-                    } finally { titles.forEach { node -> if (node !== it) node.recycle() } }
-                } }
+                    }
+                }
                     ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
                 val count = dynamicCount(label)
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
