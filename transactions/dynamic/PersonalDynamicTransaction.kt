@@ -234,6 +234,7 @@ internal class PersonalDynamicTransaction(
                 val returned = createDetail().execute(entryTapAttempted = true) { current ->
                     PageTree.read(current)?.let(::ProfileSurface)?.use { profileTabSelection(it) == true } == true
                 }
+                if (interrupted()) throw InterruptedException()
                 if (!returned.returnedToParent || returned.status != DynamicDetailTransaction.Result.Status.COMPLETED) {
                     done(ProfileVisitTransaction.VisitResult(
                         if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
