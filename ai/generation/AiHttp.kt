@@ -15,7 +15,8 @@ internal sealed interface WireResult {
     ) : WireResult
 
     class Error(
-        val code: AiError
+        val code: AiError,
+        val detail: String? = null
     ) : WireResult
 }
 
@@ -37,10 +38,8 @@ internal class AiHttp(
         if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
         val connection = try {
             openConnection(URL(model.endpoint()))
-        } catch (
-            _: Exception
-        ) {
-            return WireResult.Error(AiError.TRANSPORT)
+        } catch (error: Exception) {
+            return WireResult.Error(AiError.TRANSPORT, "stage=OPEN_CONNECTION; exception=${error.javaClass.simpleName}")
         }
         try {
             connection.requestMethod = "POST"
@@ -52,7 +51,7 @@ internal class AiHttp(
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
             val bytes = payload.toString().toByteArray(Charsets.UTF_8)
-            if (bytes.size > LIMIT) return WireResult.Error(AiError.HTTP_413)
+            if (bytes.size > LIMIT) return WireResult.Error(AiError.HTTP_413, "LOCAL_REQUEST_SIZE_LIMIT")
             connection.setFixedLengthStreamingMode(bytes.size)
             if (Thread.currentThread().isInterrupted) return WireResult.Error(AiError.CANCELLED)
             connection.outputStream.use { out ->
@@ -68,11 +67,12 @@ internal class AiHttp(
             val body = connection.inputStream.use { readBounded(it, model.timeoutMillis) }
                 ?: return WireResult.Error(if (!Thread.currentThread().isInterrupted) AiError.RESPONSE_TOO_LARGE else AiError.CANCELLED)
             return if (!Thread.currentThread().isInterrupted) decode(model, body) else WireResult.Error(AiError.CANCELLED)
-        } catch (_: SocketTimeoutException) {
-            return WireResult.Error(AiError.TIMEOUT)
-        } catch (_: Exception) {
+        } catch (error: SocketTimeoutException) {
+            return WireResult.Error(AiError.TIMEOUT, "exception=${error.javaClass.simpleName}")
+        } catch (error: Exception) {
             val interrupted = Thread.currentThread().isInterrupted
-            return WireResult.Error(if (interrupted) AiError.CANCELLED else AiError.TRANSPORT)
+            return WireResult.Error(if (interrupted) AiError.CANCELLED else AiError.TRANSPORT,
+                "exception=${error.javaClass.simpleName}")
         } finally {
             connection.disconnect()
         }
@@ -112,7 +112,7 @@ internal class AiHttp(
                     429 -> AiError.HTTP_429
                     in 500..599 -> AiError.HTTP_5XX
                     else -> AiError.HTTP_OTHER
-                }
+                }, "httpStatus=$status"
             )
 
         fun decode(
@@ -136,13 +136,18 @@ internal class AiHttp(
                     }
                     else -> null
                 }
+                val finishDetail = when (finishRaw) {
+                    null -> "missing"
+                    "stop", "length", "content_filter", "tool_calls", "function_call", "insufficient_system_resource" -> finishRaw
+                    else -> "other"
+                }
                 if (text.isNullOrBlank())
-                    WireResult.Error(AiError.EMPTY_OUTPUT)
+                    WireResult.Error(AiError.EMPTY_OUTPUT, "finishReason=$finishDetail")
                 else if (finishRaw != null && finishRaw != "stop")
-                    WireResult.Error(AiError.INVALID_PROTOCOL)
+                    WireResult.Error(AiError.INVALID_PROTOCOL, "finishReason=$finishDetail")
                 else WireResult.Body(text)
             } catch (_: Exception) {
-                WireResult.Error(AiError.INVALID_PROTOCOL)
+                WireResult.Error(AiError.INVALID_PROTOCOL, "RESPONSE_ENVELOPE_INVALID")
             }
         }
     }

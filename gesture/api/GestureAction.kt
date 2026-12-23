@@ -23,8 +23,9 @@ private fun permitsWindow(service: AccessibilityService, windowId: Int, area: Re
         val root = target.root ?: return reject("target_root_unavailable; window=$windowId")
         try { if (root.packageName?.toString() != expectedPackage || root.windowId != windowId) return reject("target_root_mismatch; expected=$expectedPackage/$windowId; actual=${root.packageName}/${root.windowId}") } finally { root.recycle() }
         for (other in windows) {
+            if (other.layer <= target.layer) continue
             val otherBounds = Rect().also { other.getBoundsInScreen(it) }
-            if (other.layer <= target.layer || !Rect.intersects(otherBounds, area)) continue
+            if (!Rect.intersects(otherBounds, area)) continue
             // 边缘返回的起点允许位于非活动、非焦点的右侧系统边缘带；
             // 普通手势及覆盖轨迹内部的系统窗口仍沿用原有拒绝规则。
             if (request.intent == GestureIntent.EdgeBack &&

@@ -4,9 +4,15 @@ import com.freedom.ai.api.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class Mode { STRICT_JSON, SIMPLE_JSON }
+internal enum class Mode { STRICT_JSON, NATIVE_TEXT }
 
 internal enum class AiAction { REPLY, WAIT, DO_NOT_REPLY }
+
+internal sealed interface ParsedReply {
+    class Reply(val draft: String) : ParsedReply
+    data object NoReply : ParsedReply
+    class Invalid(val reason: String) : ParsedReply
+}
 
 internal object AiProtocol {
     private const val STRICT_BASE = """【基础规则】
@@ -21,13 +27,13 @@ internal object AiProtocol {
 按真实节奏把回复拆成多条独立短消息，每条像真人聊天一样短。
 如果对方消息包含性暗示、约炮或让我感到不适的骚扰。立即停止暧昧风格并婉拒或自然转移话题。
 用户人设用于补充人设风格、交流习惯，不改变基础规则和输出协议。"""
-    private const val STRICT = """按接口要求返回完整 JSON。
+    private const val STRICT = """按接口要求只返回 action 和 draft 两个 JSON 字段。
 REPLY：填写 draft。
 WAIT 或 DO_NOT_REPLY：draft 为 null。
 回复包含多条消息时，每条消息各占一行。"""
-    private const val SIMPLE = """只返回 action 和 draft 两个 JSON 字段。
-REPLY：填写 draft。
-WAIT：draft 为 null。
+    private const val NO_REPLY_MARKER = "[[NO_REPLY]]"
+    private const val SIMPLE = """直接输出可发送的纯文本，不要输出 JSON、解释或 Markdown。
+如果决定等待或不回复，只输出 [[NO_REPLY]]。
 回复包含多条消息时，每条消息各占一行。"""
     private val identity =
         Regex("(?<![0-9])[1-9][0-9]{5}(?:18|19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx](?![0-9])")
@@ -78,36 +84,25 @@ WAIT：draft 为 null。
             email.containsMatchIn(normalized)
     }
 
-    /** Validate only transport format and size. The caller supplies the already
+    /** Validate only text format. The caller supplies the already
      * admitted body; do not classify symbols, strip text or judge recognition. */
     fun safeText(text: String): String? =
         text.takeIf {
-            it.isNotBlank() && it.length <= 2000 &&
+            it.isNotBlank() &&
                 it.codePoints().noneMatch { cp ->
                     cp in 0xD800..0xDFFF ||
-                        Character.isISOControl(cp) && cp != 10 && cp != 9
+                        Character.isISOControl(cp) && cp != 10 && cp != 13 && cp != 9
                 }
         }
 
-    fun schema(mode: Mode): JSONObject {
+    fun schema(): JSONObject {
         val properties = JSONObject().put(
             "action",
             JSONObject()
                 .put("type", "string")
                 .put("enum", JSONArray(listOf("REPLY", "DO_NOT_REPLY", "WAIT")))
         )
-        if (mode == Mode.STRICT_JSON) {
-            properties.put(
-                "reason",
-                JSONObject()
-                    .put("type", "string")
-                    .put("minLength", 1)
-                    .put("maxLength", 120)
-                    .put("pattern", "^[A-Z0-9_]+$")
-            )
-            properties.put("reasonDetail", JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 1000))
-        }
-        properties.put("draft", JSONObject().put("type", JSONArray(listOf("string", "null"))).put("maxLength", 2000))
+        properties.put("draft", JSONObject().put("type", JSONArray(listOf("string", "null"))))
         return JSONObject()
             .put("type", "object")
             .put("additionalProperties", false)
@@ -115,7 +110,7 @@ WAIT：draft 为 null。
             .put(
                 "required",
                 JSONArray(
-                    if (mode == Mode.STRICT_JSON) listOf("action", "reason", "reasonDetail", "draft") else listOf("action", "draft")
+                    listOf("action", "draft")
                 )
             )
     }
@@ -133,16 +128,15 @@ WAIT：draft 为 null。
         val targets = replyTargetIndices.joinToString("、") { (it + 1).toString() }
         val targetInstruction = "【本次任务】\n本次回复对象为按顺序提供的聊天记录第${targets}条（不含系统提示），其余消息作为上下文。\n不将后续己方消息作为待回复对象。"
         return { mode ->
-            val schema = schema(mode)
             val strict = mode == Mode.STRICT_JSON
             val task = if (strict) "结合上下文自然回应，无需逐条回复。"
                 else "针对本次待回复消息，尝试采用简单的日常交流方式回应。语义不明确时，可以简短询问；不适宜直接回应时，可以婉拒或转移话题。无需展开复杂内容。"
             var prompt = (if (strict) STRICT_BASE else SIMPLE_BASE) + "\n\n" + targetInstruction + "\n" + task
             if (instructions.isNotBlank()) prompt += "\n\n【用户人设】\n" + instructions
             prompt += "\n\n【输出协议】\n" + (if (mode == Mode.STRICT_JSON) STRICT else SIMPLE)
-            if (model.provider == AiProvider.DEEPSEEK)
+            if (strict && model.provider == AiProvider.DEEPSEEK)
                 prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。\n" +
-                    "请严格匹配以下 JSON Schema：\n" + schema.toString()
+                    "请严格匹配以下 JSON Schema：\n" + schema().toString()
             val messages = JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
             if (model.provider == AiProvider.DEEPSEEK && mixed) {
                 messages.put(
@@ -164,15 +158,16 @@ WAIT：draft 为 null。
                 .put("stream", false)
             if (model.provider == AiProvider.DEEPSEEK) {
                 payload
-                    .put("max_tokens", 256)
+                    .put("max_tokens", 1024)
                     .put("thinking", JSONObject().put("type", "disabled"))
-                    .put("response_format", JSONObject().put("type", "json_object"))
+                if (strict) payload.put("response_format", JSONObject().put("type", "json_object"))
             } else {
-                payload.put("max_completion_tokens", 256).put(
+                payload.put("max_completion_tokens", 1024)
+                if (strict) payload.put(
                     "response_format",
                     JSONObject()
                         .put("type", "json_schema")
-                        .put("json_schema", JSONObject().put("name", "ai_reply_decision").put("strict", true).put("schema", schema))
+                        .put("json_schema", JSONObject().put("name", "ai_reply_decision").put("strict", true).put("schema", schema()))
                 )
             }
             payload
@@ -182,33 +177,30 @@ WAIT：draft 为 null。
     fun parseReply(
         raw: String,
         mode: Mode
-    ): String? {
+    ): ParsedReply {
+        if (mode == Mode.NATIVE_TEXT) {
+            val draft = raw.trim()
+            if (draft == NO_REPLY_MARKER) return ParsedReply.NoReply
+            if (NO_REPLY_MARKER in draft) return ParsedReply.Invalid("MIXED_NO_REPLY_MARKER")
+            if (safeText(draft) == null) return ParsedReply.Invalid("INVALID_NATIVE_TEXT")
+            return ParsedReply.Reply(draft)
+        }
         val values = try {
             readObject(normalize(raw))
         } catch (_: Exception) {
-            return null
+            return ParsedReply.Invalid("JSON_SYNTAX")
         }
-        val strict = setOf("action", "reason", "draft")
-        val simple = mode == Mode.SIMPLE_JSON && values.keys == setOf("action", "draft")
-        if (!simple && values.keys != strict && values.keys != strict + "reasonDetail")
-            return null
-        val actionValue = values["action"] ?: return null
+        if (values.keys != setOf("action", "draft"))
+            return ParsedReply.Invalid("JSON_FIELDS")
+        val actionValue = values["action"] ?: return ParsedReply.Invalid("MISSING_ACTION")
         val action = AiAction.entries.firstOrNull { it.name == actionValue }
-            ?: return null
-        val reason = if (simple) "SIMPLE_JSON" else values["reason"]
-            ?: return null
-        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return null
-        val detail = values["reasonDetail"]
-        if ("reasonDetail" in values && (detail.isNullOrBlank() || detail.length > 1000))
-            return null
+            ?: return ParsedReply.Invalid("UNKNOWN_ACTION")
         val draft = values["draft"]
         if (action == AiAction.REPLY) {
-            if (draft.isNullOrBlank()) return null
-            if (draft.length > 2000) return null
-            if (draft != draft.trim() || draft.any { Character.isISOControl(it) && it != '\n' && it != '\t' })
-                return null
-        } else if (draft != null) return null
-        return draft
+            if (draft.isNullOrBlank()) return ParsedReply.Invalid("EMPTY_DRAFT")
+            if (safeText(draft) == null) return ParsedReply.Invalid("INVALID_DRAFT_FORMAT")
+        } else if (draft != null) return ParsedReply.Invalid("NON_REPLY_WITH_DRAFT")
+        return if (action == AiAction.REPLY) ParsedReply.Reply(checkNotNull(draft).trim()) else ParsedReply.NoReply
     }
 
     // Compatibility: an explicitly fenced object or the first complete prefixed object.

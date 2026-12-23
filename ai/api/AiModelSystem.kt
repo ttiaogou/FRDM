@@ -3,6 +3,7 @@ package com.freedom.ai.api
 import android.content.Context
 import com.freedom.ai.config.*
 import com.freedom.ai.generation.*
+import com.freedom.runtimelog.RuntimeLog
 
 /** Reply generation is the only AI capability granted to message transactions. */
 fun interface AiReplyGenerator {
@@ -128,49 +129,81 @@ class AiModelSystem internal constructor(
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext, safeTargets)
         for (attempt in 1..2) {
             if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt - 1)
-            val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
+            val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.NATIVE_TEXT
+            fun failure(code: AiError, detail: String? = null) {
+                val fact = "attempt=$attempt; mode=$mode; code=$code" + (detail?.let { "; $it" } ?: "")
+                if (code == AiError.CANCELLED || code == AiError.SAFETY_BLOCKED)
+                    RuntimeLog.normal("AI", "请求结果", fact)
+                else RuntimeLog.fault("AI", "请求结果", fact)
+            }
             val payload = payloadFor(mode)
             val response = try {
                 transport.call(snapshot, payload)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                failure(AiError.CANCELLED, "TRANSPORT_INTERRUPTED")
                 return AiResult.Failure(AiError.CANCELLED, attempt)
-            } catch (_: Exception) {
-                WireResult.Error(AiError.TRANSPORT)
+            } catch (error: Exception) {
+                WireResult.Error(AiError.TRANSPORT, "exception=${error.javaClass.simpleName}")
             }
-            if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
-            when (response) {
+            if (!active()) {
+                if (response is WireResult.Error && response.code != AiError.CANCELLED)
+                    failure(response.code, response.detail)
+                failure(AiError.CANCELLED, "AFTER_TRANSPORT")
+                return AiResult.Failure(AiError.CANCELLED, attempt)
+            }
+            val remoteError = when (response) {
                 is WireResult.Error -> {
+                    failure(response.code, response.detail)
                     if (response.code in setOf(
                             AiError.CANCELLED, AiError.SAFETY_BLOCKED, AiError.INVALID_CONTEXT,
                             AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED
                         )
                     )
                         return AiResult.Failure(response.code, attempt)
+                    response.code
                 }
                 is WireResult.Body -> {
-                    val draft = AiProtocol.parseReply(response.text, mode)
-                    if (draft != null) {
-                        if (AiProtocol.blockedDraft(draft)) {
-                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
+                    when (val parsed = AiProtocol.parseReply(response.text, mode)) {
+                        is ParsedReply.Reply -> {
+                            if (AiProtocol.blockedDraft(parsed.draft)) {
+                                failure(AiError.SAFETY_BLOCKED, "REMOTE_DRAFT")
+                                return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
+                            }
+                            return AiResult.Decision(parsed.draft, attempt)
                         }
-                        return AiResult.Decision(draft, attempt)
+                        ParsedReply.NoReply -> return AiResult.NoReply(attempt)
+                        is ParsedReply.Invalid -> {
+                            failure(AiError.INVALID_PROTOCOL, parsed.reason)
+                            AiError.INVALID_PROTOCOL
+                        }
                     }
                 }
             }
             if (attempt == 2) {
                 if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
-                val fallback = snapshot.fallbackReply.lines()
-                    .map(String::trim).filter(String::isNotEmpty).randomOrNull()
-                    ?: return AiResult.NoReply(attempt)
-                if (AiProtocol.blockedDraft(fallback))
+                val candidates = snapshot.fallbackReply.lines()
+                    .map(String::trim).filter(String::isNotEmpty)
+                val selected = candidates.indices.randomOrNull()
+                if (selected == null) {
+                    RuntimeLog.fault("AI", "本地兜底选择", "candidateCount=0; selected=none; outcome=NO_CANDIDATE")
+                    return AiResult.Failure(remoteError, attempt)
+                }
+                val fallback = candidates[selected]
+                val fact = "candidateCount=${candidates.size}; selected=${selected + 1}; " +
+                    "distinctCount=${candidates.distinct().size}; selectedLength=${fallback.length}"
+                if (AiProtocol.blockedDraft(fallback)) {
+                    RuntimeLog.normal("AI", "本地兜底选择", "$fact; outcome=SAFETY_BLOCKED")
                     return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
+                }
+                RuntimeLog.normal("AI", "本地兜底选择", "$fact; outcome=SELECTED")
                 return AiResult.Decision(fallback, attempt, localFallback = true)
             }
             try {
                 delay(2500L)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                failure(AiError.CANCELLED, "RETRY_DELAY_INTERRUPTED")
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             }
         }
