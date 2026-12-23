@@ -489,9 +489,6 @@ class PrivateMessagesBusiness(
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     MessageOutcome.CANCELLED
-                } catch (_: RuntimeException) {
-                    RuntimeLog.fault("私聊", "业务结果", "PROFILE_EXECUTION_UNCONFIRMED")
-                    MessageOutcome.RETRYABLE
                 }
                 if (Thread.currentThread().isInterrupted)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
