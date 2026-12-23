@@ -10,6 +10,7 @@ import com.freedom.gesture.api.swipeUp
 import com.freedom.gesture.api.tap
 import com.freedom.ocr.OcrRecognition
 import com.freedom.runtimelog.RuntimeLog
+import com.freedom.transactions.dynamic.DynamicDetailTransaction
 import com.freedom.transactions.dynamic.dynamicContentRegions
 import com.freedom.transactions.page.PageTree
 import com.freedom.transactions.page.intersection
@@ -156,7 +157,13 @@ class DynamicBrowsingBusiness(
         var recoveryAttempted = false
         try {
             while (!Thread.currentThread().isInterrupted) {
-                val page = service.rootInActiveWindow ?: return
+                val page = service.rootInActiveWindow ?: run {
+                    if (recoveryAttempted) {
+                        roundDurationMs = null
+                        RuntimeLog.fault("动态首页", "恢复结果", "ROOT_UNAVAILABLE")
+                    }
+                    return
+                }
                 var owned: AccessibilityNodeInfo? = page
                 try {
                     val category = homeCategory(page)
@@ -190,7 +197,8 @@ class DynamicBrowsingBusiness(
                         finish(page)
                         return
                     }
-                    var region = if (random.nextInt(100) < 70) dynamicHomeScrollRegion(page) else null
+                    val scrollFirst = random.nextInt(100) < 70
+                    var region = if (scrollFirst) dynamicHomeScrollRegion(page) else null
                     if (region == null) {
                         val targets = dynamicEntryRegions(page, random)
                         if (!targets.isNullOrEmpty()) {
@@ -207,7 +215,8 @@ class DynamicBrowsingBusiness(
                                 roundDurationMs = null
                                 return
                             }
-                            recoveryAttempted = false
+                            if (result.status == DynamicDetailTransaction.Result.Status.COMPLETED)
+                                recoveryAttempted = false
                             continue
                         }
                         if (clock() - started >= checkNotNull(roundDurationMs)) {
@@ -215,7 +224,7 @@ class DynamicBrowsingBusiness(
                             finish(page)
                             return
                         }
-                        region = dynamicHomeScrollRegion(page)
+                        if (!scrollFirst) region = dynamicHomeScrollRegion(page)
                         if (region == null) {
                             if (!recoveryAttempted && nativeActive(page)) {
                                 recoveryAttempted = true
@@ -237,6 +246,8 @@ class DynamicBrowsingBusiness(
         } catch (_: InterruptedException) {
             roundDurationMs = null
             Thread.currentThread().interrupt()
+        } finally {
+            if (recoveryAttempted || Thread.currentThread().isInterrupted) roundDurationMs = null
         }
     }
 
@@ -244,8 +255,8 @@ class DynamicBrowsingBusiness(
     @Suppress("DEPRECATION")
     private fun finish(page: AccessibilityNodeInfo) {
         try {
-            val target = nearbyControl(page) ?: return
             roundDurationMs = null
+            val target = nearbyControl(page) ?: return
             if (gesture.tap(service, page, target, description = "dynamic-exit-nearby") != GestureStatus.COMPLETED) return
         } finally { page.recycle() }
     }
