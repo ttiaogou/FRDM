@@ -281,6 +281,16 @@ class FreedomAccessibilityService : AccessibilityService() {
             if (windowChanged) {
                 facts.put("windowFacts", nativeWindowFacts())
             }
+            if (captureRecordAttributes && (windowChanged ||
+                    event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                    event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
+                facts.put("inputFocus", nativeRelatedNodeFacts {
+                    findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+                })
+                facts.put("accessibilityFocus", nativeRelatedNodeFacts {
+                    findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+                })
+            }
             RuntimeLog.nativeEvent(facts.toString())
             if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
         }
