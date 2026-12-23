@@ -27,8 +27,8 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         const val DEFAULT_TARGET = "com.immomo.momo"
         private const val WECHAT_OBSERVATION_PACKAGE = "com.tencent.mm"
-        // Disabled until the authorized research capture entry is implemented (WX02-05).
-        private val wechatEventCaptureEnabled = false
+        // Keep capture disabled until the legacy and asynchronous paths are secured.
+        private const val WECHAT_CAPTURE_READY = false
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
@@ -44,6 +44,10 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         fun startBusiness(): Boolean = nativeService?.setRunning(true) == true
         fun stopBusiness() { nativeService?.setRunning(false) }
+
+        val isWechatCaptureRunning: Boolean get() = nativeService?.wechatCaptureSessionId != null
+        fun startWechatCapture(): Boolean = nativeService?.beginWechatCapture() == true
+        fun stopWechatCapture() { nativeService?.endWechatCapture() }
 
         @Volatile
         var targetPackage: String = DEFAULT_TARGET
@@ -61,6 +65,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     // Service-instance identity and callback ordinal are observation facts only.
     private val researchEventStreamId = java.util.UUID.randomUUID().toString()
     private var researchEventSequence = 0L
+    @Volatile private var wechatCaptureSessionId: String? = null
     private var changeMarker = 0L
     private var boundary = 0L
     private var connected = false
@@ -68,8 +73,29 @@ class FreedomAccessibilityService : AccessibilityService() {
     @Volatile private var targetWindow = false
     private var executingThread: Thread? = null
 
+    @Suppress("DEPRECATION")
+    private fun beginWechatCapture(): Boolean {
+        if (!WECHAT_CAPTURE_READY) return false
+        val root = rootInActiveWindow ?: return false
+        val inWechat = try { root.packageName?.toString() == WECHAT_OBSERVATION_PACKAGE }
+            finally { root.recycle() }
+        if (!inWechat) return false
+        return synchronized(nativeChange) {
+            if (!connected || running || executingThread != null) return@synchronized false
+            if (wechatCaptureSessionId == null) {
+                wechatCaptureSessionId = java.util.UUID.randomUUID().toString()
+            }
+            true
+        }
+    }
+
+    private fun endWechatCapture() = synchronized(nativeChange) {
+        wechatCaptureSessionId = null
+    }
+
     private fun setRunning(value: Boolean): Boolean = synchronized(nativeChange) {
         if (!connected) return false
+        if (value) wechatCaptureSessionId = null
         if (running == value) return true
         running = value
         boundary = changeMarker
@@ -235,12 +261,14 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
         var snapshotEventId: String? = null
         // Window transitions and missing package facts are evidence, not content authorization.
-        if (wechatEventCaptureEnabled && (windowChanged ||
+        val captureSessionId = wechatCaptureSessionId
+        if (captureSessionId != null && (windowChanged ||
                 eventPackage == WECHAT_OBSERVATION_PACKAGE ||
                 (eventPackage == null && (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)))) {
             val eventSequence = ++researchEventSequence
             val eventId = "$researchEventStreamId:$eventSequence"
             val facts = org.json.JSONObject()
+                .put("captureSessionId", captureSessionId)
                 .put("eventId", eventId)
                 .put("eventStreamId", researchEventStreamId)
                 .put("eventSequence", eventSequence)
@@ -481,6 +509,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun disconnect() {
         synchronized(nativeChange) {
             connected = false
+            wechatCaptureSessionId = null
             running = false
             targetWindow = false
             executingThread?.interrupt()
