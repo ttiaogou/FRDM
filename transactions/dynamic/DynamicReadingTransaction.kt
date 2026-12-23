@@ -170,16 +170,33 @@ internal class DynamicReadingTransaction(
         readingFailure: String? = null
     ): Result {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        var after = currentChange()
         val status = gestureTool.tap(service, page, close)
         if (status == GestureStatus.COMPLETED)
             RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
         else
             RuntimeLog.fault("动态详情", "返回动作", "DYNAMIC_RETURN_" + status.name)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val current = service.rootInActiveWindow
-        val confirmed = try {
-            current != null && current.packageName?.toString() == MOMO && parentMatches(current)
-        } finally { current?.recycle() }
+        val confirmationDeadline = clock() + 800L
+        var confirmed = false
+        while (!Thread.currentThread().isInterrupted) {
+            val current = service.rootInActiveWindow
+            try {
+                if (current != null) {
+                    if (current.packageName?.toString() != MOMO) break
+                    if (parentMatches(current)) {
+                        confirmed = true
+                        break
+                    }
+                    if (departed(current)) break
+                }
+            } finally { current?.recycle() }
+            if (status != GestureStatus.COMPLETED) break
+            val remaining = confirmationDeadline - clock()
+            if (remaining <= 0L || !awaitChange(after, remaining)) break
+            after = currentChange()
+        }
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val reason = readingFailure ?: if (!confirmed) "DETAIL_PARENT_UNCONFIRMED" else null
         if (!confirmed) RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
         return Result(if (reason == null) Status.COMPLETED else Status.FAILED, confirmed, reason)
@@ -237,7 +254,10 @@ internal class DynamicReadingTransaction(
                 try {
                     if (page.packageName?.toString() != MOMO) return detailScopeLeft(false)
                     val returnOnly = facts != null && (completed >= planned || clock() >= deadline)
-                    if (returnOnly && entered == ReadingKind.ORDINARY && departed(page)) return detailScopeLeft(false)
+                    if (returnOnly && entered == ReadingKind.ORDINARY) {
+                        if (parentMatches(page)) return detailScopeLeft(true)
+                        if (departed(page)) return detailScopeLeft(false)
+                    }
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
                         if (!returnOnly || entered != ReadingKind.ORDINARY) {
@@ -308,7 +328,10 @@ internal class DynamicReadingTransaction(
                         }
                         if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
-                        if (!returnOnly && entered == ReadingKind.ORDINARY && departed(page)) return detailScopeLeft(false)
+                        if (!returnOnly && entered == ReadingKind.ORDINARY) {
+                            if (parentMatches(page)) return detailScopeLeft(true)
+                            if (departed(page)) return detailScopeLeft(false)
+                        }
                         val close = surface.close
                         if (close != null) return returnToParent(page, close, parentMatches)
                         release()
@@ -318,10 +341,11 @@ internal class DynamicReadingTransaction(
                             val current = service.rootInActiveWindow ?: continue
                             try {
                                 if (current.packageName?.toString() != MOMO) return detailScopeLeft(false)
-                                if (entered == ReadingKind.ORDINARY && departed(current)) return detailScopeLeft(false)
+                                if (parentMatches(current)) return detailScopeLeft(true)
+                                if (departed(current)) return detailScopeLeft(false)
                                 val returning = DynamicReadingPage.read(current, entered, facts = false, returnOnly = true)
                                 if (returning == null) {
-                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = false)
+                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = parentMatches(current))
                                     continue
                                 }
                                 val target = returning.close ?: continue
