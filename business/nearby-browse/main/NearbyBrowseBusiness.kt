@@ -110,8 +110,14 @@ class NearbyBrowseBusiness(
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
                 val child = createProfile()
-                val visit = if (gesture.tap(service, page, target) == GestureStatus.COMPLETED)
-                    child.browsePersonalDynamics(10) else null
+                val entryStatus = gesture.tap(service, page, target)
+                if (entryStatus != GestureStatus.COMPLETED)
+                    RuntimeLog.normal("附近", "资料入口动作结果", entryStatus.name)
+                if (Thread.currentThread().isInterrupted) {
+                    stopRound()
+                    return false
+                }
+                val visit = child.browsePersonalDynamics(10)
                 if (Thread.currentThread().isInterrupted) {
                     stopRound()
                     return false
@@ -130,7 +136,7 @@ class NearbyBrowseBusiness(
                     return false
                 }
                 RuntimeLog.normal("附近", "资料查阅结束",
-                    "status=${visit?.status}; reason=${visit?.reason}; childReturnResult=$returned")
+                    "status=${visit.status}; reason=${visit.reason}; childReturnResult=$returned")
                 if (!returned) {
                     report("SOURCE_NOT_CONFIRMED", "FAULT")
                     stopRound("ROUND_DEFERRED")
