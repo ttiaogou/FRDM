@@ -122,12 +122,12 @@ internal fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
     finally { owned.forEach { if (it !== row) it.recycle() } }
 }
 
-/** Reads an entered detail, or locates and clicks a dynamic-home entry first. */
+/** Confirms the detail surface after an entry tap attempt, or attempts a dynamic-home entry first. */
 interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(entryTapDispatched: Boolean = false): Result
+    fun execute(entryTapAttempted: Boolean = false): Result
 }
 
 fun createDynamicDetailTransaction(
@@ -172,7 +172,7 @@ internal class DynamicReadingTransaction(
         return Result(Status.COMPLETED, true)
     }
 
-    override fun execute(entryTapDispatched: Boolean): Result {
+    override fun execute(entryTapAttempted: Boolean): Result {
         var entered: ReadingKind? = null
         var started = 0L
         var deadline = 0L
@@ -182,7 +182,7 @@ internal class DynamicReadingTransaction(
         var completed = 0
         var facts: ReadingContent? = null
         try {
-            if (!entryTapDispatched) {
+            if (!entryTapAttempted) {
                 val entry = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE")
                 try {
                     if (entry.packageName?.toString() != MOMO) return detailScopeLeft(false)
@@ -194,7 +194,8 @@ internal class DynamicReadingTransaction(
                     if (targets.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE")
                     RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
                     val status = gestureTool.tap(service, entry, targets.random(random))
-                    if (status != GestureStatus.COMPLETED) return Result(Status.FAILED, false, "DYNAMIC_ENTRY_" + status.name)
+                    if (status != GestureStatus.COMPLETED)
+                        RuntimeLog.normal("动态详情", "入口动作结果", status.name)
                 } finally { entry.recycle() }
             }
             while (!Thread.currentThread().isInterrupted) {
