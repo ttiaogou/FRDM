@@ -8,6 +8,7 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
@@ -227,10 +228,11 @@ internal class PersonalDynamicTransaction(
             }
             if (preferSwipe) null else PersonalFeed.read(it)
         }
-        if (list != null && list.regions.isNotEmpty()) {
+        val clickRegions = list?.regions.orEmpty().mapNotNull { it.intersection(operationRegion) }
+        if (clickRegions.isNotEmpty()) {
             RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
             time.pause(clock())
-            val status = gestureTool.tap(service, page, list.regions.random(random))
+            val status = gestureTool.tap(service, page, clickRegions.random(random))
             if (status != GestureStatus.COMPLETED)
                 RuntimeLog.normal("个人动态", "入口动作结果", status.name)
             if (interrupted()) throw InterruptedException()
