@@ -210,6 +210,15 @@ class AiModelPage(
                 }
             }
 
+            caption(column, "本地兜底回复")
+            val fallback = field("") {
+                editText("本地兜底回复", checkNotNull(confirmed).fallbackReply,
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, null) {
+                    change({ ai.saveFallbackReply(it) }, true)
+                }
+            }
+            caption(column, "每行填写一条候选回复，触发兜底时随机发送其中一条，留空则不发送。")
+
             var displayedProvider: AiProvider? = null
             renderFields = { value ->
                 val model = value.model
@@ -231,6 +240,7 @@ class AiModelPage(
                 if (address.text.toString() != addressText) address.text = addressText
                 if (name.text.toString() != nameText) name.text = nameText
                 if (key.text.toString() != keyText) key.text = keyText
+                fallback.text = value.fallbackReply.ifBlank { "点击编辑（留空不发送）" }
             }
             renderFields?.invoke(settings)
             addView(column, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
@@ -247,7 +257,7 @@ class AiModelPage(
         title: String,
         initial: String,
         type: Int,
-        limit: Int,
+        limit: Int?,
         secret: Boolean = false,
         onSave: (String) -> Unit
     ) {
@@ -256,7 +266,12 @@ class AiModelPage(
         val input = EditText(context).apply {
             inputType = type
             setText(initial)
-            filters = arrayOf(android.text.InputFilter.LengthFilter(limit))
+            if (limit != null) filters = arrayOf(android.text.InputFilter.LengthFilter(limit))
+            if (type and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) {
+                gravity = Gravity.TOP or Gravity.START
+                minLines = 4
+                maxLines = 8
+            }
             isSaveEnabled = false
             if (secret) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             textSize = 16f
@@ -264,7 +279,8 @@ class AiModelPage(
             setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
             background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
         }
-        content.addView(input, LinearLayout.LayoutParams(-1, context.dp(52)))
+        content.addView(input, LinearLayout.LayoutParams(-1,
+            if (type and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) LayoutParams.WRAP_CONTENT else context.dp(52)))
         if (secret) {
             content.addView(
                 label(context, "保存密钥即允许向当前服务商发送脱敏对话；留空关闭。", 12f, UiColors.secondary),
@@ -279,7 +295,7 @@ class AiModelPage(
                 val value = input.text.toString()
                 input.text.clear()
                 dialog?.dismiss()
-                onSave(value.trim())
+                onSave(if (type and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) value else value.trim())
             }),
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
