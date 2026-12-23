@@ -447,8 +447,11 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "PROFILE_AVATAR_UNAVAILABLE")
                         return@visitWork MessageOutcome.RETRYABLE to false
                     }
-                if (gesture.tap(service, page, avatar) != GestureStatus.COMPLETED)
-                    return@visitWork (if (Thread.currentThread().isInterrupted) MessageOutcome.CANCELLED else MessageOutcome.RETRYABLE) to false
+                val entryStatus = gesture.tap(service, page, avatar)
+                if (entryStatus != GestureStatus.COMPLETED)
+                    RuntimeLog.normal("私聊", "资料入口动作结果", entryStatus.name)
+                if (Thread.currentThread().isInterrupted)
+                    return@visitWork MessageOutcome.CANCELLED to false
                 val profile = createProfile(null)
                 var capturedContact: String? = null
                 val profileOutcome = run profileWork@{
