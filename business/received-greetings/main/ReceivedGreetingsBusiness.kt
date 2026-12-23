@@ -280,27 +280,27 @@ class ReceivedGreetingsBusiness(
                 report("SOURCE_NOT_CONFIRMED", "FAULT")
                 return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
             }
-            val returnAction = try {
-                if (before.packageName?.toString() != "com.immomo.momo")
+            val fresh = if (try {
+                before.packageName?.toString() == "com.immomo.momo" && GreetingList.read(before) != null
+            } catch (failure: Throwable) {
+                before.recycle()
+                throw failure
+            }) before else {
+                val action = try { profile.returnFromProfile(before) } finally { before.recycle() }
+                if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-                if (GreetingList.read(before) != null) {
-                    return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to true
+                service.rootInActiveWindow ?: run {
+                    report("SOURCE_NOT_CONFIRMED", "FAULT")
+                    return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 }
-                profile.returnFromProfile(before)
-            } finally { before.recycle() }
-            if (Thread.currentThread().isInterrupted || returnAction == ProfileVisitTransaction.Status.CANCELLED)
-                return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-            val fresh = service.rootInActiveWindow ?: run {
-                report("SOURCE_NOT_CONFIRMED", "FAULT")
-                return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
             }
-            if (fresh.packageName?.toString() != "com.immomo.momo") {
+            if (fresh.packageName?.toString() != "com.immomo.momo" || Thread.currentThread().isInterrupted) {
                 fresh.recycle()
                 return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
             }
             try {
                 val current = (if (fresh.packageName?.toString() == "com.immomo.momo") GreetingList.read(fresh) else null) ?: run {
-                    if (returnAction != ProfileVisitTransaction.Status.CANCELLED) report("SOURCE_NOT_CONFIRMED", "FAULT")
+                    report("SOURCE_NOT_CONFIRMED", "FAULT")
                     return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 }
                 if (profileOutcome != null) return@visitWork profileOutcome to true
