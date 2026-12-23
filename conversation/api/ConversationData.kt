@@ -324,10 +324,11 @@ class ConversationData internal constructor(
             val ids = task.request.replyTargets.mapTo(HashSet()) { it.messageId }
             val history = s.histories.singleOrNull { it.scope == scope }?.rows.orEmpty()
             val targets = history.filter { it.stableMessageId in ids }
-            val contextRows = history.filter { it.stableMessageId in ids || it.direction == Direction.TIME && targets.any { target -> target.observationId == it.observationId } }
             if (targets.size != ids.size) fail(DataError.INVALID_EVIDENCE)
-            val past = history.takeWhile { it !in contextRows }
-            contextOf(past, contextRows, ids)
+            val past = history.takeWhile { it.stableMessageId !in ids }
+            val current = history.drop(past.size).take(history.indexOf(targets.last()) - past.size + 1)
+                .filter { it.stableMessageId in ids || it.direction == Direction.TIME }
+            contextOf(past, current, ids)
         }
 
     override fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask? =

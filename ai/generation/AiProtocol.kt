@@ -133,7 +133,7 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
                 else "针对本次待回复消息，尝试采用简单的日常交流方式回应。语义不明确时，可以简短询问；不适宜直接回应时，可以婉拒或转移话题。无需展开复杂内容。"
             var prompt = (if (strict) STRICT_BASE else SIMPLE_BASE) + "\n\n" + targetInstruction + "\n" + task
             prompt += "\n\n当前设备时间：" + java.time.ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z")) +
-                "\n原生时间标签仅表示显示顺序，不代表单条消息的精确发送时间。"
+                "\n结合当前设备时间与原生时间标签理解语境；标签不代表单条消息的精确发送时间，不虚构未知时间。"
             if (instructions.isNotBlank()) prompt += "\n\n【用户人设】\n" + instructions
             prompt += "\n\n【输出协议】\n" + (if (mode == Mode.STRICT_JSON) STRICT else SIMPLE)
             if (strict && model.provider == AiProvider.DEEPSEEK)
