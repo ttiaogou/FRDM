@@ -253,11 +253,13 @@ internal class DynamicReadingTransaction(
                         if (parentMatches(page)) return detailScopeLeft(true)
                         if (departed(page)) return detailScopeLeft(false)
                     }
+                    if (entered == null && parentMatches(page))
+                        return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = true)
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
                         if (!returnOnly || entered != ReadingKind.ORDINARY) {
                             val kind = entered
-                            if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = parentMatches(page))
+                            if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
                             if (returnOnly) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = parentMatches(page))
                             return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
                         }
