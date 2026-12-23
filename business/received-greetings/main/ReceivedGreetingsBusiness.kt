@@ -274,8 +274,6 @@ class ReceivedGreetingsBusiness(
             }
             if (Thread.currentThread().isInterrupted)
                 return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-            if (profileOutcome == MessageOutcome.CANCELLED)
-                return@visitWork MessageOutcome.CANCELLED to false
             val before = service.rootInActiveWindow ?: run {
                 report("SOURCE_NOT_CONFIRMED", "FAULT")
                 return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
@@ -287,6 +285,10 @@ class ReceivedGreetingsBusiness(
                 throw failure
             }
             val fresh = if (source != null) before else {
+                if (profileOutcome == MessageOutcome.CANCELLED) {
+                    before.recycle()
+                    return@visitWork MessageOutcome.CANCELLED to false
+                }
                 val action = try { profile.returnFromProfile(before) } finally { before.recycle() }
                 if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
