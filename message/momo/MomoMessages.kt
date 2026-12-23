@@ -241,6 +241,13 @@ object MomoMessages {
         var previous: Rect? = null
         for ((local, position) in ordered) {
             val roots = local.filter { it.id == ROOT }.distinctBy { it.node }
+            for (label in local.filter { it.id == "message_tv_timestamp" && visible(it) }.distinctBy { it.node }) {
+                val text = label.node.text?.toString()?.takeIf { it.isNotBlank() } ?: continue
+                rows += MessageRow(label.node.bounds, null, null, MessageDirection.UNKNOWN,
+                    DirectionEvidence.AMBIGUOUS, MessageKind.TIME, RowStatus.CONFIRMED,
+                    ContentQuality.VERIFIED, text, emptyList(), text, digest(text), digest(text), null,
+                    structureConfirmed = false)
+            }
             for (rootEntry in roots) {
                 val root = rootEntry.node
                 // The common one-root slot is already scoped by ChatRead.row.

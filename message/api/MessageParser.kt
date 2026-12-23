@@ -11,7 +11,7 @@ enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
 
 enum class DirectionEvidence { SAME_ROOT_AVATAR, AMBIGUOUS }
 
-enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, UNKNOWN }
+enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, UNKNOWN, TIME }
 
 enum class ContentQuality { VERIFIED, UNEXPOSED, AMBIGUOUS, NOT_TEXT }
 
