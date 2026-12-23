@@ -242,7 +242,6 @@ internal class DynamicReadingTransaction(
                 } finally { entry.recycle() }
             }
             while (!Thread.currentThread().isInterrupted) {
-                val boundary = currentChange()
                 val page = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
                 var released = false
                 fun release() { if (!released) { page.recycle(); released = true } }
@@ -257,15 +256,10 @@ internal class DynamicReadingTransaction(
                         return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = true)
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
-                        if (!returnOnly || entered != ReadingKind.ORDINARY) {
-                            val kind = entered
-                            if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
-                            if (returnOnly) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = parentMatches(page))
-                            return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
-                        }
-                        release()
-                        if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
-                        continue
+                        val kind = entered
+                        if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
+                        if (returnOnly) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = parentMatches(page))
+                        return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
                     }
                     if (entered == null) {
                         entered = surface.kind
@@ -331,25 +325,7 @@ internal class DynamicReadingTransaction(
                         }
                         val close = surface.close
                         if (close != null) return returnToParent(page, close, parentMatches)
-                        release()
-                        var after = boundary
-                        while (awaitChange(after, null)) {
-                            after = currentChange()
-                            val current = service.rootInActiveWindow ?: continue
-                            try {
-                                if (current.packageName?.toString() != MOMO) return detailScopeLeft(false)
-                                if (parentMatches(current)) return detailScopeLeft(true)
-                                if (departed(current)) return detailScopeLeft(false)
-                                val returning = DynamicReadingPage.read(current, entered, facts = false, returnOnly = true)
-                                if (returning == null) {
-                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = parentMatches(current))
-                                    continue
-                                }
-                                val target = returning.close ?: continue
-                                return returnToParent(current, target, parentMatches)
-                            } finally { current.recycle() }
-                        }
-                        return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
+                        return failed("DETAIL_RETURN_CONTROL_UNAVAILABLE", parentConfirmed = parentMatches(page))
                     }
                     val viewport = checkNotNull(surface.viewport)
                     since = clock()
