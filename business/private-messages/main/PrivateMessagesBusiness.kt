@@ -52,7 +52,6 @@ class PrivateMessagesBusiness(
         var admitted = false
         var complete = false
         val repliedUsers = mutableSetOf<String>()
-        val attemptedRows = mutableSetOf<String>()
         try {
             val limit = configuration.read()?.replyUsers ?: run {
                 RuntimeLog.fault("私聊", "业务结果", "PRIVATE_CONFIGURATION_UNAVAILABLE")
@@ -99,7 +98,6 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "UNREAD_TARGET_UNAVAILABLE")
                         return@step null
                     }
-                    if (!attemptedRows.add(rowKey(name, fields.asSequence()))) continue
                     return@step processVisit(page, list, row, name, fields, repliedUsers)
                 }
                 if (list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) false
@@ -128,7 +126,6 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "HISTORY_IDENTITY_UNCONFIRMED")
                         return@step null
                     }
-                    if (!attemptedRows.add("history:" + rowKey(name, fields.asSequence()))) continue
                     return@step processVisit(page, list, row, name, fields, repliedUsers, historical = true)
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
