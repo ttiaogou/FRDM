@@ -30,7 +30,10 @@ class WechatScreenshot(private val service: AccessibilityService) {
             val p = ocr.pixels
             val colors = IntArray(p.width() * p.height())
             crop.getPixels(colors, 0, p.width(), p.left, p.top, p.width(), p.height())
-            WechatTextParser.parse(colors, p.width(), p.height(), ocr.lines)
+            WechatTextParser.parse(colors, p.width(), p.height(), ocr.lines.map { line ->
+                val b = line.bounds
+                WechatTextParser.Line(line.text, WechatTextParser.Box(b.left, b.top, b.right, b.bottom))
+            })
         } catch (failure: Exception) {
             RuntimeLog.normal("微信文本解析", "解析失败", JSONObject()
                 .put("eventId", eventId).put("errorType", failure.javaClass.name).toString())
