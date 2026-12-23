@@ -157,18 +157,6 @@ internal class ProfileTransaction(
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
-    @Suppress("DEPRECATION")
-    private fun readRoot(): AccessibilityNodeInfo? {
-        if (interrupted()) return null
-        val root = service.rootInActiveWindow ?: return null
-        var retained = false
-        try {
-            if (root.packageName?.toString() != MOMO || interrupted()) return null
-            retained = true
-            return root.owned()
-        } finally { if (!retained) root.recycle() }
-    }
-
     private inline fun <T : Any> readControl(
         onEnded: (String) -> Unit = {},
         read: (AccessibilityNodeInfo) -> T?
@@ -290,10 +278,19 @@ internal class ProfileTransaction(
 
     override fun returnFromProfile(): ProfileVisitTransaction.Status = withRoots {
         if (interrupted()) return@withRoots ProfileVisitTransaction.Status.CANCELLED
-        val page = readRoot()
-        val backTarget = page?.let(::profileBackControl)
+        val page = service.rootInActiveWindow.owned()
         if (interrupted()) return@withRoots ProfileVisitTransaction.Status.CANCELLED
-        if (page == null || backTarget == null) {
+        if (page == null) {
+            report("PROFILE_RETURN_ROOT_UNAVAILABLE", "FAULT")
+            return@withRoots ProfileVisitTransaction.Status.UNKNOWN
+        }
+        if (page.packageName?.toString() != MOMO || selectedMainTab(page) != null) {
+            report("PAGE_DEPARTED", "NORMAL")
+            return@withRoots ProfileVisitTransaction.Status.CANCELLED
+        }
+        val backTarget = profileBackControl(page)
+        if (interrupted()) return@withRoots ProfileVisitTransaction.Status.CANCELLED
+        if (backTarget == null) {
             RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE")
             return@withRoots ProfileVisitTransaction.Status.FAILED
         }
