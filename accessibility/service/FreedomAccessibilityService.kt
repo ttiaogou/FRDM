@@ -120,8 +120,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         privateMessages = PrivateMessagesBusiness(this, gestures, data,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
-                    createDetail = { createDynamicDetailTransaction(this, gestures, ocr, ::currentChange,
-                            { after, timeout -> awaitChange(after, timeout, true) }) },
+                    createDetail = { createDynamicDetailTransaction(this, gestures, ocr) },
                     expectedId = expected)
             },
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
@@ -132,8 +131,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
-                    createDetail = { createDynamicDetailTransaction(this, gestures, ocr, ::currentChange,
-                            { after, timeout -> awaitChange(after, timeout, true) }) },
+                    createDetail = { createDynamicDetailTransaction(this, gestures, ocr) },
                     expectedId = expected)
             },
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
@@ -145,12 +143,10 @@ class FreedomAccessibilityService : AccessibilityService() {
             createProfile = {
                 createProfileVisitTransaction(this, gestures,
                     createDetail = {
-                        createDynamicDetailTransaction(this, gestures, ocr, ::currentChange,
-                            { after, timeout -> awaitChange(after, timeout, true) })
+                        createDynamicDetailTransaction(this, gestures, ocr)
                     })
             })
-        dynamicBrowsing = DynamicBrowsingBusiness(this, gestures,
-            currentChange = ::currentChange, awaitChange = { after, timeout -> awaitChange(after, timeout, true) }, ocr = ocr)
+        dynamicBrowsing = DynamicBrowsingBusiness(this, gestures, ocr = ocr)
         synchronized(nativeChange) {
             connected = true
             boundary = changeMarker
