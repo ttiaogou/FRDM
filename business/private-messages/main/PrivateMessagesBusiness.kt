@@ -495,31 +495,12 @@ class PrivateMessagesBusiness(
                 }
                 if (Thread.currentThread().isInterrupted)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-                var source = service.rootInActiveWindow
-                var returnAction: ProfileVisitTransaction.Status? = null
-                val fresh = try {
-                    val alreadyReturned = source?.let { current ->
-                        PageTree.read(current)?.use { privateList(it) != null } == true
-                    } == true
-                    if (!alreadyReturned) {
-                        source?.recycle()
-                        source = null
-                        if (profileOutcome == MessageOutcome.CANCELLED)
-                            return@visitWork MessageOutcome.CANCELLED to false
-                        returnAction = profile.returnFromProfile()
-                        if (Thread.currentThread().isInterrupted)
-                            return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-                        source = service.rootInActiveWindow
-                    }
-                    if (Thread.currentThread().isInterrupted)
-                        return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-                    val current = source ?: run {
-                        if (returnAction != ProfileVisitTransaction.Status.CANCELLED) RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
-                        return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
-                    }
-                    source = null
-                    current
-                } finally { source?.recycle() }
+                if (profileOutcome == MessageOutcome.CANCELLED)
+                    return@visitWork MessageOutcome.CANCELLED to false
+                val returnAction = profile.returnFromProfile()
+                if (Thread.currentThread().isInterrupted)
+                    return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
+                val fresh = service.rootInActiveWindow ?: return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 try {
                     val clicked = PageTree.read(fresh)?.use { tree ->
                         val entry = privateList(tree) ?: run {
