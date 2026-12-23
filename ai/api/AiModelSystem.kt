@@ -118,10 +118,8 @@ class AiModelSystem internal constructor(
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
 
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext, safeTargets)
-        for (attempt in 1..3) {
+        for (attempt in 1..2) {
             if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt - 1)
-            // Retain the proven strict-to-simple protocol; the third submission uses
-            // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
             val payload = payloadFor(mode)
             val response = try {
@@ -152,7 +150,7 @@ class AiModelSystem internal constructor(
                     }
                 }
             }
-            if (attempt == 3) {
+            if (attempt == 2) {
                 if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
                 // Local text policy, not another provider or a successful remote response.
                 return AiResult.Decision(
@@ -160,7 +158,6 @@ class AiModelSystem internal constructor(
                     attempt, localFallback = true
                 )
             }
-            // Reuse the existing retry interval for both retry opportunities.
             try {
                 delay(2500L)
             } catch (_: InterruptedException) {
