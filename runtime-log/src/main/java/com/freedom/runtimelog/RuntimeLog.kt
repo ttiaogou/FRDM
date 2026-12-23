@@ -130,7 +130,8 @@ object RuntimeLog {
         val eventTime = event.eventTime
         val eventType = event.eventType
         val eventWindowId = event.windowId
-        if (eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+        // A correlated research event already owns the scroll and source facts.
+        if (eventId == null && eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED) {
             isolate { recordScroll(event, received) }
         }
         synchronized(snapshotLock) {

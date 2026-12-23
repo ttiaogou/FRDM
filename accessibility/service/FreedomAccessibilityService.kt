@@ -265,7 +265,10 @@ class FreedomAccessibilityService : AccessibilityService() {
                     .put("recordCount", event.recordCount)
                 val records = org.json.JSONArray()
                 for (index in 0 until event.recordCount) {
-                    records.put(nativeRecordFacts(event.getRecord(index)))
+                    val record = event.getRecord(index)
+                    records.put(nativeRecordFacts(record)
+                        .put("index", index)
+                        .put("source", nativeSourceFacts(record)))
                 }
                 facts.put("records", records)
             }
@@ -313,10 +316,10 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun nativeSourceFacts(event: AccessibilityEvent): org.json.JSONObject {
+    private fun nativeSourceFacts(record: android.view.accessibility.AccessibilityRecord): org.json.JSONObject {
         val result = org.json.JSONObject()
         try {
-            val source = event.source
+            val source = record.source
             if (source == null) return result.put("status", "NULL")
                 .put("node", org.json.JSONObject.NULL)
             try {
@@ -336,7 +339,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                         .put("index", index))
                 }
                 result.put("children", children)
-                return result.put("status", "CAPTURED").put("node", node)
+                return result.put("status", "CAPTURED")
             } finally {
                 source.recycle()
             }
