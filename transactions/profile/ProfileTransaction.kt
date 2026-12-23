@@ -45,14 +45,15 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
     }
 }
 
+private fun ProfileSurface.hasProfileTabs(): Boolean = tabTitles?.any { title ->
+    val label = title.label()
+    title.tabParent() != null &&
+        (label.startsWith("动态") || label in setOf("关于他", "关于她", "关于TA"))
+} == true
+
 internal fun profileBackControl(root: AccessibilityNodeInfo): Rect? =
     PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
-        val profile = surface.tabTitles?.any { title ->
-            val label = title.label()
-            title.tabParent() != null &&
-                (label.startsWith("动态") || label in setOf("关于他", "关于她", "关于TA"))
-        } == true
-        if (!profile) return@use null
+        if (!surface.hasProfileTabs()) return@use null
         surface.tree.find("iv_back")?.firstOrNull { surface.tree.usable(it) }?.node?.bounds
     }
 
@@ -204,7 +205,9 @@ internal class ProfileTransaction(
     }
 
     override fun captureIdentity(): ProfileResult = withRoots {
-            val (current, initial) = readControl({ reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use(::profileId) }
+            val (current, initial) = readControl({ reason -> return@withRoots ProfileResult(if (reason == "CONTROL_UNAVAILABLE") ProfileOutcome.MISSING else ProfileOutcome.CANCELLED) }) { PageTree.read(it)?.let(::ProfileSurface)?.use { surface ->
+                profileId(surface).takeIf { id -> id.value != null || id.conflict || surface.hasProfileTabs() }
+            } }
                 ?: return@withRoots ProfileResult(ProfileOutcome.CANCELLED)
             var found = initial
 
