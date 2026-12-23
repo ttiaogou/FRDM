@@ -2,6 +2,7 @@ package com.freedom.ocr.plugin.runtime
 
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import com.freedom.ocr.plugin.model.OcrModelManager
 import com.paddle.ocr.engine.OcrNativeCleanupFailure
@@ -38,6 +39,10 @@ internal class OcrEngineHolder(
         val creationCount: Long,
     )
 
+    private fun trace(stage: String, detail: String = "") {
+        runCatching { Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=$stage;elapsedMs=${SystemClock.elapsedRealtime()};creationCount=$engineCreateCount;$detail") }
+    }
+
     fun get(
         files: OcrModelManager.ModelFiles,
         options: OcrOptions
@@ -61,19 +66,22 @@ internal class OcrEngineHolder(
             if (releaseFailed) throw OcrNativeCleanupFailure("ENGINE_STATE", IllegalStateException("Engine health is unknown after failed native release"))
             cachedEngine?.let {
                 if (cachedKey == key) {
+                    trace("ENGINE_REUSED", "detMaxSideLimit=$requestLimit")
                     return Acquisition(it, requestLimit, engineCreateCount)
                 }
             }
             releaseLocked("ENGINE_KEY_CHANGED")
+            trace("ENGINE_CREATE_BEGIN", "modelId=${files.modelId};threads=${key.threads};detMaxSideLimit=$requestLimit")
             try {
                 OpenCVUtils.init(appContext)
             } catch (failure: Throwable) {
+                trace("ENGINE_CREATE_FAILED", "phase=OPENCV;type=${failure.javaClass.simpleName}")
                 throw IllegalStateException(
                     "OCR 插件 OpenCV 初始化失败：${failure.javaClass.simpleName}: ${failure.message}",
                     failure,
                 )
             }
-            val created = runBlocking(Dispatchers.IO) {
+            val created = try { runBlocking(Dispatchers.IO) {
                 PaddleOCR.create(
                     config = key.config,
                     engineConfig = EngineConfig(numThreads = key.threads),
@@ -82,9 +90,14 @@ internal class OcrEngineHolder(
                     recConfig = files.recognitionConfig,
                 )
             }
+            } catch (failure: Throwable) {
+                trace("ENGINE_CREATE_FAILED", "phase=MODEL;type=${failure.javaClass.simpleName}")
+                throw failure
+            }
             cachedKey = key
             cachedEngine = created
             engineCreateCount++
+            trace("ENGINE_CREATE_END")
             return Acquisition(created, requestLimit, engineCreateCount)
         }
     }
@@ -108,8 +121,10 @@ internal class OcrEngineHolder(
             // Detach immediately before the real close so an unknown native state is never retried.
             cachedEngine = null
             cachedKey = null
+            trace("ENGINE_RELEASE_BEGIN", "reason=$reason")
             val released = runCatching { runBlocking(Dispatchers.IO) { old.release() } }
             if (released.isFailure) releaseFailed = true
+            else trace("ENGINE_RELEASE_END", "reason=$reason")
             released.exceptionOrNull()?.let { failure ->
                 runCatching {
                     Log.e(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_FAILED;reason=$reason;state=QUARANTINED", failure)
