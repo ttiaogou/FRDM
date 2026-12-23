@@ -200,6 +200,8 @@ internal class PersonalDynamicTransaction(
         }
         val preferSwipe = random.nextInt(100) < 70
         val window = surface.tree.window
+        val operationRegion = Rect(window.left, window.top, window.right,
+            window.top + (window.height().toLong() * 85 / 100).toInt())
         val list = surface.use {
             if (interrupted()) throw InterruptedException()
             val selected = profileTabSelection(it)
