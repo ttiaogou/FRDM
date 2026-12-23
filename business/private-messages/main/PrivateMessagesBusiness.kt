@@ -393,7 +393,10 @@ class PrivateMessagesBusiness(
                     val latest = configuration.read()
                     if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE")
                     else afterReply(target, latest) {
-                        returnToList(message.collectBeforeReturn(receipt).outcome)
+                        val collected = message.collectBeforeReturn(receipt).outcome
+                        if (collected in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED))
+                            collected to false
+                        else returnToList(collected)
                     }?.let { return it }
                 }
                 if (sent && result in setOf(MessageOutcome.SENT, MessageOutcome.NO_REPLY))

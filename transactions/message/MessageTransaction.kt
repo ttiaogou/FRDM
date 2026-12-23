@@ -486,8 +486,7 @@ internal class MessageTransactionImpl(
             data.recordAppended(scope, facts)
             if (native.status == ObservationStatus.TRUNCATED || native.rows.any { it.direction == MessageDirection.UNKNOWN }) {
                 RuntimeLog.fault("消息", "新增采集", "APPEND_RANGE_INCOMPLETE")
-                if (facts.none { it.direction == Direction.INCOMING && !it.nonReplyMedia })
-                    return MessageResult(MessageOutcome.FAILED, facts, native.rowCount)
+                return MessageResult(MessageOutcome.FAILED, facts, before)
             }
             RuntimeLog.normal("消息", "返回前新增采集", "rows=${facts.size}")
             return MessageResult(receipt.outcome, facts, native.rowCount)
