@@ -11,7 +11,7 @@ import com.freedom.core.accessibility.gesture.*
 
 @Suppress("DEPRECATION")
 private fun permitsWindow(service: AccessibilityService, windowId: Int, area: Rect,
-                          expectedPackage: String): Boolean {
+                          expectedPackage: String, request: GestureIntentRequest): Boolean {
     if (area.isEmpty) return false
     val windows = service.windows
     try {
@@ -20,7 +20,23 @@ private fun permitsWindow(service: AccessibilityService, windowId: Int, area: Re
         val root = target.root ?: return false
         try { if (root.packageName?.toString() != expectedPackage || root.windowId != windowId) return false } finally { root.recycle() }
         for (other in windows) {
-            if (other.layer <= target.layer || !Rect.intersects(Rect().also { other.getBoundsInScreen(it) }, area)) continue
+            if (other.layer <= target.layer) continue
+            val otherBounds = Rect().also { other.getBoundsInScreen(it) }
+            if (!Rect.intersects(otherBounds, area)) continue
+            // 边缘返回的起点允许位于非活动、非焦点的右侧系统边缘带；
+            // 普通手势及覆盖轨迹内部的系统窗口仍沿用原有拒绝规则。
+            if (request.intent == GestureIntent.EdgeBack &&
+                other.type == AccessibilityWindowInfo.TYPE_SYSTEM && !other.isActive && !other.isFocused) {
+                val coordinates = request.executionContext.coordinateContext
+                val safe = GestureGeometryPolicy.safeDisplayBounds(
+                    ScreenRect(0, 0, coordinates.widthPixels, coordinates.heightPixels), coordinates.density
+                )
+                if (safe != null && otherBounds.right == coordinates.widthPixels &&
+                    otherBounds.left >= safe.right && otherBounds.left > area.left &&
+                    otherBounds.top <= area.top && otherBounds.bottom >= area.bottom) {
+                    continue
+                }
+            }
             if (other.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || other.isActive || other.isFocused) return false
             val overlay = other.root ?: return false
             try {
@@ -46,7 +62,7 @@ private fun GestureApi.perform(
     val guard = GestureRequestGuard { actual, trajectory, _, dispatch ->
         if (actual !== request) return@GestureRequestGuard false
         val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
-        if (!permitsWindow(service, windowId, area, expectedPackage)) return@GestureRequestGuard false
+        if (!permitsWindow(service, windowId, area, expectedPackage, request)) return@GestureRequestGuard false
         dispatch { }
     }
     return try {
