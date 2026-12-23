@@ -133,18 +133,14 @@ interface DynamicDetailTransaction {
 fun createDynamicDetailTransaction(
     service: AccessibilityService,
     gestureTool: GestureApi,
-    ocr: com.freedom.ocr.OcrRecognition?,
-    currentChange: () -> Long,
-    awaitChange: (Long, Long?) -> Boolean
-): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr), currentChange, awaitChange)
+    ocr: com.freedom.ocr.OcrRecognition?
+): DynamicDetailTransaction = DynamicReadingTransaction(service, gestureTool, DynamicText(ocr))
 
 /** One detail visit. Physical action ownership stays in the gesture tool. */
 internal class DynamicReadingTransaction(
     private val service: AccessibilityService,
     private val gestureTool: GestureApi,
     private val text: DynamicText,
-    private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default,
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) }
@@ -175,23 +171,10 @@ internal class DynamicReadingTransaction(
             RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
 
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        var confirmed = false
-        while (!Thread.currentThread().isInterrupted) {
-            val observed = currentChange()
-            val current = service.rootInActiveWindow
-            try {
-                if (current != null) {
-                    if (current.packageName?.toString() != MOMO) break
-                    if (parentMatches(current)) {
-                        confirmed = true
-                        break
-                    }
-                    if (departed(current)) break
-                }
-            } finally { current?.recycle() }
-            if (status != GestureStatus.COMPLETED) break
-            if (!awaitChange(observed, 0L)) break
-        }
+        val current = service.rootInActiveWindow
+        val confirmed = try {
+            current != null && current.packageName?.toString() == MOMO && parentMatches(current)
+        } finally { current?.recycle() }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val reason = readingFailure ?: if (!confirmed) "DETAIL_PARENT_UNCONFIRMED" else null
         if (!confirmed) RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
