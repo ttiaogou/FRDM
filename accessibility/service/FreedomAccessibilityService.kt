@@ -400,7 +400,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 val children = org.json.JSONArray()
                 val childCount = node.getInt("childCount")
                 for (index in 0 until childCount) {
-                    children.put(nativeRelatedNodeFacts { source.getChild(index) }
+                    children.put(nativeRelatedNodeFacts(descendants = true) { source.getChild(index) }
                         .put("index", index))
                 }
                 result.put("children", children)
@@ -447,7 +447,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun nativeRelatedNodeFacts(acquire: () -> android.view.accessibility.AccessibilityNodeInfo?): org.json.JSONObject {
+    private fun nativeRelatedNodeFacts(descendants: Boolean = false, acquire: () -> android.view.accessibility.AccessibilityNodeInfo?): org.json.JSONObject {
         val started = android.os.SystemClock.elapsedRealtime()
         val result = org.json.JSONObject().put("captureStartedElapsedRealtime", started)
         try {
@@ -460,8 +460,17 @@ class FreedomAccessibilityService : AccessibilityService() {
                 if (packageName != WECHAT_OBSERVATION_PACKAGE) {
                     return result.put("status", "PACKAGE_UNCONFIRMED")
                 }
+                val facts = nativeNodeFacts(node, packageName)
+                result.put("node", facts)
+                if (descendants) {
+                    val children = org.json.JSONArray()
+                    result.put("children", children)
+                    for (index in 0 until facts.getInt("childCount")) {
+                        children.put(nativeRelatedNodeFacts(descendants = true) { node.getChild(index) }
+                            .put("index", index))
+                    }
+                }
                 return result.put("status", "CAPTURED")
-                    .put("node", nativeNodeFacts(node, packageName))
             } finally {
                 node.recycle()
             }
