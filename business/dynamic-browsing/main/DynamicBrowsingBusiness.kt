@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.gesture.api.GestureApi
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.gesture.api.edgeBack
 import com.freedom.gesture.api.swipeUp
 import com.freedom.gesture.api.tap
 import com.freedom.ocr.OcrRecognition
@@ -152,16 +153,31 @@ class DynamicBrowsingBusiness(
 
     @Suppress("DEPRECATION")
     fun execute() {
+        // 同一次阻断只尝试一次；正常动作推进后才允许新的恢复。
+        var recoveryAttempted = false
         try {
             while (!Thread.currentThread().isInterrupted) {
-                val page = service.rootInActiveWindow ?: return
+                val page = service.rootInActiveWindow ?: run {
+                    if (recoveryAttempted)
+                        RuntimeLog.fault("动态首页", "恢复结果", "ROOT_UNAVAILABLE")
+                    return
+                }
                 var owned: AccessibilityNodeInfo? = page
                 try {
                     val category = homeCategory(page)
                     if (category != "动态") {
-                        if (category != null || page.packageName?.toString()?.let { it != MOMO } == true ||
-                            selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true)
+                        if (category != null || page.packageName?.toString() != MOMO ||
+                            selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true) {
                             roundDurationMs = null
+                            return
+                        }
+                        if (roundDurationMs != null && !recoveryAttempted && nativeActive(page)) {
+                            recoveryAttempted = true
+                            gesture.edgeBack(service, page, description = "dynamic-home-unexpected-recovery")
+                            continue
+                        }
+                        if (recoveryAttempted)
+                            RuntimeLog.fault("动态首页", "恢复结果", "HOME_RECOVERY_UNCONFIRMED")
                         return
                     }
                     if (roundDurationMs == null) {
@@ -177,15 +193,11 @@ class DynamicBrowsingBusiness(
                         finish(page)
                         return
                     }
-                    var region = if (random.nextInt(100) < 70) dynamicHomeScrollRegion(page) else null
+                    val scrollFirst = random.nextInt(100) < 70
+                    var region = if (scrollFirst) dynamicHomeScrollRegion(page) else null
                     if (region == null) {
                         val targets = dynamicEntryRegions(page, random)
-                        if (targets != null) {
-                            if (targets.isEmpty()) {
-                                RuntimeLog.fault("动态首页", "入口目标", "ENTRY_REGION_UNAVAILABLE")
-                                roundDurationMs = null
-                                return
-                            }
+                        if (!targets.isNullOrEmpty()) {
                             RuntimeLog.normal("动态首页", "入口目标", "内容区域已识别")
                             val status = gesture.tap(service, page, targets.random(random))
                             if (status != GestureStatus.COMPLETED)
@@ -195,10 +207,12 @@ class DynamicBrowsingBusiness(
                             page.recycle()
                             val result = createDynamicDetailTransaction(service, gesture, ocr).execute { current -> homeCategory(current) == "动态" }
                             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                            if (result.status != DynamicDetailTransaction.Result.Status.COMPLETED || !result.returnedToParent) {
+                            if (!result.returnedToParent) {
                                 roundDurationMs = null
                                 return
                             }
+                            if (result.status == DynamicDetailTransaction.Result.Status.COMPLETED)
+                                recoveryAttempted = false
                             continue
                         }
                         if (clock() - started >= checkNotNull(roundDurationMs)) {
@@ -206,17 +220,29 @@ class DynamicBrowsingBusiness(
                             finish(page)
                             return
                         }
-                        region = dynamicHomeScrollRegion(page) ?: return
+                        if (!scrollFirst) region = dynamicHomeScrollRegion(page)
+                        if (region == null) {
+                            if (!recoveryAttempted && nativeActive(page)) {
+                                recoveryAttempted = true
+                                gesture.edgeBack(service, page, description = "dynamic-home-unexpected-recovery")
+                                continue
+                            }
+                            RuntimeLog.fault("动态首页", "入口目标", "HOME_ACTION_REGION_UNAVAILABLE")
+                            roundDurationMs = null
+                            return
+                        }
                     }
                     if (gesture.swipeUp(service, page, region, "dynamic-list-scroll") != GestureStatus.COMPLETED) {
                         roundDurationMs = null
                         return
                     }
+                    recoveryAttempted = false
                 } finally { owned?.recycle() }
             }
         } catch (_: InterruptedException) {
-            roundDurationMs = null
             Thread.currentThread().interrupt()
+        } finally {
+            if (recoveryAttempted || Thread.currentThread().isInterrupted) roundDurationMs = null
         }
     }
 
@@ -224,8 +250,8 @@ class DynamicBrowsingBusiness(
     @Suppress("DEPRECATION")
     private fun finish(page: AccessibilityNodeInfo) {
         try {
-            val target = nearbyControl(page) ?: return
             roundDurationMs = null
+            val target = nearbyControl(page) ?: return
             if (gesture.tap(service, page, target, description = "dynamic-exit-nearby") != GestureStatus.COMPLETED) return
         } finally { page.recycle() }
     }

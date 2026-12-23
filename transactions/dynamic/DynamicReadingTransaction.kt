@@ -126,15 +126,14 @@ internal class DynamicReadingTransaction(
     }
 
     private fun returnToParent(
-        page: AccessibilityNodeInfo,
-        close: Rect,
         parentMatches: (AccessibilityNodeInfo) -> Boolean,
-        readingFailure: String? = null
+        readingFailure: String? = null,
+        action: () -> GestureStatus
     ): Result {
         val readingStatus = if (readingFailure == null) Status.COMPLETED else Status.FAILED
         val confirmed = try {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val status = gestureTool.tap(service, page, close)
+            val status = action()
             if (status == GestureStatus.COMPLETED)
                 RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -179,13 +178,16 @@ internal class DynamicReadingTransaction(
             return Result(Status.FAILED, false, reason)
         }
         val surface = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
-        val close = surface?.close
+        if (surface == null)
+            return returnToParent(parentMatches, readingFailure = reason) {
+                gestureTool.edgeBack(service, page, description = "dynamic-unexpected-recovery")
+            }
+        val close = surface.close
         if (close == null) {
-            RuntimeLog.fault("动态详情", "返回结果",
-                if (surface == null) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_RETURN_CONTROL_UNAVAILABLE")
+            RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_CONTROL_UNAVAILABLE")
             return Result(Status.FAILED, false, reason)
         }
-        return returnToParent(page, close, parentMatches, readingFailure = reason)
+        return returnToParent(parentMatches, readingFailure = reason) { gestureTool.tap(service, page, close) }
     }
 
     override fun execute(parentMatches: (AccessibilityNodeInfo) -> Boolean): Result {
@@ -215,9 +217,11 @@ internal class DynamicReadingTransaction(
                         (completed >= planned && now - since >= interval))
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
-                        val kind = entered
-                        if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
-                        return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
+                        val reason = if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST"
+                        RuntimeLog.fault("动态详情", "事务结果", reason)
+                        return returnToParent(parentMatches, readingFailure = reason) {
+                            gestureTool.edgeBack(service, page, description = "dynamic-unexpected-recovery")
+                        }
                     }
                     if (entered == null) {
                         entered = surface.kind
@@ -226,7 +230,7 @@ internal class DynamicReadingTransaction(
                             return executeImageDetail(service, gestureTool, text, clock, random, navigationPause)
                         }
                     }
-                    if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION && facts == null) {
+                    if (facts == null) {
                         val native = DynamicText.nativeCounts(surface.body, surface.comments)
                         val content = ReadingContent(native.first, native.second, surface.images, surface.commentCount, surface.likes)
                         val richness = ReadingPolicy.assess(content)
@@ -260,29 +264,26 @@ internal class DynamicReadingTransaction(
                     val actualNow = clock()
                     val remaining = minOf(interval - (actualNow - since), deadline - actualNow)
                     val readingEnded = actualNow >= deadline || (completed < planned && surface.viewport == null)
-                    if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION && !readingEnded && remaining > 0L) {
+                    if (!readingEnded && remaining > 0L) {
                         RuntimeLog.normal("动态详情", "阅读停留", "kind=$entered; completed=$completed; planned=$planned; elapsedMs=${actualNow - started}; remainingMs=$remaining")
                         release()
                         navigationPause(remaining)
                         continue
                     }
-                    if (surface.kind == ReadingKind.VIDEO || surface.kind == ReadingKind.LOCATION || surface.bottom || completed >= planned || readingEnded) {
+                    if (surface.bottom || completed >= planned || readingEnded) {
                         val reason = when {
-                            surface.kind == ReadingKind.LOCATION -> "LOCATION_SKIP"
-                            surface.kind == ReadingKind.VIDEO -> "VIDEO"
                             actualNow >= deadline -> "BUDGET_ENDED"
                             surface.bottom -> "BOTTOM"
                             completed >= planned -> "PLAN_COMPLETED"
                             else -> "VIEWPORT_UNAVAILABLE"
                         }
-                        if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION)
-                            RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
+                        RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (Thread.currentThread().isInterrupted) {
                             RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
                             return Result(Status.COMPLETED, false, "INTERRUPTED")
                         }
                         val close = surface.close
-                        if (close != null) return returnToParent(page, close, parentMatches)
+                        if (close != null) return returnToParent(parentMatches) { gestureTool.tap(service, page, close) }
                         RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_CONTROL_UNAVAILABLE")
                         return Result(Status.COMPLETED, false, "DETAIL_RETURN_CONTROL_UNAVAILABLE")
                     }

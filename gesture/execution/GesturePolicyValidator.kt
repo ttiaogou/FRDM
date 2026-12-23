@@ -97,6 +97,7 @@ internal class GesturePolicyValidator(
                 !intent.angleDegrees.isCompatibleWith(intent.axis) -> "directional_swipe_axis_mismatch"
                 else -> null
             }
+            GestureIntent.EdgeBack -> null
             is GestureIntent.HorizontalPagingSwipe -> if (!validBounds(intent.viewport))
                 "image_paging_viewport_empty" else null
             is GestureIntent.CalibrationSwipe -> when {
@@ -150,6 +151,19 @@ internal class GesturePolicyValidator(
             addAll(command.gesture.additionalStrokes)
         }
         if (strokes.isEmpty()) return "gesture_has_no_strokes"
+
+        if (command.kind == GestureKind.EDGE_BACK) {
+            val stroke = strokes.singleOrNull() ?: return "edge_back_requires_single_stroke"
+            val start = (stroke.commands.getOrNull(0) as? GesturePathCommand.MoveTo)?.point
+                ?: return "edge_back_start_invalid"
+            val end = (stroke.commands.getOrNull(1) as? GesturePathCommand.LineTo)?.point
+                ?: return "edge_back_end_invalid"
+            if (stroke.commands.size != 2 || stroke.startDelayMs != 0L || stroke.willContinue ||
+                start.x != (metrics.widthPixels - 1).toFloat() ||
+                end.y != start.y ||
+                start.x <= end.x || (start.x - end.x) / stroke.durationMs > MAX_VALIDATED_SEGMENT_SPEED_PX_PER_MS
+            ) return "edge_back_geometry_invalid"
+        }
 
         val requiresBezier = command.kind == GestureKind.SWIPE || command.kind == GestureKind.DRAG
         var movementStart: GesturePoint? = null

@@ -19,7 +19,7 @@ import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 
-internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO, LOCATION }
+internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS }
 
 internal data class ReadingSurface(
     val kind: ReadingKind,
@@ -48,37 +48,6 @@ internal object DynamicReadingPage {
             // A selected feed is not a detail. Find only the required page anchors.
             if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
 
-            if (entered == null || entered == ReadingKind.LOCATION) {
-                val toolbar = root.walk { !it.kind("RecyclerView") }.firstOrNull { node ->
-                    node.kind("ViewGroup") && childOrNull(node, 1)?.let {
-                        it.kind("TextView") && it.text?.toString() == "地点打卡" && it.isVisibleToUser
-                    } == true
-                }
-                if (toolbar != null) {
-                    val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.returnBounds()
-                    return ReadingSurface(ReadingKind.LOCATION, close, null)
-                }
-                if (entered == ReadingKind.LOCATION) return null
-            }
-
-            val media = if (entered == null) named("lua_global_media_view", "RelativeLayout") else null
-            if (entered == ReadingKind.VIDEO || (media != null && media.children().any { it.kind("View") } &&
-                path(media).dropLast(1).any { it.kind("ViewPager") })) {
-                // Search the known title, then only its actual ancestor chain.
-                val toolbars = find("tab_title_lua").flatMap { title ->
-                    val path = path(title)
-                    path.dropLast(1).mapIndexedNotNull { index, n ->
-                        n.takeIf {
-                            it.kind("ViewGroup") && it.children().firstOrNull()?.kind("ImageView") == true &&
-                                it.children().drop(1).any { child -> child == path[index + 1] }
-                        }
-                    }
-                }.distinct()
-                val close = toolbars.singleOrNull()?.children()?.firstOrNull()?.takeIf { it.kind("ImageView") }?.returnBounds()
-                return if (entered == ReadingKind.VIDEO && close == null) null
-                    else ReadingSurface(ReadingKind.VIDEO, close, null)
-            }
-
             if (entered == null && (try { isImageDetail(root) } catch (_: NodeUnavailable) { false })) return ReadingSurface(ReadingKind.IMAGE, null, null)
 
             // No stable return ID: retain only the local toolbar evidence.
@@ -90,10 +59,12 @@ internal object DynamicReadingPage {
                     siblings.any { it?.kind("ViewGroup") == true }
             }
             val lists = mutableListOf<AccessibilityNodeInfo>()
-            val toolbar = root.walk { !it.kind("RecyclerView") }.filter { node ->
+            val headers = mutableListOf<AccessibilityNodeInfo>()
+            for (node in root.walk { !it.kind("RecyclerView") }) {
                 if (!returnOnly && node.kind("RecyclerView")) lists.add(node)
-                header(node)
-            }.singleOrNull() ?: return null
+                if (header(node)) headers.add(node)
+            }
+            val toolbar = headers.singleOrNull() ?: return null
             val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.returnBounds()
             if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, close, null)
 
@@ -235,7 +206,6 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
         if (index in 0 until parent.childCount) parent.getChild(index)?.let(::own) else null
     // Preserve native indices even when an individual child is unavailable.
     fun AccessibilityNodeInfo.childSlots() = (0 until childCount).map { childOrNull(this, it) }
-    fun AccessibilityNodeInfo.children() = childSlots().map { it ?: throw NodeUnavailable() }
     fun AccessibilityNodeInfo.walk(descend: (AccessibilityNodeInfo) -> Boolean = { true }) =
         walkNodes(this, { it }, descend, { it.childCount }, child = ::childOrNull)
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
@@ -267,7 +237,5 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
             } catch (_: NodeUnavailable) { null }
         }.distinctBy { it.bounds }
 
-    fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
-        find(id, scope).singleOrNull { kind == null || it.kind(kind) }
     fun release() { owned.forEach { if (it !== root) it.recycle() } }
 }

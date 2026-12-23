@@ -49,6 +49,9 @@ sealed interface GestureIntent {
         val direction: HorizontalPagingDirection
     ) : GestureIntent
 
+    /** One physical edge-to-interior back gesture; geometry belongs to Runtime. */
+    object EdgeBack : GestureIntent
+
     /** Explicit, user-requested gesture on a caller-provided calibration region. */
     data class CalibrationSwipe(
         val region: ScreenRect,
@@ -107,4 +110,4 @@ data class GestureIntentRequest(
     val description: String = "gesture"
 )
 
-internal enum class GestureKind { TAP, DOUBLE_TAP, LONG_PRESS, SWIPE, DRAG, CUSTOM }
+internal enum class GestureKind { TAP, DOUBLE_TAP, LONG_PRESS, SWIPE, DRAG, CUSTOM, EDGE_BACK }
