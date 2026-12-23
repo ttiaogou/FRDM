@@ -439,7 +439,6 @@ class PrivateMessagesBusiness(
         return try {
             var matchedVisit: VisitCheckpoint? = null
             var existingVisit: VisitCheckpoint? = null
-            var profileFailed = false
             val (outcome, returned) = run visitWork@{
                 val avatar = fields.firstOrNull { it.id("chatlist_item_iv_face") && it.isVisibleToUser }
                     ?.takeIf { it.isEnabled }
@@ -527,10 +526,7 @@ class PrivateMessagesBusiness(
                             if (returnAction != ProfileVisitTransaction.Status.CANCELLED) RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
                             return@use false
                         }
-                        if (profileOutcome != null) {
-                            profileFailed = true
-                            return@visitWork profileOutcome to true
-                        }
+                        if (profileOutcome != null) return@visitWork profileOutcome to true
                         val current = entry.node
                         val refs = java.util.Collections.newSetFromMap(
                             java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
@@ -594,19 +590,7 @@ class PrivateMessagesBusiness(
             }
             RuntimeLog.normal("私聊", "访问结束", "outcome=$outcome; childReturnResult=$returned")
             if (!returned || Thread.currentThread().isInterrupted || outcome == MessageOutcome.CANCELLED) return null
-            if (!profileFailed) return true
-            val current = service.rootInActiveWindow ?: return null
-            try {
-                return PageTree.read(current)?.use { tree ->
-                    val entry = privateList(tree) ?: return@use null
-                    val direction = if (historical) VerticalSwipeDirection.UP else VerticalSwipeDirection.DOWN
-                    val action = if (historical) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                    if (entry.node.actionList.none { it.id == action }) return@use false
-                    if (Thread.currentThread().isInterrupted) return@use null
-                    if (submitScroll(current, tree, entry, direction)) true else null
-                }
-            } finally { current.recycle() }
+            return true
         } catch (_: RuntimeException) {
             RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED")
             return null
