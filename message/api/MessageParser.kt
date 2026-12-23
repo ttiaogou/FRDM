@@ -120,7 +120,8 @@ class MessageObservation internal constructor(
     val listBounds: Rect?,
     val rows: List<MessageRow>,
     /** Native collection tail fact; null means that the latest end could not be observed. */
-    val atLatest: Boolean? = null
+    val atLatest: Boolean? = null,
+    val rowCount: Int? = null
 )
 
 /** The task supplies the actual native root or authorized image.
@@ -131,18 +132,11 @@ object MessageParser {
             icon.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
 
     enum class SendStatus { SUCCESS, FAILED, UNKNOWN }
-    fun messageRowCount(root: AccessibilityNodeInfo): Int? = MomoMessages.messageRowCount(root)
-    /** Native send result and the same read's newly appended message facts.
-     * Null rows mean content acquisition failed, not that the send failed. */
-    class SendEvidence(val status: SendStatus, val rows: List<MessageRow>? = null)
+    class SendEvidence(val status: SendStatus, val rowCount: Int? = null)
     fun outgoingSendEvidence(root: AccessibilityNodeInfo, before: Int?): SendEvidence =
         MomoMessages.outgoingSendEvidence(root, before)
 
-    fun appendedObservation(root: AccessibilityNodeInfo, rows: List<MessageRow>): MessageObservation =
-        MessageObservation(MessageObservationId(root.windowId, android.os.SystemClock.elapsedRealtime()),
-            ObservationStatus.PARTIAL, null, rows)
-
-    fun parse(root: AccessibilityNodeInfo): MessageObservation = MomoMessages.parse(root)
+    fun parse(root: AccessibilityNodeInfo, after: Int? = null): MessageObservation = MomoMessages.parse(root, after)
 
     /** Source bounds describe the supplied bitmap in screen coordinates. */
     fun complete(

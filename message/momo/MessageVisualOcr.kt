@@ -32,7 +32,7 @@ internal object MessageVisualOcr {
             native.id, native.status, native.listBounds,
             frozen(native.rows.map { row ->
                 if (row in candidates) update(row, ContentSeparation.failed(OcrFailure.CAPTURE_UNAVAILABLE)) else row
-            }), native.atLatest
+            }), native.atLatest, native.rowCount
         )
         run {
             val completed = ArrayList<MessageRow>()
@@ -101,7 +101,7 @@ internal object MessageVisualOcr {
             return MessageObservation(
                 native.id,
                 native.status,
-                native.listBounds, frozen(completed), native.atLatest
+                native.listBounds, frozen(completed), native.atLatest, native.rowCount
             )
         }
     }

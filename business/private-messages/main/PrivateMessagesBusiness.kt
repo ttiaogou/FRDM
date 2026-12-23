@@ -325,29 +325,17 @@ class PrivateMessagesBusiness(
 
     private fun afterReply(
         target: MessageTarget, settings: PrivateReplyConfiguration.Settings,
-        returnToList: (MessageOutcome) -> Pair<MessageOutcome, Boolean>
+        finishInterception: () -> Pair<MessageOutcome, Boolean>
     ): Pair<MessageOutcome, Boolean>? {
         val progress = followUps.privateReplyProgress(target.scope)
         if (progress.interceptionEnabled) return null
 
-        fun execute(child: PrivateFollowUpTransaction, image: Boolean): Pair<MessageOutcome, Boolean>? {
-            if (Thread.currentThread().isInterrupted) return MessageOutcome.SENT to false
-            val receipt = try { child.executeWorker() } catch (failure: ConversationDataException) {
+        fun execute(child: PrivateFollowUpTransaction): PrivateFollowUpResult? {
+            if (Thread.currentThread().isInterrupted) return null
+            return try { child.executeWorker() } catch (failure: ConversationDataException) {
                 RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_DATA_${failure.code}")
-                return MessageOutcome.SENT to false
+                null
             }
-            if (!receipt.returnedToParent) return MessageOutcome.SENT to false
-            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED)
-                return returnToList(MessageOutcome.SENT)
-            if (!image) return null
-            val recorded = try {
-                followUps.completePrivateFollowUp(target.scope, true, (child as? ImageSendTransaction)?.checkpoint)
-            } catch (_: ConversationDataException) { false }
-            if (!recorded) {
-                RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_RECORD_UNCONFIRMED")
-                return returnToList(MessageOutcome.SENT)
-            }
-            return null
         }
 
         if (!progress.imageSent &&
@@ -355,14 +343,24 @@ class PrivateMessagesBusiness(
             val image = ImageSendTransaction(service, gesture, progress.imageAttempt,
                 { followUps.savePrivateImageEvidence(target.scope, it) }, { followUps.clearPrivateImageEvidence(target.scope, it) },
                 target::matches, currentChange, awaitChange)
-            execute(image, true)?.let { return it }
+            val receipt = execute(image) ?: return MessageOutcome.SENT to false
+            if (!receipt.returnedToParent || receipt.status == PrivateFollowUpResult.Status.CANCELLED)
+                return MessageOutcome.SENT to false
+            if (receipt.status != PrivateFollowUpResult.Status.COMPLETED) return null
+            val recorded = try { followUps.completePrivateFollowUp(target.scope, true, image.checkpoint) }
+                catch (_: ConversationDataException) { false }
+            if (!recorded) {
+                RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_RECORD_UNCONFIRMED")
+                return null
+            }
         }
         if (settings.interception > 0 && progress.count >= settings.interception) {
             val interception = InterceptionTransaction(service, gesture,
                 { try { followUps.completePrivateFollowUp(target.scope, false) }
                   catch (_: ConversationDataException) { false } }, target::matches, currentChange, awaitChange)
-            execute(interception, false)?.let { return it }
-            return returnToList(MessageOutcome.SENT)
+            val receipt = execute(interception) ?: return MessageOutcome.SENT to false
+            if (!receipt.returnedToParent) return MessageOutcome.SENT to false
+            return finishInterception()
         }
         return null
     }
@@ -382,7 +380,7 @@ class PrivateMessagesBusiness(
             var request = initialRequest
             var sent = false
             while (true) {
-                val receipt = message.execute(request, intakePage)
+                var receipt = message.execute(request, intakePage)
                 intakePage?.recycle()
                 intakePage = null
                 val result = receipt.outcome
@@ -394,14 +392,20 @@ class PrivateMessagesBusiness(
                     if (Thread.currentThread().isInterrupted) return result to false
                     val latest = configuration.read()
                     if (latest == null) RuntimeLog.fault("私聊", "业务结果", "FOLLOW_UP_CONFIGURATION_UNAVAILABLE")
-                    else afterReply(target, latest, ::returnToList)?.let { return it }
+                    else afterReply(target, latest) {
+                        returnToList(message.collectBeforeReturn(receipt).outcome)
+                    }?.let { return it }
                 }
-                if (result != MessageOutcome.SENT || receipt.appended.none {
+                if (sent && result in setOf(MessageOutcome.SENT, MessageOutcome.NO_REPLY))
+                    receipt = message.collectBeforeReturn(receipt)
+                if (receipt.outcome in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED))
+                    return receipt.outcome to false
+                if (receipt.appended.none {
                         it.direction == com.freedom.conversation.api.Direction.INCOMING && !it.nonReplyMedia
                     }) return returnToList(if (sent && result == MessageOutcome.NO_REPLY) MessageOutcome.SENT else result)
                 if (Thread.currentThread().isInterrupted) return MessageOutcome.CANCELLED to false
                 request = MessageRequest(UUID.randomUUID().toString(), initialRequest.includeHistory,
-                    initialRequest.taskId, receipt.appended)
+                    initialRequest.taskId, receipt)
             }
         } finally { intakePage?.recycle() }
     }
