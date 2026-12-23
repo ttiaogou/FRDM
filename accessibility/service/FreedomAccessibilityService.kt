@@ -58,6 +58,9 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private val nativeChange = Object()
+    // Service-instance identity and callback ordinal are observation facts only.
+    private val researchEventStreamId = java.util.UUID.randomUUID().toString()
+    private var researchEventSequence = 0L
     private var changeMarker = 0L
     private var boundary = 0L
     private var connected = false
@@ -229,7 +232,12 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (changed || windowChanged) onRunFactsChanged?.invoke()
         if (wechatEventCaptureEnabled && activePackage == WECHAT_OBSERVATION_PACKAGE &&
             eventPackage == WECHAT_OBSERVATION_PACKAGE) {
+            val eventSequence = ++researchEventSequence
+            val eventId = "$researchEventStreamId:$eventSequence"
             val facts = nativeRecordFacts(event)
+                .put("eventId", eventId)
+                .put("eventStreamId", researchEventStreamId)
+                .put("eventSequence", eventSequence)
                 .put("eventType", event.eventType)
                 .put("eventTime", event.eventTime)
                 .put("receivedElapsedRealtime", received)
