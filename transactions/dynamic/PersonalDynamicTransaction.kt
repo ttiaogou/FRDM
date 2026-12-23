@@ -182,29 +182,44 @@ internal class PersonalDynamicTransaction(
     private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Boolean {
         if (interrupted()) return false
         val entering = readingDurationMs == null
+        var (page, surface) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "PAGE_DEPARTED") ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.FAILED, reason)) }) { root ->
+            PageTree.read(root)?.let(::ProfileSurface)
+        }
         if (entering) {
-            val (page, tab) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason)) }) { root ->
-                PageTree.read(root)?.let(::ProfileSurface)?.use(::personalDynamicTab)
-                    ?.takeIf { it.selected || it.bounds != null }
+            val tab = personalDynamicTab(surface)
+            if (tab == null || (!tab.selected && tab.bounds == null)) {
+                surface.close()
+                report("CONTROL_UNAVAILABLE", "FAULT")
+                done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, "CONTROL_UNAVAILABLE"))
             }
             if (!tab.selected) {
+                surface.close()
                 RuntimeLog.normal("个人动态", "入口目标", "个人动态入口已识别")
                 val status = gestureTool.tap(service, page, checkNotNull(tab.bounds))
                 if (status != GestureStatus.COMPLETED)
                     RuntimeLog.normal("个人动态", "入口动作结果", status.name)
+                if (interrupted()) throw InterruptedException()
+                roots.remove(page)
+                page.recycle()
+                val current = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "PAGE_DEPARTED") ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.FAILED, reason)) }) { root ->
+                    PageTree.read(root)?.let(::ProfileSurface)
+                }
+                page = current.first
+                surface = current.second
             }
-            if (interrupted()) throw InterruptedException()
-            roots.remove(page)
-            page.recycle()
         }
         val preferSwipe = random.nextInt(100) < 70
-        val (page, window) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.CANCELLED, reason)) }) { root ->
-            PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
-                surface.tree.window.takeIf { profileTabSelection(surface) == true }
-            }
-        }
-        run {
+        val window = surface.tree.window
+        val list = surface.use {
             if (interrupted()) throw InterruptedException()
+            val selected = profileTabSelection(it)
+            if (selected != true) {
+                val departed = (!entering && selected == false) || selectedMainTab(page) != null
+                val reason = if (departed) "PAGE_DEPARTED" else if (entering)
+                    "PERSONAL_DYNAMIC_ENTRY_UNCONFIRMED" else "CONTROL_UNAVAILABLE"
+                report(reason, if (departed) "NORMAL" else "FAULT")
+                done(ProfileVisitTransaction.VisitResult(if (departed) ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.FAILED, reason))
+            }
             if (entering) {
                 readingDurationMs = personalListReadingTime(count)
                 RuntimeLog.normal("个人动态", "阅读开始", "count=$count")
@@ -214,13 +229,13 @@ internal class PersonalDynamicTransaction(
             val elapsed = time.elapsed(clock())
             if (elapsed >= total || listEnded(page)) {
                 time.pause(clock())
-                roots.remove(page)
-                page.recycle()
                 if (interrupted()) throw InterruptedException()
                 RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_READING_COMPLETED")
                 done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED))
             }
-            val list = if (preferSwipe) null else PageTree.read(page)?.let(::ProfileSurface)?.use { PersonalFeed.read(it) }
+            if (preferSwipe) null else PersonalFeed.read(it)
+        }
+        run {
             if (list != null && list.regions.isNotEmpty()) {
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 time.pause(clock())
@@ -249,7 +264,9 @@ internal class PersonalDynamicTransaction(
             if (status == GestureStatus.COMPLETED) {
                 return true
             }
+            if (interrupted()) throw InterruptedException()
             val reason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
+            report(reason, "FAULT")
             done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason))
         }
         return false
