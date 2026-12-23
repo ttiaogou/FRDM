@@ -349,6 +349,10 @@ internal class MessageTransactionImpl(
                     else RuntimeLog.fault("AI", "生成结果", "${decision.code}; attempts=${decision.attempts}")
                     return@execution (if (decision.code == AiError.CANCELLED) MessageOutcome.CANCELLED else MessageOutcome.FAILED)
                 }
+                if (decision is AiResult.NoReply) {
+                    RuntimeLog.normal("AI", "生成结果", "NO_REPLY; attempts=${decision.attempts}")
+                    return@execution MessageOutcome.NO_REPLY
+                }
                 decision as AiResult.Decision
                 if (decision.localFallback) RuntimeLog.fault("AI", "生成结果", "LOCAL_FALLBACK; attempts=${decision.attempts}")
                 else RuntimeLog.normal("AI", "生成结果", "REMOTE; attempts=${decision.attempts}")

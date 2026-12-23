@@ -254,6 +254,8 @@ sealed interface AiResult {
         val localFallback: Boolean = false
     ) : AiResult
 
+    class NoReply(val attempts: Int) : AiResult
+
     class Failure(
         val code: AiError,
         val attempts: Int = 0,

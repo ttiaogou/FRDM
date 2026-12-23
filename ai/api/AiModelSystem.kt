@@ -160,11 +160,12 @@ class AiModelSystem internal constructor(
             }
             if (attempt == 2) {
                 if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
-                // Local text policy, not another provider or a successful remote response.
-                return AiResult.Decision(
-                    "？？？",
-                    attempt, localFallback = true
-                )
+                val fallback = snapshot.fallbackReply.lines()
+                    .map(String::trim).filter(String::isNotEmpty).randomOrNull()
+                    ?: return AiResult.NoReply(attempt)
+                if (AiProtocol.blockedDraft(fallback))
+                    return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
+                return AiResult.Decision(fallback, attempt, localFallback = true)
             }
             try {
                 delay(2500L)
