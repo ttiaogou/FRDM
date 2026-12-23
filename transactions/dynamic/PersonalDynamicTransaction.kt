@@ -7,7 +7,6 @@ import com.freedom.runtimelog.RuntimeLog
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
-import com.freedom.transactions.page.safeViewport
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.id
@@ -155,14 +154,6 @@ internal class PersonalDynamicTransaction(
     }
 
     @Suppress("DEPRECATION")
-    private fun bottomActions(page: AccessibilityNodeInfo): List<Rect> {
-        val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/profile_layout_start_chat")
-        return try {
-            nodes.filter { it.isVisibleToUser }.map { it.bounds }.filter { it.valid() }
-        } finally { nodes.forEach { if (it !== page) it.recycle() } }
-    }
-
-    @Suppress("DEPRECATION")
     private fun listEnded(page: AccessibilityNodeInfo): Boolean {
         val nodes = page.findAccessibilityNodeInfosByText("已加载全部") +
             page.findAccessibilityNodeInfosByText("双向关注后可查看更多动态")
@@ -258,7 +249,7 @@ internal class PersonalDynamicTransaction(
             }
             return true
         }
-        val region = safeViewport(window, bottomActions(page)) ?: return false
+        val region = window
         val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll")
         if (status == GestureStatus.COMPLETED) {
             return true
