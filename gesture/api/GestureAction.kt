@@ -11,7 +11,8 @@ import com.freedom.core.accessibility.gesture.*
 
 @Suppress("DEPRECATION")
 private fun permitsWindow(service: AccessibilityService, windowId: Int, area: Rect,
-                          expectedPackage: String, reject: (String) -> Boolean): Boolean {
+                          expectedPackage: String, request: GestureIntentRequest,
+                          reject: (String) -> Boolean): Boolean {
     if (area.isEmpty) return reject("trajectory_empty; trajectory=$area")
     val windows = service.windows
     try {
@@ -22,7 +23,26 @@ private fun permitsWindow(service: AccessibilityService, windowId: Int, area: Re
         val root = target.root ?: return reject("target_root_unavailable; window=$windowId")
         try { if (root.packageName?.toString() != expectedPackage || root.windowId != windowId) return reject("target_root_mismatch; expected=$expectedPackage/$windowId; actual=${root.packageName}/${root.windowId}") } finally { root.recycle() }
         for (other in windows) {
-            if (other.layer <= target.layer || !Rect.intersects(Rect().also { other.getBoundsInScreen(it) }, area)) continue
+            val otherBounds = Rect().also { other.getBoundsInScreen(it) }
+            if (other.layer <= target.layer || !Rect.intersects(otherBounds, area)) continue
+            // 边缘返回的起点允许位于非活动、非焦点的右侧系统边缘带；
+            // 普通手势及覆盖轨迹内部的系统窗口仍沿用原有拒绝规则。
+            if (request.intent == GestureIntent.EdgeBack &&
+                other.type == AccessibilityWindowInfo.TYPE_SYSTEM && !other.isActive && !other.isFocused) {
+                val coordinates = request.executionContext.coordinateContext
+                val safe = GestureGeometryPolicy.safeDisplayBounds(
+                    ScreenRect(0, 0, coordinates.widthPixels, coordinates.heightPixels), coordinates.density
+                )
+                if (safe != null && otherBounds.right == coordinates.widthPixels &&
+                    otherBounds.left >= safe.right && otherBounds.left > area.left &&
+                    otherBounds.top <= area.top && otherBounds.bottom >= area.bottom) {
+                    runCatching {
+                        RuntimeLog.normal("手势", request.description,
+                            "EDGE_BACK_SYSTEM_EDGE; requestId=${request.id}; window=${other.id}; bounds=$otherBounds; trajectory=$area")
+                    }
+                    continue
+                }
+            }
             if (other.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || other.isActive || other.isFocused) return reject("overlapping_window; id=${other.id}; type=${other.type}; layer=${other.layer}; active=${other.isActive}; focused=${other.isFocused}; bounds=${Rect().also { other.getBoundsInScreen(it) }}; trajectory=$area")
             val overlay = other.root ?: return reject("overlay_root_unavailable; window=${other.id}")
             try {
@@ -52,7 +72,7 @@ private fun GestureApi.perform(
         }
         if (actual !== request) return@GestureRequestGuard reject("request_identity_mismatch")
         val area = Rect(trajectory.left, trajectory.top, trajectory.right, trajectory.bottom)
-        if (!permitsWindow(service, windowId, area, expectedPackage, ::reject)) return@GestureRequestGuard false
+        if (!permitsWindow(service, windowId, area, expectedPackage, request, ::reject)) return@GestureRequestGuard false
         dispatch { }
     }
     return try {
