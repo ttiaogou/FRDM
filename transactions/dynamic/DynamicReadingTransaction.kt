@@ -173,8 +173,7 @@ internal class DynamicReadingTransaction(
         val status = gestureTool.tap(service, page, close)
         if (status == GestureStatus.COMPLETED)
             RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
-        else
-            RuntimeLog.fault("动态详情", "返回动作", "DYNAMIC_RETURN_" + status.name)
+
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         var confirmed = false
         while (!Thread.currentThread().isInterrupted) {
@@ -203,15 +202,14 @@ internal class DynamicReadingTransaction(
         reason: String,
         page: AccessibilityNodeInfo?,
         entered: ReadingKind,
-        parentMatches: (AccessibilityNodeInfo) -> Boolean,
-        mayReturn: Boolean
+        parentMatches: (AccessibilityNodeInfo) -> Boolean
     ): Result {
         RuntimeLog.fault("动态详情", "事务结果", reason)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         if (page == null || page.packageName?.toString() != MOMO)
             return Result(Status.FAILED, false, reason)
         if (parentMatches(page)) return Result(Status.FAILED, true, reason)
-        if (!mayReturn || departed(page)) return Result(Status.FAILED, false, reason)
+        if (departed(page)) return Result(Status.FAILED, false, reason)
         val close = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)?.close
             ?: return Result(Status.FAILED, false, reason)
         return returnToParent(page, close, parentMatches, readingFailure = reason)
@@ -261,7 +259,7 @@ internal class DynamicReadingTransaction(
                             val kind = entered
                             if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = parentMatches(page))
                             if (returnOnly) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = parentMatches(page))
-                            return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches, mayReturn = true)
+                            return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
                         }
                         release()
                         if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
@@ -360,7 +358,7 @@ internal class DynamicReadingTransaction(
                         val current = service.rootInActiveWindow
                         return try {
                             finishReadingFailure("DYNAMIC_VERTICAL_" + status.name, current, checkNotNull(entered),
-                                parentMatches, mayReturn = status != GestureStatus.UNKNOWN)
+                                parentMatches)
                         } finally { current?.recycle() }
                     }
                     completed++
