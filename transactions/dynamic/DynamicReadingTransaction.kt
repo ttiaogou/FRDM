@@ -163,13 +163,26 @@ internal class DynamicReadingTransaction(
         }
     }
 
-    private fun tapReturn(page: AccessibilityNodeInfo, close: Rect): Result {
+    private fun returnToParent(
+        page: AccessibilityNodeInfo,
+        close: Rect,
+        parentMatches: (AccessibilityNodeInfo) -> Boolean,
+        readingFailure: String? = null
+    ): Result {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val status = gestureTool.tap(service, page, close)
-        if (status != GestureStatus.COMPLETED)
-            return Result(Status.FAILED, false, "DYNAMIC_RETURN_" + status.name)
-        RuntimeLog.normal("动态详情", "事务结果", "DETAIL_RETURN_ACTION_COMPLETED")
-        return Result(Status.COMPLETED, true)
+        if (status == GestureStatus.COMPLETED)
+            RuntimeLog.normal("动态详情", "返回动作", "DETAIL_RETURN_ACTION_COMPLETED")
+        else
+            RuntimeLog.fault("动态详情", "返回动作", "DYNAMIC_RETURN_" + status.name)
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val current = service.rootInActiveWindow
+        val confirmed = try {
+            current != null && current.packageName?.toString() == MOMO && parentMatches(current)
+        } finally { current?.recycle() }
+        val reason = readingFailure ?: if (!confirmed) "DETAIL_PARENT_UNCONFIRMED" else null
+        if (!confirmed) RuntimeLog.fault("动态详情", "返回结果", "DETAIL_PARENT_UNCONFIRMED")
+        return Result(if (reason == null) Status.COMPLETED else Status.FAILED, confirmed, reason)
     }
 
     private fun finishReadingFailure(
@@ -187,12 +200,7 @@ internal class DynamicReadingTransaction(
         if (!mayReturn || departed(page)) return Result(Status.FAILED, false, reason)
         val close = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)?.close
             ?: return Result(Status.FAILED, false, reason)
-        tapReturn(page, close)
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val current = service.rootInActiveWindow ?: return Result(Status.FAILED, false, reason)
-        return try {
-            Result(Status.FAILED, current.packageName?.toString() == MOMO && parentMatches(current), reason)
-        } finally { current.recycle() }
+        return returnToParent(page, close, parentMatches, readingFailure = reason)
     }
 
     override fun execute(entryTapAttempted: Boolean, parentMatches: (AccessibilityNodeInfo) -> Boolean): Result {
@@ -302,7 +310,7 @@ internal class DynamicReadingTransaction(
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
                         if (!returnOnly && entered == ReadingKind.ORDINARY && departed(page)) return detailScopeLeft(false)
                         val close = surface.close
-                        if (close != null) return tapReturn(page, close)
+                        if (close != null) return returnToParent(page, close, parentMatches)
                         release()
                         var after = boundary
                         while (awaitChange(after, null)) {
@@ -317,7 +325,7 @@ internal class DynamicReadingTransaction(
                                     continue
                                 }
                                 val target = returning.close ?: continue
-                                return tapReturn(current, target)
+                                return returnToParent(current, target, parentMatches)
                             } finally { current.recycle() }
                         }
                         return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
