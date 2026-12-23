@@ -16,7 +16,7 @@ internal class InterceptionTransaction(
     private val recordEnabled: () -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
     private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val awaitChange: (Long) -> Boolean
 
 
 ) : PrivateFollowUpTransaction {
@@ -52,7 +52,7 @@ internal class InterceptionTransaction(
                 }
                 if (usable && leave(page)) return null
             } finally { if (!kept) page.recycle() }
-            if (!wait || !awaitChange(boundary, null)) return null
+            if (!wait || !awaitChange(boundary)) return null
         }
         return null
     }

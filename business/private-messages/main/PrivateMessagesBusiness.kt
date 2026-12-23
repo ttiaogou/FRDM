@@ -42,7 +42,7 @@ class PrivateMessagesBusiness(
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val followUps: PrivateReplyFollowUps,
     private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val awaitChange: (Long) -> Boolean
 ) {
     private val configuration = PrivateReplyConfiguration(service)
 
@@ -190,7 +190,7 @@ class PrivateMessagesBusiness(
                         return
                     }
                 } finally { page.recycle() }
-                if (!awaitChange(boundary, null)) return
+                if (!awaitChange(boundary)) return
             }
         } catch (_: RuntimeException) {
             RuntimeLog.fault("私聊", "业务结果", "PRIVATE_EXECUTION_UNCONFIRMED")

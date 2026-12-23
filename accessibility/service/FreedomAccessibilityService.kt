@@ -65,23 +65,12 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
 
     /** A notification is not a page or action result. No nodes are held by this monitor. */
-    private fun awaitChange(after: Long, timeoutMs: Long? = null): Boolean {
-        require(timeoutMs == null || timeoutMs >= 0)
-        val start = android.os.SystemClock.elapsedRealtime()
-        synchronized(nativeChange) {
-            while (connected && running && !Thread.currentThread().isInterrupted &&
-                changeMarker == after) {
-                if (timeoutMs == null) {
-                    nativeChange.wait()
-                } else {
-                    val remaining = timeoutMs - (android.os.SystemClock.elapsedRealtime() - start)
-                    if (remaining <= 0) return false
-                    nativeChange.wait(remaining)
-                }
-            }
-            return connected && running && !Thread.currentThread().isInterrupted &&
-                changeMarker != after
+    private fun awaitChange(after: Long): Boolean = synchronized(nativeChange) {
+        while (connected && running && !Thread.currentThread().isInterrupted &&
+            changeMarker == after) {
+            nativeChange.wait()
         }
+        connected && running && !Thread.currentThread().isInterrupted && changeMarker != after
     }
 
     private var businessThread: ExecutorService? = null
@@ -142,10 +131,9 @@ class FreedomAccessibilityService : AccessibilityService() {
             worker.execute {
                 while (true) {
                     synchronized(nativeChange) {
-                        while (connected && (!running || changeMarker == boundary)) {
+                        while (connected && (!running || !targetWindow || changeMarker == boundary)) {
                             try {
-                                if (!running) nativeChange.wait()
-                                else awaitChange(boundary)
+                                nativeChange.wait()
                             } catch (_: InterruptedException) {
                                 if (!connected) return@execute
                             }
@@ -155,10 +143,10 @@ class FreedomAccessibilityService : AccessibilityService() {
                         executingThread = Thread.currentThread()
                     }
                     try {
-                        if (running && !Thread.currentThread().isInterrupted) privateMessages?.execute()
-                        if (running && !Thread.currentThread().isInterrupted) receivedGreetings?.execute()
-                        if (running && !Thread.currentThread().isInterrupted) nearbyBrowse?.execute()
-                        if (running && !Thread.currentThread().isInterrupted) dynamicBrowsing?.execute()
+                        if (running && targetWindow && !Thread.currentThread().isInterrupted) privateMessages?.execute()
+                        if (running && targetWindow && !Thread.currentThread().isInterrupted) receivedGreetings?.execute()
+                        if (running && targetWindow && !Thread.currentThread().isInterrupted) nearbyBrowse?.execute()
+                        if (running && targetWindow && !Thread.currentThread().isInterrupted) dynamicBrowsing?.execute()
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                     } catch (failure: RuntimeException) {

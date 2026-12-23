@@ -92,7 +92,7 @@ class ReceivedGreetingsBusiness(
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
     private val createMessage: (MessageTarget) -> MessageTransaction,
     private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean,
+    private val awaitChange: (Long) -> Boolean,
 ) {
     private val id = "received-greetings"
 
@@ -166,7 +166,7 @@ class ReceivedGreetingsBusiness(
                 after = observed
                 continue
             }
-            if (!awaitChange(after, null)) break
+            if (!awaitChange(after)) break
         }
         report("ROUND_DEFERRED")
         return null

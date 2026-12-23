@@ -38,7 +38,7 @@ internal class ImageSendTransaction(
     private val clearImageEvidence: (String) -> Boolean,
     private val parentMatches: (AccessibilityNodeInfo) -> Boolean,
     private val currentChange: () -> Long,
-    private val awaitChange: (Long, Long?) -> Boolean
+    private val awaitChange: (Long) -> Boolean
 
 
 ) : PrivateFollowUpTransaction {
@@ -81,7 +81,7 @@ internal class ImageSendTransaction(
                 }
                 if (usable && leave(page)) return null
             } finally { if (!kept) page.recycle() }
-            if (!wait || !awaitChange(boundary, null)) return null
+            if (!wait || !awaitChange(boundary)) return null
         }
         return null
     }
@@ -234,7 +234,7 @@ internal class ImageSendTransaction(
                     if (restoredCheckpoint != null || sendStatus != GestureStatus.COMPLETED)
                         return handBackUnknown(reason)
                     releaseRoots()
-                    if (!awaitChange(boundary, null)) return returnUnavailable(reason)
+                    if (!awaitChange(boundary)) return returnUnavailable(reason)
                     continue
                 }
                 // Restore may read evidence, never initiate a resend of an old message.
