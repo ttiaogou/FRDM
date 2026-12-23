@@ -269,6 +269,12 @@ class FreedomAccessibilityService : AccessibilityService() {
                 }
                 facts.put("records", records)
             }
+            if ((eventPackage == WECHAT_OBSERVATION_PACKAGE || eventPackage == null) &&
+                (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)) {
+                facts.put("source", nativeSourceFacts(event))
+            } else {
+                facts.put("source", org.json.JSONObject().put("status", "NOT_REQUESTED"))
+            }
             RuntimeLog.nativeEvent(facts.toString())
             if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
         }
@@ -304,6 +310,55 @@ class FreedomAccessibilityService : AccessibilityService() {
             facts.put("scrollDeltaY", record.scrollDeltaY)
         }
         return facts
+    }
+
+    @Suppress("DEPRECATION")
+    private fun nativeSourceFacts(event: AccessibilityEvent): org.json.JSONObject {
+        val result = org.json.JSONObject()
+        try {
+            val source = event.source
+            if (source == null) return result.put("status", "NULL")
+                .put("node", org.json.JSONObject.NULL)
+            try {
+                val packageName = source.packageName?.toString()
+                result.put("packageName", packageName ?: org.json.JSONObject.NULL)
+                    .put("windowId", source.windowId)
+                if (packageName != WECHAT_OBSERVATION_PACKAGE) {
+                    return result.put("status", "PACKAGE_UNCONFIRMED")
+                }
+                val bounds = android.graphics.Rect()
+                source.getBoundsInScreen(bounds)
+                val actions = org.json.JSONArray()
+                for (action in source.actionList) actions.put(action.id)
+                val node = org.json.JSONObject()
+                    .put("packageName", packageName)
+                    .put("windowId", source.windowId)
+                    .put("className", source.className?.toString() ?: org.json.JSONObject.NULL)
+                    .put("viewIdResourceName", source.viewIdResourceName ?: org.json.JSONObject.NULL)
+                    .put("boundsInScreen", org.json.JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom))
+                    .put("password", source.isPassword)
+                    .put("clickable", source.isClickable)
+                    .put("longClickable", source.isLongClickable)
+                    .put("scrollable", source.isScrollable)
+                    .put("enabled", source.isEnabled)
+                    .put("visibleToUser", source.isVisibleToUser)
+                    .put("editable", source.isEditable)
+                    .put("focused", source.isFocused)
+                    .put("focusable", source.isFocusable)
+                    .put("accessibilityFocused", source.isAccessibilityFocused)
+                    .put("selected", source.isSelected)
+                    .put("checkable", source.isCheckable)
+                    .put("checked", source.isChecked)
+                    .put("childCount", source.childCount)
+                    .put("actions", actions)
+                return result.put("status", "CAPTURED").put("node", node)
+            } finally {
+                source.recycle()
+            }
+        } catch (failure: Exception) {
+            return result.put("status", "FAILED")
+                .put("errorType", failure.javaClass.name)
+        }
     }
 
     override fun onInterrupt() {
