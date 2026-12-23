@@ -18,6 +18,40 @@ class WechatScreenshot(private val service: AccessibilityService) {
     data class ListFacts(val eventType: Int, val contentChangeTypes: Int,
                          val itemCount: Int, val fromIndex: Int, val toIndex: Int)
 
+    internal data class TextFacts(val eventId: String, val listFacts: ListFacts?,
+                                  val listPixels: Rect, val parsed: WechatTextParser.Result)
+
+    private fun parseText(crop: Bitmap, region: Rect, listBounds: Rect?, sessionId: String,
+                          eventId: String, listFacts: ListFacts?, active: () -> Boolean): TextFacts? {
+        val ocr = WechatListOcr.recognize(service, crop, region, listBounds, sessionId, eventId, active)
+            ?: return null
+        if (!active()) return null
+        val parsed = try {
+            val p = ocr.pixels
+            val colors = IntArray(p.width() * p.height())
+            crop.getPixels(colors, 0, p.width(), p.left, p.top, p.width(), p.height())
+            WechatTextParser.parse(colors, p.width(), p.height(), ocr.lines)
+        } catch (failure: Exception) {
+            RuntimeLog.normal("微信文本解析", "解析失败", JSONObject()
+                .put("eventId", eventId).put("errorType", failure.javaClass.name).toString())
+            return null
+        }
+        return TextFacts(eventId, listFacts, ocr.pixels, parsed)
+    }
+
+    private fun recordText(sessionId: String, result: TextFacts) {
+        val messages = org.json.JSONArray()
+        for (message in result.parsed.messages) {
+            val box = message.box
+            messages.put(JSONObject().put("direction", message.direction.name).put("text", message.text)
+                .put("box", org.json.JSONArray().put(box.left).put(box.top).put(box.right).put(box.bottom)))
+        }
+        RuntimeLog.normal("微信文本解析", "解析结果", JSONObject()
+            .put("captureSessionId", sessionId).put("eventId", result.eventId)
+            .put("listPixelBounds", result.listPixels.flattenToString()).put("messages", messages)
+            .put("unassociatedCount", result.parsed.unassociated.size).toString())
+    }
+
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
 
@@ -89,17 +123,30 @@ class WechatScreenshot(private val service: AccessibilityService) {
                                             region.left - source.left, region.top - source.top,
                                             region.width(), region.height())
                                         try {
-                                            val bytes = ByteArrayOutputStream()
-                                            if (crop.compress(Bitmap.CompressFormat.PNG, 100, bytes) &&
-                                                active() && activeBounds(windowId) == bounds) {
-                                                val encoded = bytes.toByteArray()
-                                                facts.put("savedBounds", region.flattenToString())
-                                                    .put("savedWidth", crop.width).put("savedHeight", crop.height)
-                                                    .put("status", "CAPTURED")
-                                                RuntimeLog.image("微信截图", "原生采集", facts.toString(), false,
-                                                    encoded, encoded.size)
-                                                WechatListOcr.recognize(service, crop, region, listBounds, sessionId, eventId, listFacts, active)
-                                            } else report("ENCODE_OR_WINDOW_INVALID")
+                                            if (!active() || activeBounds(windowId) != bounds) {
+                                                report("WINDOW_INVALID")
+                                            } else {
+                                                // Evidence is best effort, never a prerequisite for OCR.
+                                                try {
+                                                    val bytes = ByteArrayOutputStream()
+                                                    if (crop.compress(Bitmap.CompressFormat.PNG, 100, bytes)) {
+                                                        val encoded = bytes.toByteArray()
+                                                        facts.put("savedBounds", region.flattenToString())
+                                                            .put("savedWidth", crop.width).put("savedHeight", crop.height)
+                                                            .put("status", "CAPTURED")
+                                                        RuntimeLog.image("微信截图", "原生采集", facts.toString(), false,
+                                                            encoded, encoded.size)
+                                                    } else report("ENCODE_FAILED")
+                                                } catch (failure: Exception) {
+                                                    facts.put("evidenceErrorType", failure.javaClass.name)
+                                                    report("EVIDENCE_FAILED")
+                                                }
+                                                if (active() && activeBounds(windowId) == bounds) {
+                                                    val result = parseText(crop, region, listBounds, sessionId, eventId,
+                                                        listFacts, active)
+                                                    if (result != null && active()) recordText(sessionId, result)
+                                                }
+                                            }
                                         } finally { if (crop !== software) crop.recycle() }
                                     }
                                 } finally { software.recycle() }

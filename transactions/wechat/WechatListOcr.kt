@@ -11,10 +11,11 @@ import org.json.JSONObject
 import kotlin.math.floor
 import kotlin.math.ceil
 
-/** Research: acquire OCR facts and deliver the same image and coordinates to the text parser. */
+/** Research: acquire OCR facts and map them to the full list pixel coordinates. */
 internal object WechatListOcr {
+    data class Result(val pixels: Rect, val lines: List<WechatTextParser.Line>)
     fun recognize(context: Context, screenshot: Bitmap, screenBounds: Rect, listBounds: Rect?,
-                  sessionId: String, eventId: String, listFacts: WechatScreenshot.ListFacts?, active: () -> Boolean): WechatTextParser.Result? {
+                  sessionId: String, eventId: String, active: () -> Boolean): Result? {
         val facts = JSONObject().put("captureSessionId", sessionId).put("eventId", eventId)
         fun report(status: String) {
             RuntimeLog.normal("微信OCR", "消息列表识别", facts.put("status", status).toString())
@@ -92,30 +93,7 @@ internal object WechatListOcr {
                     .put("ocrElapsedMs", SystemClock.elapsedRealtime() - started)
                 report(if (lines.isEmpty()) "EMPTY_RESULT" else "RESULT")
                 if (!active()) return null
-                val colors = IntArray(fullPixels.width() * fullPixels.height())
-                screenshot.getPixels(colors, 0, fullPixels.width(), fullPixels.left, fullPixels.top,
-                    fullPixels.width(), fullPixels.height())
-                val parsed = try {
-                    WechatTextParser.parse(colors, fullPixels.width(), fullPixels.height(), parserLines)
-                } catch (failure: Exception) {
-                    RuntimeLog.normal("微信文本解析", "解析失败", JSONObject()
-                        .put("eventId", eventId).put("errorType", failure.javaClass.name).toString())
-                    return null
-                }
-                val messages = JSONArray()
-                for (message in parsed.messages) {
-                    val box = message.box
-                    messages.put(JSONObject().put("direction", message.direction.name).put("text", message.text)
-                        .put("box", JSONArray().put(box.left).put(box.top).put(box.right).put(box.bottom)))
-                }
-                RuntimeLog.normal("微信文本解析", "解析结果", JSONObject()
-                    .put("captureSessionId", sessionId).put("eventId", eventId)
-                    .put("listPixelBounds", fullPixels.flattenToString()).put("messages", messages)
-                    .put("listFacts", listFacts?.let { JSONObject().put("eventType", it.eventType)
-                        .put("contentChangeTypes", it.contentChangeTypes).put("itemCount", it.itemCount)
-                        .put("fromIndex", it.fromIndex).put("toIndex", it.toIndex) } ?: JSONObject.NULL)
-                    .put("unassociatedCount", parsed.unassociated.size).toString())
-                return parsed
+                return Result(fullPixels, parserLines)
             } finally { if (input !== screenshot) input.recycle() }
         } catch (failure: Exception) {
             facts.put("errorType", failure.javaClass.name)
