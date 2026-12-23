@@ -27,12 +27,12 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         const val DEFAULT_TARGET = "com.immomo.momo"
         private const val WECHAT_OBSERVATION_PACKAGE = "com.tencent.mm"
-        // Keep capture disabled until the legacy and asynchronous paths are secured.
-        private const val WECHAT_CAPTURE_READY = false
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
-            AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+            AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
+            AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_CLICKED or
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
 
         @Volatile
         private var nativeService: FreedomAccessibilityService? = null
@@ -75,7 +75,6 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     @Suppress("DEPRECATION")
     private fun beginWechatCapture(): Boolean {
-        if (!WECHAT_CAPTURE_READY) return false
         val root = rootInActiveWindow ?: return false
         val inWechat = try { root.packageName?.toString() == WECHAT_OBSERVATION_PACKAGE }
             finally { root.recycle() }
@@ -260,78 +259,86 @@ class FreedomAccessibilityService : AccessibilityService() {
                 nativeChange.notifyAll()
             }
         }
+        if (changed || windowChanged) onRunFactsChanged?.invoke()
         var snapshotEventId: String? = null
         // Window transitions and missing package facts are evidence, not content authorization.
         if (captureSessionId != null && captureSessionId == wechatCaptureSessionId && (windowChanged ||
                 eventPackage == WECHAT_OBSERVATION_PACKAGE ||
                 (eventPackage == null && (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)))) {
-            val eventSequence = ++researchEventSequence
-            val eventId = "$researchEventStreamId:$eventSequence"
-            val facts = org.json.JSONObject()
-                .put("captureSessionId", captureSessionId)
-                .put("eventId", eventId)
-                .put("eventStreamId", researchEventStreamId)
-                .put("eventSequence", eventSequence)
-                .put("eventType", event.eventType)
-                .put("eventTime", event.eventTime)
-                .put("receivedElapsedRealtime", received)
-                .put("packageName", eventPackage ?: org.json.JSONObject.NULL)
-                .put("eventWindowId", event.windowId)
-                .put("activePackage", activePackage ?: org.json.JSONObject.NULL)
-                .put("activeRootWindowId", activeRootWindowId ?: org.json.JSONObject.NULL)
-                .put("activeRootCaptureStartedElapsedRealtime", activeRootStarted)
-                .put("activeRootCaptureMs", if (activeRootFinished != null && activeRootStarted != null)
-                    activeRootFinished - activeRootStarted else org.json.JSONObject.NULL)
-            if (android.os.Build.VERSION.SDK_INT >= 28) {
-                facts.put("windowChanges", event.windowChanges)
-            }
-            val captureRecordAttributes =
-                (eventPackage == WECHAT_OBSERVATION_PACKAGE || eventPackage == null) &&
-                (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)
-            facts.put("recordAttributesCaptured", captureRecordAttributes)
-            if (captureRecordAttributes) {
-                val attributes = nativeRecordFacts(event)
-                val keys = attributes.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    facts.put(key, attributes.get(key))
+            try {
+                val eventSequence = ++researchEventSequence
+                val eventId = "$researchEventStreamId:$eventSequence"
+                val facts = org.json.JSONObject()
+                    .put("captureSessionId", captureSessionId)
+                    .put("eventId", eventId)
+                    .put("eventStreamId", researchEventStreamId)
+                    .put("eventSequence", eventSequence)
+                    .put("eventType", event.eventType)
+                    .put("eventTime", event.eventTime)
+                    .put("receivedElapsedRealtime", received)
+                    .put("packageName", eventPackage ?: org.json.JSONObject.NULL)
+                    .put("eventWindowId", event.windowId)
+                    .put("activePackage", activePackage ?: org.json.JSONObject.NULL)
+                    .put("activeRootWindowId", activeRootWindowId ?: org.json.JSONObject.NULL)
+                    .put("activeRootCaptureStartedElapsedRealtime", activeRootStarted)
+                    .put("activeRootCaptureMs", if (activeRootFinished != null && activeRootStarted != null)
+                        activeRootFinished - activeRootStarted else org.json.JSONObject.NULL)
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    facts.put("windowChanges", event.windowChanges)
                 }
-                facts.put("action", event.action)
-                    .put("movementGranularity", event.movementGranularity)
-                    .put("contentChangeTypes", event.contentChangeTypes)
-                    .put("recordCount", event.recordCount)
-                val records = org.json.JSONArray()
-                for (index in 0 until event.recordCount) {
-                    val record = event.getRecord(index)
-                    records.put(nativeRecordFacts(record)
-                        .put("index", index)
-                        .put("source", nativeSourceFacts(record)))
+                val captureRecordAttributes =
+                    (eventPackage == WECHAT_OBSERVATION_PACKAGE || eventPackage == null) &&
+                    (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)
+                facts.put("recordAttributesCaptured", captureRecordAttributes)
+                if (captureRecordAttributes) {
+                    val attributes = nativeRecordFacts(event, eventPackage == WECHAT_OBSERVATION_PACKAGE && activePackage == WECHAT_OBSERVATION_PACKAGE)
+                    val keys = attributes.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        facts.put(key, attributes.get(key))
+                    }
+                    facts.put("action", event.action)
+                        .put("movementGranularity", event.movementGranularity)
+                        .put("contentChangeTypes", event.contentChangeTypes)
+                        .put("recordCount", event.recordCount)
+                    val records = org.json.JSONArray()
+                    for (index in 0 until event.recordCount) {
+                        val record = event.getRecord(index)
+                        records.put(nativeRecordFacts(record, eventPackage == WECHAT_OBSERVATION_PACKAGE && activePackage == WECHAT_OBSERVATION_PACKAGE)
+                            .put("index", index)
+                            .put("source", nativeSourceFacts(record)))
+                    }
+                    facts.put("records", records)
                 }
-                facts.put("records", records)
+                if (captureRecordAttributes) {
+                    facts.put("source", nativeSourceFacts(event))
+                } else {
+                    facts.put("source", org.json.JSONObject().put("status", "NOT_REQUESTED"))
+                }
+                if (windowChanged) {
+                    facts.put("windowFacts", nativeWindowFacts())
+                }
+                if (captureRecordAttributes && (windowChanged ||
+                        event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                        event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                        event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
+                        event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                        event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)) {
+                    facts.put("inputFocus", nativeRelatedNodeFacts {
+                        findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+                    })
+                    facts.put("accessibilityFocus", nativeRelatedNodeFacts {
+                        findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+                    })
+                }
+                facts.put("factsCaptureFinishedElapsedRealtime", android.os.SystemClock.elapsedRealtime())
+                RuntimeLog.nativeEvent(facts.toString())
+                if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
+            } catch (failure: Exception) {
+                RuntimeLog.nativeEvent(org.json.JSONObject().put("captureSessionId", captureSessionId)
+                    .put("eventSequence", researchEventSequence).put("errorType", failure.javaClass.name).toString())
             }
-            if (captureRecordAttributes) {
-                facts.put("source", nativeSourceFacts(event))
-            } else {
-                facts.put("source", org.json.JSONObject().put("status", "NOT_REQUESTED"))
-            }
-            if (windowChanged) {
-                facts.put("windowFacts", nativeWindowFacts())
-            }
-            if (captureRecordAttributes && (windowChanged ||
-                    event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
-                    event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
-                facts.put("inputFocus", nativeRelatedNodeFacts {
-                    findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
-                })
-                facts.put("accessibilityFocus", nativeRelatedNodeFacts {
-                    findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
-                })
-            }
-            facts.put("factsCaptureFinishedElapsedRealtime", android.os.SystemClock.elapsedRealtime())
-            RuntimeLog.nativeEvent(facts.toString())
-            if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
         }
-        if (changed || windowChanged) onRunFactsChanged?.invoke()
         if (activePackage == WECHAT_OBSERVATION_PACKAGE) {
             if (captureSessionId != null && captureSessionId == wechatCaptureSessionId && snapshotEventId != null) {
                 RuntimeLog.snapshot(this, activePackage, event, received, snapshotEventId)
@@ -341,10 +348,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
-    // Copy only public scalar facts while the framework-owned record is valid.
-    // Text and parcelable payloads are not read before the protected-content and
-    // authorized-session boundaries are established in the research capture.
-    private fun nativeRecordFacts(record: android.view.accessibility.AccessibilityRecord): org.json.JSONObject {
+    // Capture public record facts from the authorized test window; omit password text.
+    private fun nativeRecordFacts(record: android.view.accessibility.AccessibilityRecord, includeText: Boolean): org.json.JSONObject {
         val facts = org.json.JSONObject()
             .put("className", record.className?.toString() ?: org.json.JSONObject.NULL)
             .put("checked", record.isChecked)
@@ -365,6 +370,11 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             facts.put("scrollDeltaX", record.scrollDeltaX)
             facts.put("scrollDeltaY", record.scrollDeltaY)
+        }
+        if (includeText && !record.isPassword) {
+            facts.put("text", org.json.JSONArray(record.text.map { it?.toString() }))
+                .put("beforeText", record.beforeText?.toString() ?: org.json.JSONObject.NULL)
+                .put("contentDescription", record.contentDescription?.toString() ?: org.json.JSONObject.NULL)
         }
         return facts
     }
@@ -418,6 +428,8 @@ class FreedomAccessibilityService : AccessibilityService() {
             .put("viewIdResourceName", node.viewIdResourceName ?: org.json.JSONObject.NULL)
             .put("boundsInScreen", org.json.JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom))
             .put("password", node.isPassword)
+            .put("text", if (node.isPassword) org.json.JSONObject.NULL else node.text?.toString() ?: org.json.JSONObject.NULL)
+            .put("contentDescription", if (node.isPassword) org.json.JSONObject.NULL else node.contentDescription?.toString() ?: org.json.JSONObject.NULL)
             .put("clickable", node.isClickable)
             .put("longClickable", node.isLongClickable)
             .put("scrollable", node.isScrollable)
