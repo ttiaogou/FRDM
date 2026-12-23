@@ -126,18 +126,35 @@ class NearbyBrowseBusiness(
                     stopRound()
                     return false
                 }
-                val action = child.returnFromProfile()
-                if (Thread.currentThread().isInterrupted) {
+                val before = service.rootInActiveWindow ?: run {
+                    report("SOURCE_NOT_CONFIRMED", "FAULT")
+                    stopRound("ROUND_DEFERRED")
+                    return false
+                }
+                val action = try {
+                    if (before.packageName?.toString() != "com.immomo.momo") {
+                        stopRound()
+                        return false
+                    }
+                    if (NearbyPage.selectedCategory(before) == "附近") {
+                        RuntimeLog.normal("附近", "资料查阅结束",
+                            "status=${visit.status}; reason=${visit.reason}; childReturnResult=true")
+                        return true
+                    }
+                    child.returnFromProfile(before)
+                } finally { before.recycle() }
+                if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED) {
                     stopRound()
                     return false
                 }
                 val current = service.rootInActiveWindow
-                val returned = try { current != null && NearbyPage.selectedCategory(current) == "附近" }
-                    finally { current?.recycle() }
-                if (!returned && action == ProfileVisitTransaction.Status.CANCELLED) {
-                    stopRound()
-                    return false
-                }
+                val returned = try {
+                    if (current != null && current.packageName?.toString() != "com.immomo.momo") {
+                        stopRound()
+                        return false
+                    }
+                    current != null && NearbyPage.selectedCategory(current) == "附近"
+                } finally { current?.recycle() }
                 if (Thread.currentThread().isInterrupted) {
                     stopRound()
                     return false
