@@ -45,13 +45,16 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
     }
 }
 
-@Suppress("DEPRECATION")
-internal fun profileBackControl(root: AccessibilityNodeInfo): Rect? {
-    val nodes = root.findAccessibilityNodeInfosByViewId("$MOMO:id/iv_back")
-    return try {
-        nodes.firstOrNull { it.isVisibleToUser && it.isEnabled && it.bounds.valid() }?.bounds
-    } finally { nodes.forEach { it.recycle() } }
-}
+internal fun profileBackControl(root: AccessibilityNodeInfo): Rect? =
+    PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
+        val profile = surface.tabTitles?.any { title ->
+            val label = title.label()
+            title.tabParent() != null &&
+                (label.startsWith("动态") || label in setOf("关于他", "关于她", "关于TA"))
+        } == true
+        if (!profile) return@use null
+        surface.tree.find("iv_back")?.firstOrNull { surface.tree.usable(it) }?.node?.bounds
+    }
 
 internal class IdRead(
     val value: String?,
@@ -283,8 +286,10 @@ internal class ProfileTransaction(
     }
 
     override fun returnFromProfile(): ProfileVisitTransaction.Status = withRoots {
+        if (interrupted()) return@withRoots ProfileVisitTransaction.Status.CANCELLED
         val page = readRoot()
         val backTarget = page?.let(::profileBackControl)
+        if (interrupted()) return@withRoots ProfileVisitTransaction.Status.CANCELLED
         if (page == null || backTarget == null) {
             RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE")
             return@withRoots ProfileVisitTransaction.Status.FAILED
