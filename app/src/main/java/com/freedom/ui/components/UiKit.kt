@@ -218,7 +218,7 @@ internal fun toggleRunControl(context: Context) {
         Toast.makeText(context, "无障碍服务未连接", Toast.LENGTH_SHORT).show()
         return
     }
-    val launch = context.packageManager.getLaunchIntentForPackage(FreedomAccessibilityService.targetPackage)
+    val launch = context.packageManager.getLaunchIntentForPackage("com.immomo.momo")
     if (launch == null) {
         Toast.makeText(context, "无法打开目标应用", Toast.LENGTH_SHORT).show()
         return

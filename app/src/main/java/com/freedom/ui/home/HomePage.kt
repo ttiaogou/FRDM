@@ -15,7 +15,6 @@ import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Toast
 import android.widget.TextView
-import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.business.privatemessages.PrivateReplyConfiguration
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.business.receivedgreetings.GreetingSetting
@@ -64,7 +63,6 @@ class HomePage(
     private var greetingSettings = greetingConfiguration.read()
     private var roundCard = false
     private val valueLabels = mutableMapOf<Field, TextView>()
-    private lateinit var targetLabel: TextView
     private val pageInset = context.dp(20)
     private val trailingWidth = context.dp(64)
     private val metricInset = context.dp(6)
@@ -72,8 +70,6 @@ class HomePage(
     private fun valueText(field: Field): String =
         (if (field == Field.PRIVATE_USERS) privateReplyConfiguration.read()?.replyUsers
         else field.greeting?.let { greetingSettings?.get(it) })?.toString() ?: "—"
-    private val selectedPackage get() = FreedomAccessibilityService.targetPackage
-    private val targetName get() = if (selectedPackage == FreedomAccessibilityService.DEFAULT_TARGET) "陌陌" else selectedPackage
     private var runControl: ImageView? = null
 
     fun refreshConnectionState(startFeedback: Boolean = false) {
@@ -140,7 +136,6 @@ class HomePage(
             setPadding(pageInset, context.dp(10), pageInset, context.dp(8))
         }
         scroll.addView(body, FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
-        body.addView(targetSection())
         body.addView(personalizationRow(), marginParams(context.dp(2), context.dp(18), 0, 0))
         body.addView(followUpRow("消息拦截", false), marginParams(0, context.dp(4), 0, 0))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
@@ -177,24 +172,6 @@ class HomePage(
                 onOpenExport?.let { setOnClickListener { it() } }
             }
             addView(export, LayoutParams(trailingWidth, context.dp(48)))
-        }
-
-    private fun targetSection(): View =
-        vertical(context).apply {
-            addView(label(context, "选择目标应用", 11f, UiColors.muted), LayoutParams(-1, context.dp(22)))
-            val row = horizontal(context).apply {
-                targetLabel = label(context, targetName, 26f, UiColors.forest, true)
-                targetLabel.minHeight = context.dp(54)
-                addView(targetLabel, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-                addView(
-                    homeChevron(down = true),
-                    LayoutParams(trailingWidth, context.dp(54))
-                )
-                setOnClickListener { chooseTarget() }
-                isClickable = true
-            }
-            addView(row)
-            addView(line(context), LayoutParams(-1, context.dp(1)))
         }
 
     private fun personalizationRow(): View =
@@ -502,73 +479,12 @@ class HomePage(
             addView(control, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(56)))
         }
 
-    private fun chooseTarget() {
-        val content = vertical(context).apply {
-            setPadding(context.dp(18), context.dp(15), context.dp(18), context.dp(10))
-            addView(label(context, "选择目标应用", 19f, UiColors.forest, true), LayoutParams(-1, context.dp(48)))
-            listOf("陌陌", "自定义应用包名").forEach { item ->
-                val row = label(context, item, 15f, UiColors.forest)
-                row.minimumHeight = context.dp(52)
-                row.setPadding(context.dp(4), 0, 0, 0)
-                addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
-                row.setOnClickListener {
-                    if (item == "陌陌") {
-                        FreedomAccessibilityService.setTargetPackage(FreedomAccessibilityService.DEFAULT_TARGET)
-                        targetLabel.text = targetName
-                        windowDialog?.dismiss()
-                    } else {
-                        windowDialog?.dismiss()
-                        editTargetPackage()
-                    }
-                }
-            }
-        }
-        windowDialog = showUiDialog(context, content, 0.9f)
-    }
-
     private var windowDialog: android.app.Dialog? = null
 
     override fun onDetachedFromWindow() {
         windowDialog?.dismiss()
         windowDialog = null
         super.onDetachedFromWindow()
-    }
-
-    private fun editTargetPackage() {
-        val content = vertical(context).apply { setPadding(context.dp(18), context.dp(16), context.dp(18), context.dp(10)) }
-        content.addView(label(context, "监控目标", 19f, UiColors.forest, true), LayoutParams(-1, context.dp(42)))
-        content.addView(
-            label(context, "输入需要监控的 Android 应用包名", 13f, UiColors.secondary),
-            LayoutParams(-1, context.dp(34))
-        )
-        val input = editField("例如 com.immomo.momo", 16f, false).apply {
-            setText(selectedPackage)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_DONE
-        }
-        content.addView(input, LayoutParams(-1, context.dp(52)))
-        val error = label(context, "", 12f, UiColors.error).apply { minHeight = context.dp(28) }
-        content.addView(error, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
-        val actions = dialogActions(context, "取消", "保存目标", onLeft = { windowDialog?.dismiss() }, onRight = {
-            val candidate = input.text.toString().trim()
-            if (!isAndroidPackageName(candidate)) {
-                error.text = "请输入有效的 Android 应用包名"
-            } else {
-                FreedomAccessibilityService.setTargetPackage(candidate)
-                windowDialog?.dismiss()
-                targetLabel.text = targetName
-                Toast.makeText(context, "已设置本次进程的监控目标，没有启动应用", Toast.LENGTH_SHORT).show()
-            }
-        })
-        content.addView(actions, LayoutParams(-1, context.dp(48)))
-        windowDialog = showUiDialog(context, content)
-        input.post {
-            input.requestFocus()
-            windowDialog?.window?.setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
-                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            )
-        }
     }
 
     private fun editValue(field: Field) {

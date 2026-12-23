@@ -39,8 +39,8 @@ internal class InterceptionTransaction(
         releaseRoots()
         while (active()) {
             val boundary = currentChange()
-            val page = service.rootInActiveWindow
-            if (page != null) {
+            val page = service.rootInActiveWindow ?: return null
+            run {
                 var kept = false
                 try {
                     if (page.packageName?.toString() != MOMO) return null

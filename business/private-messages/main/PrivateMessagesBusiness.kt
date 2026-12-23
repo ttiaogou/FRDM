@@ -164,8 +164,8 @@ class PrivateMessagesBusiness(
             } ?: return) { }
             while (!Thread.currentThread().isInterrupted) {
                 val boundary = currentChange()
-                val page = service.rootInActiveWindow
-                if (page != null) {
+                val page = service.rootInActiveWindow ?: return
+                run {
                     try {
                         if (page.packageName?.toString() != "com.immomo.momo") return
                         val clicked = PageTree.read(page)?.use { tree ->

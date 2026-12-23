@@ -106,10 +106,13 @@ class ReceivedGreetingsBusiness(
     private fun returnToInbox(): AccessibilityNodeInfo? {
         var departed = false
         fun readSide(): Pair<AccessibilityNodeInfo, android.graphics.Rect?>? {
-            val page = service.rootInActiveWindow ?: return null
+            val page = service.rootInActiveWindow ?: run {
+                departed = true
+                return null
+            }
             var delivered = false
             try {
-                if (page.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
+                if (page.packageName?.toString() != "com.immomo.momo") {
                     departed = true
                     return null
                 }

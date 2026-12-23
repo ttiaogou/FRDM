@@ -25,7 +25,7 @@ import com.freedom.gesture.api.GestureApi
 /** Native service connection and event configuration. */
 class FreedomAccessibilityService : AccessibilityService() {
     companion object {
-        const val DEFAULT_TARGET = "com.immomo.momo"
+        private val supportedPackages = setOf("com.immomo.momo", "com.tencent.mm")
         private const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or
@@ -42,16 +42,6 @@ class FreedomAccessibilityService : AccessibilityService() {
         fun startBusiness(): Boolean = nativeService?.setRunning(true) == true
         fun stopBusiness() { nativeService?.setRunning(false) }
 
-        @Volatile
-        var targetPackage: String = DEFAULT_TARGET
-            private set
-
-        fun setTargetPackage(packageName: String) {
-            if (packageName == targetPackage) return
-            targetPackage = packageName
-            nativeService?.targetWindow = false
-            onRunFactsChanged?.invoke()
-        }
     }
 
     private val nativeChange = Object()
@@ -75,15 +65,12 @@ class FreedomAccessibilityService : AccessibilityService() {
     private fun currentChange(): Long = synchronized(nativeChange) { changeMarker }
 
     /** A notification is not a page or action result. No nodes are held by this monitor. */
-    private fun awaitChange(after: Long, timeoutMs: Long? = null): Boolean =
-        awaitChange(after, timeoutMs, false)
-
-    private fun awaitChange(after: Long, timeoutMs: Long?, stopOnDeparture: Boolean): Boolean {
+    private fun awaitChange(after: Long, timeoutMs: Long? = null): Boolean {
         require(timeoutMs == null || timeoutMs >= 0)
         val start = android.os.SystemClock.elapsedRealtime()
         synchronized(nativeChange) {
             while (connected && running && !Thread.currentThread().isInterrupted &&
-                (!stopOnDeparture || targetWindow) && changeMarker == after) {
+                changeMarker == after) {
                 if (timeoutMs == null) {
                     nativeChange.wait()
                 } else {
@@ -93,7 +80,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 }
             }
             return connected && running && !Thread.currentThread().isInterrupted &&
-                (!stopOnDeparture || targetWindow) && changeMarker != after
+                changeMarker != after
         }
     }
 
@@ -127,7 +114,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, followUps = data, currentChange = ::currentChange,
-            awaitChange = { after, timeout -> awaitChange(after, timeout, true) })
+            awaitChange = ::awaitChange)
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
             createProfile = { expected ->
                 createProfileVisitTransaction(this, gestures,
@@ -138,7 +125,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
             }, currentChange = ::currentChange,
-            awaitChange = { after, timeout -> awaitChange(after, timeout, true) })
+            awaitChange = ::awaitChange)
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
             createProfile = {
                 createProfileVisitTransaction(this, gestures,
@@ -185,7 +172,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 }
             }
         }
-        RuntimeLog.normal("原生服务", "连接", "target=$targetPackage")
+        RuntimeLog.normal("原生服务", "连接", "无障碍服务已连接")
         onRunFactsChanged?.invoke()
     }
 
@@ -201,10 +188,10 @@ class FreedomAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         val eventPackage = event.packageName?.toString()
         // Event metadata only filters unrelated content; the active root remains authoritative.
-        if (!windowChanged && eventPackage != null && eventPackage != targetPackage) return
+        if (!windowChanged && eventPackage != null && eventPackage !in supportedPackages) return
         val root = rootInActiveWindow
         val belongsToTarget = try {
-            root?.packageName?.toString() == targetPackage
+            root?.packageName?.toString() in supportedPackages
         } finally {
             @Suppress("DEPRECATION")
             root?.recycle()
@@ -213,10 +200,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         synchronized(nativeChange) {
             if (!connected) return
             targetWindow = belongsToTarget
-            if (running && belongsToTarget) {
+            if (running && (belongsToTarget || changed)) {
                 changeMarker++
-                nativeChange.notifyAll()
-            } else if (running && changed) {
                 nativeChange.notifyAll()
             }
         }
