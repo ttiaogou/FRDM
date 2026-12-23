@@ -7,8 +7,8 @@ import com.freedom.runtimelog.RuntimeLog
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
-import com.freedom.transactions.page.safeViewport
 import com.freedom.transactions.page.valid
+import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
@@ -155,14 +155,6 @@ internal class PersonalDynamicTransaction(
     }
 
     @Suppress("DEPRECATION")
-    private fun bottomActions(page: AccessibilityNodeInfo): List<Rect> {
-        val nodes = page.findAccessibilityNodeInfosByViewId("$MOMO:id/profile_layout_start_chat")
-        return try {
-            nodes.filter { it.isVisibleToUser }.map { it.bounds }.filter { it.valid() }
-        } finally { nodes.forEach { if (it !== page) it.recycle() } }
-    }
-
-    @Suppress("DEPRECATION")
     private fun listEnded(page: AccessibilityNodeInfo): Boolean {
         val nodes = page.findAccessibilityNodeInfosByText("已加载全部") +
             page.findAccessibilityNodeInfosByText("双向关注后可查看更多动态")
@@ -209,6 +201,8 @@ internal class PersonalDynamicTransaction(
         }
         val preferSwipe = random.nextInt(100) < 70
         val window = surface.tree.window
+        val operationRegion = Rect(window.left, window.top, window.right,
+            window.top + (window.height().toLong() * 85 / 100).toInt())
         val list = surface.use {
             if (interrupted()) throw InterruptedException()
             val selected = profileTabSelection(it)
@@ -234,10 +228,11 @@ internal class PersonalDynamicTransaction(
             }
             if (preferSwipe) null else PersonalFeed.read(it)
         }
-        if (list != null && list.regions.isNotEmpty()) {
+        val clickRegions = list?.regions.orEmpty().mapNotNull { it.intersection(operationRegion) }
+        if (clickRegions.isNotEmpty()) {
             RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
             time.pause(clock())
-            val status = gestureTool.tap(service, page, list.regions.random(random))
+            val status = gestureTool.tap(service, page, clickRegions.random(random))
             if (status != GestureStatus.COMPLETED)
                 RuntimeLog.normal("个人动态", "入口动作结果", status.name)
             if (interrupted()) throw InterruptedException()
@@ -258,8 +253,7 @@ internal class PersonalDynamicTransaction(
             }
             return true
         }
-        val region = safeViewport(window, bottomActions(page)) ?: return false
-        val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll")
+        val status = gestureTool.swipeUp(service, page, operationRegion, "personal-dynamic-list-scroll")
         if (status == GestureStatus.COMPLETED) {
             return true
         }
