@@ -117,7 +117,16 @@ class NearbyBrowseBusiness(
                     stopRound()
                     return false
                 }
-                val visit = child.browsePersonalDynamics(10)
+                val visit = try {
+                    child.browsePersonalDynamics(10)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    stopRound()
+                    return false
+                } catch (_: RuntimeException) {
+                    report("PROFILE_EXECUTION_UNCONFIRMED", "FAULT")
+                    ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, "PROFILE_EXECUTION_UNCONFIRMED")
+                }
                 if (Thread.currentThread().isInterrupted) {
                     stopRound()
                     return false
@@ -128,8 +137,17 @@ class NearbyBrowseBusiness(
                     finally { current.recycle() }
                 }
                 val returned = if (sourceConfirmed()) true else {
-                    child.returnFromProfile()
-                    !Thread.currentThread().isInterrupted && sourceConfirmed()
+                    if (visit.status == ProfileVisitTransaction.Status.CANCELLED) {
+                        stopRound()
+                        return false
+                    }
+                    val action = child.returnFromProfile()
+                    val confirmed = !Thread.currentThread().isInterrupted && sourceConfirmed()
+                    if (!confirmed && action == ProfileVisitTransaction.Status.CANCELLED) {
+                        stopRound()
+                        return false
+                    }
+                    confirmed
                 }
                 if (Thread.currentThread().isInterrupted) {
                     stopRound()
