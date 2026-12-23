@@ -206,7 +206,6 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
         if (index in 0 until parent.childCount) parent.getChild(index)?.let(::own) else null
     // Preserve native indices even when an individual child is unavailable.
     fun AccessibilityNodeInfo.childSlots() = (0 until childCount).map { childOrNull(this, it) }
-    fun AccessibilityNodeInfo.children() = childSlots().map { it ?: throw NodeUnavailable() }
     fun AccessibilityNodeInfo.walk(descend: (AccessibilityNodeInfo) -> Boolean = { true }) =
         walkNodes(this, { it }, descend, { it.childCount }, child = ::childOrNull)
     fun find(id: String, scope: AccessibilityNodeInfo = root): List<AccessibilityNodeInfo> {
@@ -238,7 +237,5 @@ internal class ReadingNodes(val root: AccessibilityNodeInfo, val w: Rect) {
             } catch (_: NodeUnavailable) { null }
         }.distinctBy { it.bounds }
 
-    fun named(id: String, kind: String? = null, scope: AccessibilityNodeInfo = root) =
-        find(id, scope).singleOrNull { kind == null || it.kind(kind) }
     fun release() { owned.forEach { if (it !== root) it.recycle() } }
 }
