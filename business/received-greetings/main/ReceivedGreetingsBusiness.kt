@@ -271,9 +271,6 @@ class ReceivedGreetingsBusiness(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 MessageOutcome.CANCELLED
-            } catch (_: RuntimeException) {
-                report("PROFILE_EXECUTION_UNCONFIRMED", "FAULT")
-                MessageOutcome.RETRYABLE
             }
             if (Thread.currentThread().isInterrupted)
                 return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
