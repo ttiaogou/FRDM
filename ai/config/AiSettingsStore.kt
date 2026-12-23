@@ -50,7 +50,8 @@ internal fun decodeStoredSettings(j: JSONObject): StoredSettings {
                     AiCatalog.dimensions[3].defaultId
                 else -> id
             }
-        })
+        }, PersonalizationMode.valueOf(j.optString("personalizationMode", "PRESET")),
+            j.optString("customDescription", ""))
     )
 }
 
@@ -125,6 +126,8 @@ internal class AiSettingsStore(
             .put("timeout", m.timeoutMillis)
             .put("key", value.key)
             .put("styles", JSONArray(value.personalization.ids))
+            .put("personalizationMode", value.personalization.mode.name)
+            .put("customDescription", value.personalization.customDescription)
             .toString()
             .toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -153,7 +156,9 @@ internal class AiSettingsStore(
         check(
             actual.model.same(value.model) &&
                 actual.key == value.key &&
-                actual.personalization.ids == value.personalization.ids
+                actual.personalization.ids == value.personalization.ids &&
+                actual.personalization.mode == value.personalization.mode &&
+                actual.personalization.customDescription == value.personalization.customDescription
         ) { "CONFIG_VERIFY_FAILED" }
         return actual
     }

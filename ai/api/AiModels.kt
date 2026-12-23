@@ -108,8 +108,12 @@ object AiCatalog {
     )
 }
 
+enum class PersonalizationMode { PRESET, CUSTOM }
+
 class Personalization(
-    ids: List<String> = AiCatalog.dimensions.map { it.defaultId }
+    ids: List<String> = AiCatalog.dimensions.map { it.defaultId },
+    val mode: PersonalizationMode = PersonalizationMode.PRESET,
+    val customDescription: String = ""
 ) {
     val ids = java.util.Collections.unmodifiableList(ids.toList())
 
@@ -124,7 +128,9 @@ class Personalization(
     }
 
     internal fun instructions(): String =
-        AiCatalog.dimensions
+        if (mode == PersonalizationMode.CUSTOM) {
+            if (customDescription.isBlank()) "" else customDescription
+        } else AiCatalog.dimensions
             .mapIndexed { i, group ->
                 "- " + group.label + "：" + group.styles.single { it.id == ids[i] }.instruction
             }.joinToString("\n")
