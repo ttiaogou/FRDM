@@ -1,4 +1,4 @@
-package com.freedom.message.wechat
+package com.freedom.transactions.wechat
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Research only: one native screenshot in flight, no event or node retained. */
-internal class WechatScreenshot(private val service: AccessibilityService) {
+class WechatScreenshot(private val service: AccessibilityService) {
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
 

@@ -128,7 +128,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
     }
 
-    private var wechatScreenshot: com.freedom.message.wechat.WechatScreenshot? = null
+    private var wechatScreenshot: com.freedom.transactions.wechat.WechatScreenshot? = null
     private var businessThread: ExecutorService? = null
     private var gesture: GestureApi? = null
     private var privateMessages: PrivateMessagesBusiness? = null
@@ -142,7 +142,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (nativeService === this) return
         nativeService?.disconnect()
         nativeService = this
-        wechatScreenshot = com.freedom.message.wechat.WechatScreenshot(this)
+        wechatScreenshot = com.freedom.transactions.wechat.WechatScreenshot(this)
         val gestures = AndroidGestureSystem.create(this)
         gesture = gestures
         val data = ConversationData.forProcess(this)
