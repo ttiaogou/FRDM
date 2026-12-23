@@ -199,31 +199,24 @@ internal class DynamicReadingTransaction(
         var facts: ReadingContent? = null
         try {
             while (!Thread.currentThread().isInterrupted) {
-                val returnOnly = facts != null && (completed >= planned || clock() >= deadline)
-                val page = service.rootInActiveWindow ?: run {
-                    if (!returnOnly) return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
-                    RuntimeLog.fault("动态详情", "返回结果", "ROOT_UNAVAILABLE")
-                    return Result(Status.COMPLETED, false, "ROOT_UNAVAILABLE")
-                }
+                val page = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
                 var released = false
                 fun release() { if (!released) { page.recycle(); released = true } }
                 try {
+                    if (Thread.currentThread().isInterrupted) return Result(Status.CANCELLED, false, "INTERRUPTED")
                     if (page.packageName?.toString() != MOMO)
-                        return detailScopeLeft(if (returnOnly) Status.COMPLETED else Status.CANCELLED, false)
-                    if (returnOnly && entered == ReadingKind.ORDINARY) {
-                        if (parentMatches(page)) return detailScopeLeft(Status.COMPLETED, true)
-                        if (departed(page)) return detailScopeLeft(Status.COMPLETED, false)
-                    }
-                    if (entered == null && parentMatches(page))
-                        return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = true)
+                        return detailScopeLeft(Status.CANCELLED, false)
+                    if (parentMatches(page))
+                        return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST",
+                            parentConfirmed = true)
+                    if (departed(page)) return detailScopeLeft(Status.CANCELLED, false)
+                    val now = clock()
+                    val returnOnly = facts != null && (now >= deadline ||
+                        (completed >= planned && now - since >= interval))
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
                         val kind = entered
                         if (kind == null) return failed("DETAIL_ENTRY_UNCONFIRMED", parentConfirmed = false)
-                        if (returnOnly) {
-                            RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_SURFACE_UNCONFIRMED")
-                            return Result(Status.COMPLETED, parentMatches(page), "DETAIL_RETURN_SURFACE_UNCONFIRMED")
-                        }
                         return finishReadingFailure("DETAIL_READING_SURFACE_LOST", page, kind, parentMatches)
                     }
                     if (entered == null) {
@@ -284,14 +277,14 @@ internal class DynamicReadingTransaction(
                         }
                         if (surface.kind != ReadingKind.VIDEO && surface.kind != ReadingKind.LOCATION)
                             RuntimeLog.normal("动态详情", "阅读阶段结束", "kind=$entered; completed=$completed; planned=$planned; reason=$reason; elapsedMs=${actualNow - started}; budgetMs=${deadline - started}")
-                        if (!returnOnly && entered == ReadingKind.ORDINARY) {
-                            if (parentMatches(page)) return detailScopeLeft(Status.COMPLETED, true)
-                            if (departed(page)) return detailScopeLeft(Status.COMPLETED, false)
+                        if (Thread.currentThread().isInterrupted) {
+                            RuntimeLog.normal("动态详情", "返回结果", "INTERRUPTED")
+                            return Result(Status.COMPLETED, false, "INTERRUPTED")
                         }
                         val close = surface.close
                         if (close != null) return returnToParent(page, close, parentMatches)
                         RuntimeLog.fault("动态详情", "返回结果", "DETAIL_RETURN_CONTROL_UNAVAILABLE")
-                        return Result(Status.COMPLETED, parentMatches(page), "DETAIL_RETURN_CONTROL_UNAVAILABLE")
+                        return Result(Status.COMPLETED, false, "DETAIL_RETURN_CONTROL_UNAVAILABLE")
                     }
                     val viewport = checkNotNull(surface.viewport)
                     since = clock()
