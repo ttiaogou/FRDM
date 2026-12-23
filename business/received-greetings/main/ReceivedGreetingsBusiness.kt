@@ -342,14 +342,19 @@ class ReceivedGreetingsBusiness(
                 var request = MessageRequest(visit.taskId, false)
                 var receipt = message.execute(request, admittedPage)
                 var sent = false
-                while (receipt.outcome == MessageOutcome.SENT) {
-                    sent = true
-                    work.replied(captured)
-                    if (receipt.appended.none {
+                while (receipt.outcome in setOf(MessageOutcome.SENT, MessageOutcome.NO_REPLY)) {
+                    if (receipt.outcome == MessageOutcome.SENT) {
+                        sent = true
+                        work.replied(captured)
+                    }
+                    if (!sent) break
+                    receipt = message.collectBeforeReturn(receipt)
+                    if (receipt.outcome in setOf(MessageOutcome.CANCELLED, MessageOutcome.FAILED) ||
+                        receipt.appended.none {
                             it.direction == com.freedom.conversation.api.Direction.INCOMING && !it.nonReplyMedia
                         }) break
                     if (Thread.currentThread().isInterrupted) return@visitWork MessageOutcome.CANCELLED to false
-                    request = MessageRequest(UUID.randomUUID().toString(), false, visit.taskId, receipt.appended)
+                    request = MessageRequest(UUID.randomUUID().toString(), false, visit.taskId, receipt)
                     receipt = message.execute(request)
                 }
                 if (sent && receipt.outcome == MessageOutcome.NO_REPLY) MessageOutcome.SENT else receipt.outcome

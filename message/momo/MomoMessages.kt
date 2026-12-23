@@ -153,31 +153,17 @@ object MomoMessages {
     private val AccessibilityNodeInfo.bounds: Rect
         get() = Rect().also { getBoundsInScreen(it) }
 
-    /** Collection count includes notices and is only a before/after fact, not a send prerequisite. */
-    internal fun messageRowCount(root: AccessibilityNodeInfo): Int? =
-        ChatRead(root).use { read ->
-            try {
-                read.find(LIST)?.singleOrNull()?.node?.collectionInfo?.rowCount?.takeIf { it >= 0 }
-            } catch (_: RuntimeException) { null }
-        }
-
     internal fun outgoingSendEvidence(root: AccessibilityNodeInfo, before: Int?): MessageParser.SendEvidence =
         ChatRead(root).use { read ->
             if (before == null) return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             val list = read.find(LIST)?.singleOrNull()?.node ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             val count = list.collectionInfo?.rowCount ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             if (count <= before) return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
-            // In a continuous append, inspect only the added collection slots, not old message subtrees.
-            // Native positions are not permanent message identities.
-            val appended = read.rows(list).mapNotNull { slot ->
-                val index = slot.collectionItemInfo?.rowIndex ?: return@mapNotNull null
-                if (index in before until count) slot to index else null
-            }.sortedBy { it.second }.map { (slot, index) -> read.row(slot) to index }
-            // Direction and subsequent body interpretation consume the same native entries.
-            val added = appended.flatMap { (entries, _) ->
-                entries.mapNotNull { marker ->
-                    if (marker.id != OUTGOING_AVATAR || !marker.node.isVisibleToUser ||
-                        marker.parents.any { resource(it) == CONTAINER }) null
+            val added = read.rows(list).filter { slot ->
+                slot.collectionItemInfo?.rowIndex?.let { it in before until count } == true
+            }.flatMap { slot ->
+                read.find(OUTGOING_AVATAR, slot).orEmpty().mapNotNull { marker ->
+                    if (marker.parents.any { resource(it) == CONTAINER }) null
                     else marker.parents.lastOrNull { resource(it) == ROOT }
                 }
             }.distinct()
@@ -195,17 +181,14 @@ object MomoMessages {
                 if (MessageParser.nativeSendFailed(icon.node, animation)) return@use MessageParser.SendEvidence(MessageParser.SendStatus.FAILED)
                 return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             }
-            // Local send is established before interpreting any optional body.
-            // Reuse only the appended slots, including incoming messages observed in this read.
-            val rows = try { parseSlots(appended.asSequence()) } catch (_: RuntimeException) { null }
-            MessageParser.SendEvidence(MessageParser.SendStatus.SUCCESS, rows)
+            MessageParser.SendEvidence(MessageParser.SendStatus.SUCCESS, count)
         }
 
-    internal fun parse(root: AccessibilityNodeInfo): MessageObservation {
+    internal fun parse(root: AccessibilityNodeInfo, after: Int? = null): MessageObservation {
         val observation = MessageObservationId(root.windowId, SystemClock.elapsedRealtime())
         fun result(status: ObservationStatus, listBounds: Rect? = null,
-                   rows: List<MessageRow> = emptyList(), atLatest: Boolean? = null) =
-            MessageObservation(observation, status, listBounds, frozen(rows), atLatest = atLatest)
+                   rows: List<MessageRow> = emptyList(), atLatest: Boolean? = null, rowCount: Int? = null) =
+            MessageObservation(observation, status, listBounds, frozen(rows), atLatest, rowCount)
         return ChatRead(root).use { read ->
             val listEvidence = read.find(LIST) ?: return@use result(ObservationStatus.TRUNCATED)
             val lists = listEvidence.map { it.node }.distinct()
@@ -234,13 +217,19 @@ object MomoMessages {
                 last == null || last >= nativeCount -> null
                 else -> last == nativeCount - 1
             }
-            val rows = parseSlots(ordered.asSequence().map { (slot, position) -> read.row(slot) to position })
+            if (after != null && (nativeCount == null || nativeCount < after))
+                return@use result(ObservationStatus.TRUNCATED)
+            val selected = if (after == null) ordered else ordered.filter { (_, position) ->
+                position != null && position in after until checkNotNull(nativeCount)
+            }
+            val rows = parseSlots(selected.asSequence().map { (slot, position) -> read.row(slot) to position })
             val status = when {
+                after != null && selected.map { it.second }.distinct().size != checkNotNull(nativeCount) - after -> ObservationStatus.TRUNCATED
                 rows.any { it.status == RowStatus.UNRESOLVED || it.status == RowStatus.UNKNOWN_DIRECTION } -> ObservationStatus.PARTIAL
                 rows.any { it.status == RowStatus.OCR_REQUIRED } -> ObservationStatus.OCR_REQUIRED
                 else -> ObservationStatus.COMPLETE
             }
-            result(status, listBounds, rows, atLatest)
+            result(status, listBounds, rows, atLatest, nativeCount)
         }
     }
 
