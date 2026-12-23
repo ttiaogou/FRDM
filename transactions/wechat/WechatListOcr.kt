@@ -29,6 +29,16 @@ internal object WechatListOcr {
             report("INVALID_REGION")
             return
         }
+        // Research candidate: exclude the outer 15% on each side of the native list.
+        val inset = (listBounds.width() * 0.15).toInt()
+        val body = Rect(listBounds.left + inset, listBounds.top, listBounds.right - inset, listBounds.bottom)
+        facts.put("ocrVariant", "CENTER_70_PERCENT")
+            .put("fullListBounds", region.flattenToString())
+        if (!region.intersect(body)) {
+            report("INVALID_BODY_REGION")
+            return
+        }
+        facts.put("bodyBounds", region.flattenToString())
         val sx = screenshot.width.toDouble() / screenBounds.width()
         val sy = screenshot.height.toDouble() / screenBounds.height()
         val pixels = Rect(
@@ -39,6 +49,8 @@ internal object WechatListOcr {
         facts.put("listBounds", listBounds.flattenToString())
             .put("screenBounds", screenBounds.flattenToString())
             .put("cropPixels", pixels.flattenToString())
+            .put("cropWidth", pixels.width()).put("cropHeight", pixels.height())
+            .put("cropPixelCount", pixels.width().toLong() * pixels.height())
         if (pixels.isEmpty) {
             report("INVALID_PIXELS")
             return
