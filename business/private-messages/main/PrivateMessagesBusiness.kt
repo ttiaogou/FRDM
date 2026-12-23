@@ -455,36 +455,44 @@ class PrivateMessagesBusiness(
                     return@visitWork MessageOutcome.CANCELLED to false
                 val profile = createProfile(null)
                 var capturedContact: String? = null
-                val profileOutcome = run profileWork@{
-                    val identity = profile.captureIdentity()
-                    if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
-                        return@profileWork MessageOutcome.CANCELLED
-                    val contact = identity.contactId ?: return@profileWork MessageOutcome.IDENTITY_UNAVAILABLE
-                    capturedContact = contact
-                    val visit = try {
-                        val matches = visits().filter { it.contactId == contact }
-                        if (matches.size > 1) {
-                            RuntimeLog.fault("私聊", "业务结果", "VISIT_ID_AMBIGUOUS")
+                val profileOutcome = try {
+                    run profileWork@{
+                        val identity = profile.captureIdentity()
+                        if (identity.outcome == ProfileVisitTransaction.Outcome.CANCELLED)
+                            return@profileWork MessageOutcome.CANCELLED
+                        val contact = identity.contactId ?: return@profileWork MessageOutcome.IDENTITY_UNAVAILABLE
+                        capturedContact = contact
+                        val visit = try {
+                            val matches = visits().filter { it.contactId == contact }
+                            if (matches.size > 1) {
+                                RuntimeLog.fault("私聊", "业务结果", "VISIT_ID_AMBIGUOUS")
+                                return@profileWork MessageOutcome.RETRYABLE
+                            }
+                            existingVisit = matches.singleOrNull()
+                            val selected = existingVisit ?: if (historical) null else data.rememberVisit(
+                                VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(), lookupKey(name), checkNotNull(rowKey))
+                            )
+                            selected?.let { data.bindVisit(it, contact) }
+                        } catch (_: RuntimeException) {
+                            RuntimeLog.fault("私聊", "业务结果", "IDENTITY_BINDING_UNCONFIRMED")
                             return@profileWork MessageOutcome.RETRYABLE
                         }
-                        existingVisit = matches.singleOrNull()
-                        val selected = existingVisit ?: if (historical) null else data.rememberVisit(
-                            VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(), lookupKey(name), checkNotNull(rowKey))
-                        )
-                        selected?.let { data.bindVisit(it, contact) }
-                    } catch (_: RuntimeException) {
-                        RuntimeLog.fault("私聊", "业务结果", "IDENTITY_BINDING_UNCONFIRMED")
-                        return@profileWork MessageOutcome.RETRYABLE
+                        matchedVisit = visit
+                        if (visit != null) {
+                            val dynamics = profile.browsePersonalDynamics(10)
+                            if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
+                                return@profileWork MessageOutcome.CANCELLED
+                            if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
+                                return@profileWork MessageOutcome.RETRYABLE
+                        }
+                        null
                     }
-                    matchedVisit = visit
-                    if (visit != null) {
-                        val dynamics = profile.browsePersonalDynamics(10)
-                        if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
-                            return@profileWork MessageOutcome.CANCELLED
-                        if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
-                            return@profileWork MessageOutcome.RETRYABLE
-                    }
-                    null
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    MessageOutcome.CANCELLED
+                } catch (_: RuntimeException) {
+                    RuntimeLog.fault("私聊", "业务结果", "PROFILE_EXECUTION_UNCONFIRMED")
+                    MessageOutcome.RETRYABLE
                 }
                 if (Thread.currentThread().isInterrupted)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
@@ -492,14 +500,16 @@ class PrivateMessagesBusiness(
                 val alreadyReturned = try {
                     source != null && PageTree.read(source)?.use { privateList(it) != null } == true
                 } finally { source?.recycle() }
-                if (!alreadyReturned) profile.returnFromProfile()
+                if (!alreadyReturned && profileOutcome == MessageOutcome.CANCELLED)
+                    return@visitWork MessageOutcome.CANCELLED to false
+                val returnAction = if (!alreadyReturned) profile.returnFromProfile() else null
                 if (Thread.currentThread().isInterrupted)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
                 val fresh = service.rootInActiveWindow ?: return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 try {
                     val clicked = PageTree.read(fresh)?.use { tree ->
                         val entry = privateList(tree) ?: run {
-                            RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
+                            if (returnAction != ProfileVisitTransaction.Status.CANCELLED) RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
                             return@use false
                         }
                         if (profileOutcome != null) {
