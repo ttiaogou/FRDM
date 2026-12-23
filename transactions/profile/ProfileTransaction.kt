@@ -237,19 +237,30 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
-                val (page, label) = readControl({ reason ->
-                    return@withRoots if (reason == "CONTROL_UNAVAILABLE")
-                        ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason)
-                    else ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, reason)
-                }) { root ->
-                    PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
-                        val labels = surface.tabTitles?.map { it.label() }.orEmpty()
-                        labels.firstOrNull { it.startsWith("动态") }
-                            ?: if (labels.any { it in setOf("关于他", "关于她", "关于TA") }) "" else null
-                    }
-                }
-                    ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "CONTROL_UNAVAILABLE")
-                val count = dynamicCount(label)
+        fun readLabel(root: AccessibilityNodeInfo): String? =
+            PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
+                val labels = surface.tabTitles?.map { it.label() }.orEmpty()
+                labels.firstOrNull { it.startsWith("动态") }
+                    ?: if (labels.any { it in setOf("关于他", "关于她", "关于TA") }) "" else null
+            }
+        var (page, label) = readControl({ reason ->
+            return@withRoots ProfileVisitTransaction.VisitResult(
+                if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED
+                else ProfileVisitTransaction.Status.CANCELLED, reason)
+        }, ::readLabel) ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED)
+        if (dynamicCount(label) == 0) {
+            roots.remove(page)
+            page.recycle()
+            Thread.sleep(500L)
+            val fresh = readControl({ reason ->
+                return@withRoots ProfileVisitTransaction.VisitResult(
+                    if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED
+                    else ProfileVisitTransaction.Status.CANCELLED, reason)
+            }, ::readLabel) ?: return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED)
+            page = fresh.first
+            label = fresh.second
+        }
+        val count = dynamicCount(label)
                 report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
                 if (count != null && count > threshold) {
                     roots.remove(page)
