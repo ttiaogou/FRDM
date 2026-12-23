@@ -209,7 +209,9 @@ internal class DynamicReadingTransaction(
                     if (returnOnly && entered == ReadingKind.ORDINARY && departed(page)) return detailScopeLeft(false)
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
-                        if (!returnOnly || entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
+                        if (!returnOnly || entered != ReadingKind.ORDINARY) {
+                            return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else if (returnOnly) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST")
+                        }
                         release()
                         if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
                         continue
@@ -285,7 +287,7 @@ internal class DynamicReadingTransaction(
                                 if (entered == ReadingKind.ORDINARY && departed(current)) return detailScopeLeft(false)
                                 val returning = DynamicReadingPage.read(current, entered, facts = false, returnOnly = true)
                                 if (returning == null) {
-                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_SURFACE_UNCONFIRMED")
+                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED")
                                     continue
                                 }
                                 val target = returning.close ?: continue
