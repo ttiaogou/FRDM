@@ -120,7 +120,9 @@ class MessageEvidence(
     val messageAtMillis: Long? = null,
     val projectionCoverage: ProjectionCoverage = if (quality == Quality.VERIFIED && textProjection != null)
         ProjectionCoverage.COMPLETE else ProjectionCoverage.NONE,
-    val projectionConfidence: Float? = null
+    val projectionConfidence: Float? = null,
+    /** Original on-screen time label; separate from precise messageAtMillis. */
+    val timeLabel: String? = null
 ) {
     init {
         requireId(observationId);
@@ -138,7 +140,7 @@ class MessageEvidence(
         MessageEvidence(
             observationId, rowIndex, visualIdentity,
             contentRevision, id, direction, directionEvidence, kind, quality, rawText, textProjection,
-            observedAtMillis, messageAtMillis, projectionCoverage, projectionConfidence
+            observedAtMillis, messageAtMillis, projectionCoverage, projectionConfidence, timeLabel
         )
 
     /** Positively identified nontext needs no generated reply, even before local identity assignment. */
@@ -156,7 +158,8 @@ class ContextMessage internal constructor(
     val text: String,
     val stableMessageId: String?,
     /** Local safety evidence from the actual ordered history; never serialized to the provider. */
-    val precedingText: String? = null
+    val precedingText: String? = null,
+    val timeLabel: String? = null
 )
 
 enum class TaskState { PENDING, COMPLETED, SEND_UNKNOWN }

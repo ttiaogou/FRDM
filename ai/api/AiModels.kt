@@ -211,7 +211,8 @@ class AiMessage(
     val role: AiRole,
     val text: String,
     /** Local-only evidence for adjacent credential checks, not provider context. */
-    val precedingText: String? = null
+    val precedingText: String? = null,
+    val timeLabel: String? = null
 )
 
 /** Caller supplies parser-admitted, ordered, text-only projections; no raw OCR rows or session ownership.

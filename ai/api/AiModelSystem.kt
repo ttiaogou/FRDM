@@ -99,7 +99,7 @@ class AiModelSystem internal constructor(
             val preceding = message.precedingText?.let {
                 AiProtocol.safeText(it) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
             }
-            AiMessage(message.role, text, preceding)
+            AiMessage(message.role, text, preceding, message.timeLabel?.let(AiProtocol::safeText))
         }
         val blocked = validated.mapIndexed { index, message ->
             val adjacent = validated.getOrNull(index - 1)?.text
@@ -137,6 +137,12 @@ class AiModelSystem internal constructor(
                 else RuntimeLog.fault("AI", "请求结果", fact)
             }
             val payload = payloadFor(mode)
+            // Test-only: record time facts from the outgoing payload, not chat bodies.
+            val systemPrompt = payload.getJSONArray("messages").getJSONObject(0).getString("content")
+            val timeFacts = systemPrompt.substringAfter("【时间语境】", "").substringBefore("\n\n")
+                .lineSequence().mapNotNull { Regex("""^(当前设备时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?: [A-Za-z0-9+:/_-]+)?|第\d+条前显示：\d{2}-\d{2} \d{2}:\d{2})""").find(it)?.value }
+                .joinToString("; ")
+            RuntimeLog.normal("AI", "时间语境核验", "attempt=$attempt; mode=$mode; rows=${safeContext.size}; targets=${safeTargets.map { it + 1 }}; $timeFacts")
             val response = try {
                 transport.call(snapshot, payload)
             } catch (_: InterruptedException) {
