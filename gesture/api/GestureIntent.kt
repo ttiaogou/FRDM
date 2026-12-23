@@ -110,4 +110,4 @@ data class GestureIntentRequest(
     val description: String = "gesture"
 )
 
-internal enum class GestureKind { TAP, DOUBLE_TAP, LONG_PRESS, SWIPE, DRAG, CUSTOM }
+internal enum class GestureKind { TAP, DOUBLE_TAP, LONG_PRESS, SWIPE, DRAG, CUSTOM, EDGE_BACK }

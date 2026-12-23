@@ -104,6 +104,7 @@ internal class GestureCommandCompiler(
                     decision.trajectory != null &&
                     decision.motion != null &&
                     decision.direction != null
+            GestureIntent.EdgeBack -> decision.algorithmId == GestureAlgorithmId.EDGE_BACK
             is GestureIntent.HorizontalPagingSwipe -> decision.algorithmId == GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL
             is GestureIntent.CalibrationSwipe ->
                 decision.algorithmId == GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER &&
@@ -120,6 +121,23 @@ internal class GestureCommandCompiler(
         val request = validatedRequest.request
 
         val displayBounds = ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        if (request.intent == GestureIntent.EdgeBack) {
+            val start = GesturePoint((metrics.widthPixels - 1).toFloat(), metrics.heightPixels / 2f)
+            val end = GesturePoint(metrics.widthPixels * 0.75f, start.y)
+            if (end.x >= start.x) return null
+            return GestureCommand(
+                id = request.id,
+                kind = GestureKind.EDGE_BACK,
+                gesture = GestureSpec(
+                    commands = listOf(GesturePathCommand.MoveTo(start), GesturePathCommand.LineTo(end)),
+                    durationMs = 300L
+                ),
+                validationRegion = GestureCoordinateRegion(end.x, start.y, start.x, start.y),
+                executionContext = request.executionContext,
+                description = request.description,
+                touchProfile = policyDecision.touch
+            )
+        }
         // AccessibilityService 无法读取目标应用完整的 WindowInsets；在屏幕边缘保留保守的 24dp 安全带，
         // 避免点击或滑动落入常见的系统边缘手势区域。
         val systemGestureSafeBounds = GestureGeometryPolicy.safeDisplayBounds(
@@ -128,6 +146,7 @@ internal class GestureCommandCompiler(
         ) ?: return null
 
         return when (val intent = request.intent) {
+            GestureIntent.EdgeBack -> error("edge-back compiled before ordinary edge exclusion")
             is GestureIntent.Tap -> {
                 val allowedDisplay = intersectDisplay(systemGestureSafeBounds, intent.displayBounds) ?: return null
                 val tap = compileTapPath(intent.preferredBounds, intent.targetBounds, allowedDisplay) ?: return null
