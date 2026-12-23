@@ -127,7 +127,7 @@ interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(entryTapAttempted: Boolean = false): Result
+    fun execute(entryTapAttempted: Boolean = false, parentMatches: (AccessibilityNodeInfo) -> Boolean): Result
 }
 
 fun createDynamicDetailTransaction(
@@ -172,7 +172,7 @@ internal class DynamicReadingTransaction(
         return Result(Status.COMPLETED, true)
     }
 
-    override fun execute(entryTapAttempted: Boolean): Result {
+    override fun execute(entryTapAttempted: Boolean, parentMatches: (AccessibilityNodeInfo) -> Boolean): Result {
         var entered: ReadingKind? = null
         var started = 0L
         var deadline = 0L
@@ -189,9 +189,9 @@ internal class DynamicReadingTransaction(
                     val targets = dynamicEntryRegions(entry, random)
                     if (targets == null) {
                         RuntimeLog.normal("动态详情", "事务结果", "ENTRY_TARGET_UNAVAILABLE")
-                        return Result(Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE")
+                        return Result(Status.COMPLETED, parentMatches(entry), "ENTRY_TARGET_UNAVAILABLE")
                     }
-                    if (targets.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE", parentConfirmed = false)
+                    if (targets.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE", parentConfirmed = parentMatches(entry))
                     RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
                     val status = gestureTool.tap(service, entry, targets.random(random))
                     if (status != GestureStatus.COMPLETED)
@@ -210,7 +210,7 @@ internal class DynamicReadingTransaction(
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
                         if (!returnOnly || entered != ReadingKind.ORDINARY) {
-                            return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else if (returnOnly) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST", parentConfirmed = false)
+                            return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else if (returnOnly) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST", parentConfirmed = entered == null && parentMatches(page))
                         }
                         release()
                         if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
