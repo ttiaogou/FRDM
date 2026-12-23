@@ -154,7 +154,7 @@ internal class MessageTransactionImpl(
         // Reply text and its nearest readable predecessor determine the OCR range.
         val start = (first - 1 downTo 0).firstOrNull { i ->
             native.rows[i].let {
-                it.direction != MessageDirection.UNKNOWN && !it.textProjection.isNullOrBlank()
+                it.direction in setOf(MessageDirection.INCOMING, MessageDirection.OUTGOING) && !it.textProjection.isNullOrBlank()
             }
         }?.plus(1) ?: 0
         val candidates = native.rows.filterIndexed { i, row ->
@@ -292,7 +292,7 @@ internal class MessageTransactionImpl(
                     val selectedTargets = checkNotNull(existing).request.replyTargets
                     val ids = selectedTargets.mapTo(HashSet()) { it.messageId }
                     context = if (request.includeHistory) stored
-                    else stored.filter { it.stableMessageId in ids }
+                    else stored.filter { it.stableMessageId in ids || it.direction == Direction.TIME }
                     replyTargetIndices = context.indices.filterTo(HashSet()) { index ->
                         val message = context[index]
                         message.stableMessageId in ids
@@ -327,9 +327,11 @@ internal class MessageTransactionImpl(
                 val aiRequest = AiRequest(
                     context.map {
                         AiMessage(
-                            if (it.direction ==
-                                Direction.INCOMING
-                            ) AiRole.USER else AiRole.ASSISTANT,
+                            when (it.direction) {
+                                Direction.INCOMING -> AiRole.USER
+                                Direction.TIME -> AiRole.TIME
+                                else -> AiRole.ASSISTANT
+                            },
                             it.text, it.precedingText
                         )
                     }, replyTargetIndices

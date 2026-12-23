@@ -102,7 +102,7 @@ class AiModelSystem internal constructor(
             AiMessage(message.role, text, preceding)
         }
         val blocked = validated.mapIndexed { index, message ->
-            val adjacent = validated.getOrNull(index - 1)?.text
+            val adjacent = validated.subList(0, index).lastOrNull { it.role != AiRole.TIME }?.text
             val preceding = message.precedingText ?: adjacent
             AiProtocol.blockedContextRow(message.text, preceding) ||
                 adjacent != preceding && AiProtocol.blockedContextRow(message.text, adjacent)

@@ -271,7 +271,7 @@ class ConversationData internal constructor(
             previous = row
             row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
                 val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
-                ContextMessage(row.direction, text, row.stableMessageId, precedingText).also { precedingText = text }
+                ContextMessage(row.direction, text, row.stableMessageId, precedingText).also { if (row.direction != Direction.TIME) precedingText = text }
             } ?: run { precedingText = null; null }
         }
         val background = allContext.indices.filterNot { allContext[it].stableMessageId in targetIds }
@@ -308,7 +308,8 @@ class ConversationData internal constructor(
             val background = savedRows.filterNot { (it.observationId to it.rowIndex) in currentKeys }
             val nextHistory = History(scope, history?.firstRecordedAtMillis ?: at,
                 savedRows.map { selected[it.observationId to it.rowIndex] ?: it } +
-                    rows.filterNot { (it.observationId to it.rowIndex) in savedKeys })
+                    current.mapNotNull { row -> selected[row.observationId to row.rowIndex] ?: row.takeIf { it.direction == Direction.TIME } }
+                        .filterNot { (it.observationId to it.rowIndex) in savedKeys })
             persist(s.copy(tasks = s.tasks + task,
                 histories = s.histories.filterNot { it.scope == scope } + nextHistory))
             val ids = request.replyTargets.mapTo(HashSet()) { it.messageId }
@@ -323,9 +324,10 @@ class ConversationData internal constructor(
             val ids = task.request.replyTargets.mapTo(HashSet()) { it.messageId }
             val history = s.histories.singleOrNull { it.scope == scope }?.rows.orEmpty()
             val targets = history.filter { it.stableMessageId in ids }
+            val contextRows = history.filter { it.stableMessageId in ids || it.direction == Direction.TIME && targets.any { target -> target.observationId == it.observationId } }
             if (targets.size != ids.size) fail(DataError.INVALID_EVIDENCE)
-            val past = history.takeWhile { it.stableMessageId !in ids }
-            contextOf(past, targets, ids)
+            val past = history.takeWhile { it !in contextRows }
+            contextOf(past, contextRows, ids)
         }
 
     override fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask? =
