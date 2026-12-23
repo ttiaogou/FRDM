@@ -147,6 +147,7 @@ class DynamicBrowsingBusiness(
                         owned = null
                         page.recycle()
                         val result = createDynamicDetailTransaction(service, gesture, ocr).execute { current -> homeCategory(current) == "动态" }
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         if (result.status != DynamicDetailTransaction.Result.Status.COMPLETED || !result.returnedToParent) {
                             roundDurationMs = null
                             return
