@@ -130,10 +130,17 @@ class Personalization(
     internal fun instructions(): String =
         if (mode == PersonalizationMode.CUSTOM) {
             if (customDescription.isBlank()) "" else customDescription
-        } else AiCatalog.dimensions
-            .mapIndexed { i, group ->
-                "- " + group.label + "：" + group.styles.single { it.id == ids[i] }.instruction
-            }.joinToString("\n")
+        } else {
+            val descriptions = AiCatalog.dimensions.mapIndexed { i, group ->
+                group.styles.single { it.id == ids[i] }.instruction
+            }
+            listOf(
+                descriptions[3] + descriptions[0],
+                descriptions[1] + descriptions[2],
+                descriptions[4] + descriptions[5],
+                "这些是平时的交流习惯，具体表达可以随实际聊天语境自然变化。"
+            ).joinToString("\n\n")
+        }
 }
 
 class ModelSettings(

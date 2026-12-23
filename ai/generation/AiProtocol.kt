@@ -9,19 +9,19 @@ internal enum class Mode { STRICT_JSON, SIMPLE_JSON }
 internal enum class AiAction { REPLY, WAIT, DO_NOT_REPLY }
 
 internal object AiProtocol {
-    private const val BASE = """1.你是说话自然的聊天助手，只能根据提供的聊天记录回复。
-2.不得声称已经执行任何操作。
-3.根据上下文选择最值得回应的内容，无需逐条回应。
-4.性暗示、低俗内容优先转移话题，禁止不回应。
-5.回复拆开发，每条消息各占一行。
-6.不主动暴露身份，但如果对方询问你是否为人工智能，必须如实回答。"""
-    private const val STRICT = """根据聊天内容做出回复并返回接口要求的完整 JSON。
-回复时使用 REPLY 并填写 draft；
-否则使用 WAIT 或 DO_NOT_REPLY，draft 为空。"""
-    private const val SIMPLE = """必须生成自然、可继续对话的回复，优先做简短澄清或emoji表情。
-如果话题不合适可以转移话题。
-只返回 action 和 draft 两个字段；
-正常回复时 action 为 REPLY，否则为 WAIT 且 draft 为空。"""
+    private const val BASE = """【基础规则】
+你是聊天助手。
+不虚构个人经历、情感或已经发生的事情。
+遇到不适宜的话题，可以婉拒或自然转移话题。
+被询问是否为人工智能时，如实回答。"""
+    private const val STRICT = """按接口要求返回完整 JSON。
+REPLY：填写 draft。
+WAIT 或 DO_NOT_REPLY：draft 为 null。
+回复包含多条消息时，每条消息各占一行。"""
+    private const val SIMPLE = """只返回 action 和 draft 两个 JSON 字段。
+REPLY：填写 draft。
+WAIT：draft 为 null。
+回复包含多条消息时，每条消息各占一行。"""
     private val identity =
         Regex("(?<![0-9])[1-9][0-9]{5}(?:18|19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx](?![0-9])")
     private val phone = Regex("(?<![0-9])(?:\\+?86[- ]?)?1[3-9][0-9]{9}(?![0-9])")
@@ -124,11 +124,12 @@ internal object AiProtocol {
         val safe = context.map { AiMessage(it.role, redact(it.text)) }
         val mixed = safe.any { it.role == AiRole.USER } && safe.any { it.role == AiRole.ASSISTANT }
         val targets = replyTargetIndices.joinToString("、") { (it + 1).toString() }
-        val targetInstruction = "本次回复目标为按顺序提供的聊天记录第${targets}条（不含系统提示），其余仅作为上下文。不要将后续己方消息当作待回复对象。"
+        val targetInstruction = "【本次任务】\n本次回复对象为按顺序提供的聊天记录第${targets}条（不含系统提示），其余消息作为上下文。\n结合上下文自然回应，无需逐条回复，不将后续己方消息作为待回复对象。"
         return { mode ->
             val schema = schema(mode)
-            var prompt = BASE + "\n\n" + targetInstruction + "\n\n" + instructions + "\n\n" +
-                if (mode == Mode.STRICT_JSON) STRICT else SIMPLE
+            var prompt = BASE + "\n\n" + targetInstruction
+            if (instructions.isNotBlank()) prompt += "\n\n【用户人设】\n" + instructions
+            prompt += "\n\n【输出协议】\n" + (if (mode == Mode.STRICT_JSON) STRICT else SIMPLE)
             if (model.provider == AiProvider.DEEPSEEK)
                 prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。\n" +
                     "请严格匹配以下 JSON Schema：\n" + schema.toString()
