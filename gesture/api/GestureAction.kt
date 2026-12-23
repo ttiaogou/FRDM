@@ -124,6 +124,41 @@ fun GestureApi.doubleTap(service: AccessibilityService, page: AccessibilityNodeI
         GestureExecutionContext(coordinates), description))
 }
 
+/**
+ * 非预期任务恢复：执行一次从屏幕边缘向内的返回手势。
+ *
+ * 适用场景：
+ * 当前业务或子事务已经开始执行，由于非预期页面变化，
+ * 超出原有任务的正常执行范围，导致任务无法继续推进时，
+ * 由当前任务执行者调用本能力，尝试恢复原有任务。
+ *
+ * 使用原则：
+ * 1. 以任务受到非预期阻断为触发依据，而非页面类型。
+ * 2. 不要求识别阻断任务的页面、弹窗、广告或具体控件。
+ * 3. 非预期页面或弹窗存在但不阻断任务时，
+ *    继续原有任务，不主动调用本能力。
+ * 4. 对同一次任务阻断仅尝试一次恢复，不连续返回。
+ * 5. 恢复后由调用者复用原有业务事实确认任务能否继续。
+ * 6. 恢复成功则继续原有任务，失败则走原有故障出口。
+ * 7. 不替代正常业务返回，不用于主动停止、线程中断
+ *    或离开目标应用后的恢复。
+ *
+ * 职责边界：
+ * 本能力仅执行物理手势，不识别页面、不裁决业务、
+ * 不管理任务状态、不负责确认任务是否恢复。
+ * 手势 COMPLETED 仅代表物理动作完成，
+ * 不代表原有任务已经恢复。
+ */
+fun GestureApi.edgeBack(service: AccessibilityService, page: AccessibilityNodeInfo,
+                        description: String = "edge-back"): GestureStatus {
+    val coordinates = coordinates() ?: run {
+        RuntimeLog.fault("手势", description, "NOT_DISPATCHED: coordinates unavailable")
+        return GestureStatus.NOT_DISPATCHED
+    }
+    return perform(service, page, GestureIntentRequest(java.util.UUID.randomUUID().toString(),
+        GestureIntent.EdgeBack, GestureExecutionContext(coordinates), description))
+}
+
 fun GestureApi.submitDirect(service: AccessibilityService, page: AccessibilityNodeInfo,
                             request: GestureIntentRequest): GestureStatus =
     perform(service, page, request)

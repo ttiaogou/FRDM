@@ -49,7 +49,8 @@ internal enum class GestureAlgorithmId {
     CURVED_CUBIC_BEZIER_WITH_MICRO_PERTURBATION,
     CALIBRATION_CUBIC_BEZIER,
     DIRECTIONAL_MOTION_PROFILE,
-    HORIZONTAL_PAGING_HORIZONTAL
+    HORIZONTAL_PAGING_HORIZONTAL,
+    EDGE_BACK
 }
 
 internal data class GesturePolicyDecision(
@@ -99,6 +100,7 @@ internal class GesturePolicyManager(
                 }
             )
             is GestureIntent.HorizontalPagingSwipe -> selectHorizontalPaging()
+            GestureIntent.EdgeBack -> GesturePolicyDecision(GestureAlgorithmId.EDGE_BACK)
             is GestureIntent.CalibrationSwipe -> selectMotion(
                 GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER,
                 baseAngle = -90f, axis = GestureAxis.VERTICAL
