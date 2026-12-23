@@ -32,5 +32,6 @@ object OcrPluginContract {
     const val INPUT_INVALID_SIGNAL = "FREEDOM_OCR_INPUT_INVALID"
     const val REQUEST_BUSY_SIGNAL = "FREEDOM_OCR_REQUEST_BUSY"
     // Optional v1 result metadata preference; omission retains the original reply.
+    const val EXTRA_HOST_REQUEST_ID = "com.freedom.ocr.extra.HOST_REQUEST_ID"
     const val EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS = "com.freedom.ocr.extra.HOST_REQUEST_DEADLINE_ELAPSED_MS"
 }

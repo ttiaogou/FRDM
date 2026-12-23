@@ -462,6 +462,7 @@ override fun recognize(
                 this.extras = Bundle().apply {
                     putString(PaddleOcrOptionExtraKeys.IMAGE_FORMAT, "png")
                     putInt(PaddleOcrOptionExtraKeys.IMAGE_QUALITY, 100)
+                    putString(OcrPluginContract.EXTRA_HOST_REQUEST_ID, requestId)
                     putLong(OcrPluginContract.EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS, hostDeadlineElapsedMs)
                 }
             }

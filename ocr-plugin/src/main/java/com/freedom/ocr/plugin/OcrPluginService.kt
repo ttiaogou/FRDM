@@ -103,6 +103,10 @@ class OcrPluginService : Service() {
             }
             try {
                 val requestId = nextRequestId("aidl")
+                val hostRequestId = options.extras?.getString(OcrPluginContract.EXTRA_HOST_REQUEST_ID)
+                runCatching {
+                    Log.i(LOG_TAG, "OCR_REQUEST_LINK requestId=$requestId;hostRequestId=${hostRequestId ?: "UNAVAILABLE"};elapsedMs=${SystemClock.elapsedRealtime()}")
+                }
                 val bitmap = OcrImageFdDecoder.decode(imageFd, options.extras)
                 val results = try {
                     val runResult = recognizeBitmap(bitmap, options, requestId, epoch)
