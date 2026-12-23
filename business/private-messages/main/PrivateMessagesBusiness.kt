@@ -497,7 +497,10 @@ class PrivateMessagesBusiness(
                 val returnAction = profile.returnFromProfile()
                 if (Thread.currentThread().isInterrupted)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-                val fresh = service.rootInActiveWindow ?: return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
+                val fresh = service.rootInActiveWindow ?: run {
+                    if (returnAction != ProfileVisitTransaction.Status.CANCELLED) RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
+                    return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
+                }
                 try {
                     val clicked = PageTree.read(fresh)?.use { tree ->
                         val entry = privateList(tree) ?: run {
