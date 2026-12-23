@@ -233,20 +233,21 @@ class FreedomAccessibilityService : AccessibilityService() {
         val windowChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         val eventPackage = event.packageName?.toString()
+        val captureSessionId = wechatCaptureSessionId
         // Event metadata only filters unrelated content; the active root remains authoritative.
         if (!windowChanged && eventPackage != null && eventPackage != targetPackage &&
-            eventPackage != WECHAT_OBSERVATION_PACKAGE) return
-        val activeRootStarted = android.os.SystemClock.elapsedRealtime()
+            !(captureSessionId != null && eventPackage == WECHAT_OBSERVATION_PACKAGE)) return
+        val activeRootStarted = if (captureSessionId != null) android.os.SystemClock.elapsedRealtime() else null
         val root = rootInActiveWindow
         val activeRootWindowId: Int?
         val activePackage = try {
-            activeRootWindowId = root?.windowId
+            activeRootWindowId = if (captureSessionId != null) root?.windowId else null
             root?.packageName?.toString()
         } finally {
             @Suppress("DEPRECATION")
             root?.recycle()
         }
-        val activeRootFinished = android.os.SystemClock.elapsedRealtime()
+        val activeRootFinished = if (activeRootStarted != null) android.os.SystemClock.elapsedRealtime() else null
         val belongsToTarget = activePackage == targetPackage
         val changed = targetWindow != belongsToTarget
         synchronized(nativeChange) {
@@ -261,8 +262,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
         var snapshotEventId: String? = null
         // Window transitions and missing package facts are evidence, not content authorization.
-        val captureSessionId = wechatCaptureSessionId
-        if (captureSessionId != null && (windowChanged ||
+        if (captureSessionId != null && captureSessionId == wechatCaptureSessionId && (windowChanged ||
                 eventPackage == WECHAT_OBSERVATION_PACKAGE ||
                 (eventPackage == null && (activePackage == WECHAT_OBSERVATION_PACKAGE || activePackage == null)))) {
             val eventSequence = ++researchEventSequence
@@ -280,7 +280,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                 .put("activePackage", activePackage ?: org.json.JSONObject.NULL)
                 .put("activeRootWindowId", activeRootWindowId ?: org.json.JSONObject.NULL)
                 .put("activeRootCaptureStartedElapsedRealtime", activeRootStarted)
-                .put("activeRootCaptureMs", activeRootFinished - activeRootStarted)
+                .put("activeRootCaptureMs", if (activeRootFinished != null && activeRootStarted != null)
+                    activeRootFinished - activeRootStarted else org.json.JSONObject.NULL)
             if (android.os.Build.VERSION.SDK_INT >= 28) {
                 facts.put("windowChanges", event.windowChanges)
             }
@@ -331,8 +332,12 @@ class FreedomAccessibilityService : AccessibilityService() {
             if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
         }
         if (changed || windowChanged) onRunFactsChanged?.invoke()
-        if (activePackage != null && (belongsToTarget || activePackage == WECHAT_OBSERVATION_PACKAGE)) {
-            RuntimeLog.snapshot(this, activePackage, event, received, snapshotEventId)
+        if (activePackage == WECHAT_OBSERVATION_PACKAGE) {
+            if (captureSessionId != null && captureSessionId == wechatCaptureSessionId && snapshotEventId != null) {
+                RuntimeLog.snapshot(this, activePackage, event, received, snapshotEventId)
+            }
+        } else if (activePackage != null && belongsToTarget) {
+            RuntimeLog.snapshot(this, activePackage, event, received)
         }
     }
 
