@@ -19,7 +19,7 @@ import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.reading.ImagePosition
 
-internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS, VIDEO }
+internal enum class ReadingKind { ORDINARY, IMAGE, IMAGE_COMMENTS }
 
 internal data class ReadingSurface(
     val kind: ReadingKind,
@@ -47,24 +47,6 @@ internal object DynamicReadingPage {
         try {
             // A selected feed is not a detail. Find only the required page anchors.
             if (find("home_page_layout").any { it.kind("ViewGroup") }) return null
-
-            val media = if (entered == null) named("lua_global_media_view", "RelativeLayout") else null
-            if (entered == ReadingKind.VIDEO || (media != null && media.children().any { it.kind("View") } &&
-                path(media).dropLast(1).any { it.kind("ViewPager") })) {
-                // Search the known title, then only its actual ancestor chain.
-                val toolbars = find("tab_title_lua").flatMap { title ->
-                    val path = path(title)
-                    path.dropLast(1).mapIndexedNotNull { index, n ->
-                        n.takeIf {
-                            it.kind("ViewGroup") && it.children().firstOrNull()?.kind("ImageView") == true &&
-                                it.children().drop(1).any { child -> child == path[index + 1] }
-                        }
-                    }
-                }.distinct()
-                val close = toolbars.singleOrNull()?.children()?.firstOrNull()?.takeIf { it.kind("ImageView") }?.returnBounds()
-                return if (entered == ReadingKind.VIDEO && close == null) null
-                    else ReadingSurface(ReadingKind.VIDEO, close, null)
-            }
 
             if (entered == null && (try { isImageDetail(root) } catch (_: NodeUnavailable) { false })) return ReadingSurface(ReadingKind.IMAGE, null, null)
 
