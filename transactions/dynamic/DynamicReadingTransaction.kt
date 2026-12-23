@@ -7,7 +7,6 @@ import com.freedom.transactions.page.PageTree
 import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.walkNodes
-import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.interactionControl
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -17,7 +16,6 @@ import com.freedom.runtimelog.RuntimeLog
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
-import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
@@ -31,41 +29,9 @@ import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import kotlin.random.Random
 
-/** Select and calculate one actual card's entry regions, without a cross-visit card credential. */
-@Suppress("DEPRECATION")
-private fun dynamicEntryRegions(page: AccessibilityNodeInfo, random: Random): List<Rect>? {
-    val tree = PageTree.read(page) ?: return emptyList()
-    var selected: List<Rect>? = null
-    var count = 0
-    return try {
-        val pager = (tree.find("pagertabcontent") ?: return emptyList()).singleOrNull {
-            it.kind == "ViewPager" && it.node.visibleRegion()
-        } ?: return null
-        val list = tree.walk(pager) { it.node.isVisibleToUser && !it.node.kind("RecyclerView") }.singleOrNull {
-            it.kind == "RecyclerView" && it.node.visibleRegion() && it.node.bounds.intersection(pager.node.bounds) != null
-        } ?: return null
-        for (entry in tree.walk(list) { it === list }.drop(1)) {
-            val node = entry.node
-            if (!node.kind("FrameLayout") || !node.usable() || node.protectedText()) continue
-            val viewport = entry.parents.fold(node.bounds.intersection(tree.window)) { region, parent ->
-                region?.intersection(parent.bounds)
-            } ?: continue
-            val regions = dynamicContentRegions(node).mapNotNull { it.intersection(viewport) }
-            if (regions.isEmpty()) continue
-            val outside = overlappingControls(page, node, viewport) ?: return emptyList()
-            val safe = regions.flatMap { region ->
-                outside.fold(listOf(region)) { areas, cut -> areas.flatMap { it.subtract(cut) } }
-            }.filter { it.width() > 2 && it.height() > 2 }.distinct()
-            if (safe.isNotEmpty() && random.nextInt(++count) == 0) selected = safe
-        }
-        selected
-    } catch (_: NodeUnavailable) { emptyList() }
-    finally { tree.close() }
-}
-
 /** Actual content controls of one dynamic card; shared by home and personal dynamic entry. */
 @Suppress("DEPRECATION")
-internal fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
+fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
     if (!row.kind("FrameLayout")) return emptyList()
     val owned = Collections.newSetFromMap(IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     fun child(parent: AccessibilityNodeInfo, index: Int): AccessibilityNodeInfo =
@@ -122,12 +88,12 @@ internal fun dynamicContentRegions(row: AccessibilityNodeInfo): List<Rect> {
     finally { owned.forEach { if (it !== row) it.recycle() } }
 }
 
-/** Confirms the detail surface after an entry tap attempt, or attempts a dynamic-home entry first. */
+/** Confirms the detail surface after the parent attempts an entry tap. */
 interface DynamicDetailTransaction {
     data class Result(val status: Status, val returnedToParent: Boolean, val reason: String? = null) {
         enum class Status { COMPLETED, FAILED, UNKNOWN, CANCELLED }
     }
-    fun execute(entryTapAttempted: Boolean = false, parentMatches: (AccessibilityNodeInfo) -> Boolean): Result
+    fun execute(parentMatches: (AccessibilityNodeInfo) -> Boolean): Result
 }
 
 fun createDynamicDetailTransaction(
@@ -207,7 +173,7 @@ internal class DynamicReadingTransaction(
         return returnToParent(page, close, parentMatches, readingFailure = reason)
     }
 
-    override fun execute(entryTapAttempted: Boolean, parentMatches: (AccessibilityNodeInfo) -> Boolean): Result {
+    override fun execute(parentMatches: (AccessibilityNodeInfo) -> Boolean): Result {
         var entered: ReadingKind? = null
         var started = 0L
         var deadline = 0L
@@ -217,22 +183,6 @@ internal class DynamicReadingTransaction(
         var completed = 0
         var facts: ReadingContent? = null
         try {
-            if (!entryTapAttempted) {
-                val entry = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
-                try {
-                    if (entry.packageName?.toString() != MOMO) return detailScopeLeft(Status.CANCELLED, false)
-                    val targets = dynamicEntryRegions(entry, random)
-                    if (targets == null) {
-                        RuntimeLog.normal("动态详情", "事务结果", "ENTRY_TARGET_UNAVAILABLE")
-                        return Result(Status.COMPLETED, parentMatches(entry), "ENTRY_TARGET_UNAVAILABLE")
-                    }
-                    if (targets.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE", parentConfirmed = parentMatches(entry))
-                    RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
-                    val status = gestureTool.tap(service, entry, targets.random(random))
-                    if (status != GestureStatus.COMPLETED)
-                        RuntimeLog.normal("动态详情", "入口动作结果", status.name)
-                } finally { entry.recycle() }
-            }
             while (!Thread.currentThread().isInterrupted) {
                 val returnOnly = facts != null && (completed >= planned || clock() >= deadline)
                 val page = service.rootInActiveWindow ?: run {
