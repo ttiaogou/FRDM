@@ -276,7 +276,7 @@ internal class ProfileTransaction(
             report("PROFILE_RETURN_ROOT_UNAVAILABLE", "FAULT")
             return@withRoots ProfileVisitTransaction.Status.UNKNOWN
         }
-        if (page.packageName?.toString() != MOMO || selectedMainTab(page) != null) {
+        if (page.packageName?.toString() != MOMO) {
             report("PAGE_DEPARTED", "NORMAL")
             return@withRoots ProfileVisitTransaction.Status.CANCELLED
         }
