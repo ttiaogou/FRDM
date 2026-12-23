@@ -278,6 +278,9 @@ class FreedomAccessibilityService : AccessibilityService() {
             } else {
                 facts.put("source", org.json.JSONObject().put("status", "NOT_REQUESTED"))
             }
+            if (windowChanged) {
+                facts.put("windowFacts", nativeWindowFacts())
+            }
             RuntimeLog.nativeEvent(facts.toString())
             if (activePackage == WECHAT_OBSERVATION_PACKAGE) snapshotEventId = eventId
         }
@@ -399,6 +402,51 @@ class FreedomAccessibilityService : AccessibilityService() {
             return result.put("status", "FAILED")
                 .put("errorType", failure.javaClass.name)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun nativeWindowFacts(): org.json.JSONObject {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val result = org.json.JSONObject().put("captureStartedElapsedRealtime", started)
+        val entries = org.json.JSONArray()
+        result.put("windows", entries)
+        try {
+            val nativeWindows = windows
+            try {
+                result.put("windowCount", nativeWindows.size)
+                for ((index, window) in nativeWindows.withIndex()) {
+                    val entry = org.json.JSONObject().put("index", index)
+                    entries.put(entry)
+                    try {
+                        val bounds = android.graphics.Rect()
+                        window.getBoundsInScreen(bounds)
+                        entry.put("id", window.id)
+                            .put("type", window.type)
+                            .put("layer", window.layer)
+                            .put("boundsInScreen", org.json.JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom))
+                            .put("active", window.isActive)
+                            .put("focused", window.isFocused)
+                            .put("accessibilityFocused", window.isAccessibilityFocused)
+                        if (android.os.Build.VERSION.SDK_INT >= 30) {
+                            entry.put("displayId", window.displayId)
+                        } else {
+                            entry.put("displayId", org.json.JSONObject.NULL)
+                        }
+                        entry.put("status", "CAPTURED")
+                    } catch (failure: Exception) {
+                        entry.put("status", "FAILED").put("errorType", failure.javaClass.name)
+                    }
+                }
+            } finally {
+                nativeWindows.forEach { it.recycle() }
+            }
+            result.put("status", "CAPTURED")
+        } catch (failure: Exception) {
+            result.put("status", "FAILED").put("errorType", failure.javaClass.name)
+        } finally {
+            result.put("captureMs", android.os.SystemClock.elapsedRealtime() - started)
+        }
+        return result
     }
 
     override fun onInterrupt() {
