@@ -326,34 +326,71 @@ class FreedomAccessibilityService : AccessibilityService() {
                 if (packageName != WECHAT_OBSERVATION_PACKAGE) {
                     return result.put("status", "PACKAGE_UNCONFIRMED")
                 }
-                val bounds = android.graphics.Rect()
-                source.getBoundsInScreen(bounds)
-                val actions = org.json.JSONArray()
-                for (action in source.actionList) actions.put(action.id)
-                val node = org.json.JSONObject()
-                    .put("packageName", packageName)
-                    .put("windowId", source.windowId)
-                    .put("className", source.className?.toString() ?: org.json.JSONObject.NULL)
-                    .put("viewIdResourceName", source.viewIdResourceName ?: org.json.JSONObject.NULL)
-                    .put("boundsInScreen", org.json.JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom))
-                    .put("password", source.isPassword)
-                    .put("clickable", source.isClickable)
-                    .put("longClickable", source.isLongClickable)
-                    .put("scrollable", source.isScrollable)
-                    .put("enabled", source.isEnabled)
-                    .put("visibleToUser", source.isVisibleToUser)
-                    .put("editable", source.isEditable)
-                    .put("focused", source.isFocused)
-                    .put("focusable", source.isFocusable)
-                    .put("accessibilityFocused", source.isAccessibilityFocused)
-                    .put("selected", source.isSelected)
-                    .put("checkable", source.isCheckable)
-                    .put("checked", source.isChecked)
-                    .put("childCount", source.childCount)
-                    .put("actions", actions)
+                val node = nativeNodeFacts(source, packageName)
+                result.put("node", node)
+                result.put("parent", nativeRelatedNodeFacts { source.parent })
+                val children = org.json.JSONArray()
+                val childCount = node.getInt("childCount")
+                for (index in 0 until childCount) {
+                    children.put(nativeRelatedNodeFacts { source.getChild(index) }
+                        .put("index", index))
+                }
+                result.put("children", children)
                 return result.put("status", "CAPTURED").put("node", node)
             } finally {
                 source.recycle()
+            }
+        } catch (failure: Exception) {
+            return result.put("status", "FAILED")
+                .put("errorType", failure.javaClass.name)
+        }
+    }
+
+    private fun nativeNodeFacts(node: android.view.accessibility.AccessibilityNodeInfo, packageName: String): org.json.JSONObject {
+        val bounds = android.graphics.Rect()
+        node.getBoundsInScreen(bounds)
+        val actions = org.json.JSONArray()
+        for (action in node.actionList) actions.put(action.id)
+        return org.json.JSONObject()
+            .put("packageName", packageName)
+            .put("windowId", node.windowId)
+            .put("className", node.className?.toString() ?: org.json.JSONObject.NULL)
+            .put("viewIdResourceName", node.viewIdResourceName ?: org.json.JSONObject.NULL)
+            .put("boundsInScreen", org.json.JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom))
+            .put("password", node.isPassword)
+            .put("clickable", node.isClickable)
+            .put("longClickable", node.isLongClickable)
+            .put("scrollable", node.isScrollable)
+            .put("enabled", node.isEnabled)
+            .put("visibleToUser", node.isVisibleToUser)
+            .put("editable", node.isEditable)
+            .put("focused", node.isFocused)
+            .put("focusable", node.isFocusable)
+            .put("accessibilityFocused", node.isAccessibilityFocused)
+            .put("selected", node.isSelected)
+            .put("checkable", node.isCheckable)
+            .put("checked", node.isChecked)
+            .put("childCount", node.childCount)
+            .put("actions", actions)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun nativeRelatedNodeFacts(acquire: () -> android.view.accessibility.AccessibilityNodeInfo?): org.json.JSONObject {
+        val result = org.json.JSONObject()
+        try {
+            val node = acquire() ?: return result.put("status", "NULL")
+                .put("node", org.json.JSONObject.NULL)
+            try {
+                val packageName = node.packageName?.toString()
+                result.put("packageName", packageName ?: org.json.JSONObject.NULL)
+                    .put("windowId", node.windowId)
+                if (packageName != WECHAT_OBSERVATION_PACKAGE) {
+                    return result.put("status", "PACKAGE_UNCONFIRMED")
+                }
+                return result.put("status", "CAPTURED")
+                    .put("node", nativeNodeFacts(node, packageName))
+            } finally {
+                node.recycle()
             }
         } catch (failure: Exception) {
             return result.put("status", "FAILED")
