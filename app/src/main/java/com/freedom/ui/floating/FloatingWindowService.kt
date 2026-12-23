@@ -253,6 +253,8 @@ class FloatingWindowService : Service() {
                             FreedomAccessibilityService.stopWechatCapture()
                             "微信研究采集已停止"
                         } else if (FreedomAccessibilityService.startWechatCapture()) {
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                            dock(true)
                             "微信研究采集已启动"
                         } else {
                             "无法启动微信研究采集：请确认采集功能已开放、无障碍已连接、陌陌业务已停止且当前为微信"
