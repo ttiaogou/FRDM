@@ -128,7 +128,7 @@ class AiModelSystem internal constructor(
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext, safeTargets)
         for (attempt in 1..2) {
             if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt - 1)
-            val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
+            val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.NATIVE_TEXT
             val payload = payloadFor(mode)
             val response = try {
                 transport.call(snapshot, payload)
