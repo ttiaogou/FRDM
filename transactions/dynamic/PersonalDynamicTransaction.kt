@@ -101,29 +101,24 @@ internal class PersonalDynamicTransaction(
     private val roots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     private fun AccessibilityNodeInfo?.owned(): AccessibilityNodeInfo? = also { if (it != null) roots.add(it) }
 
-    private inline fun <T : Any> readControl(onEnded: (String) -> Nothing, read: (AccessibilityNodeInfo) -> T?): Pair<AccessibilityNodeInfo, T> {
+    private inline fun readSurface(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Pair<AccessibilityNodeInfo, ProfileSurface> {
         if (interrupted()) throw InterruptedException()
-        run {
-            val page = service.rootInActiveWindow.owned()
-            if (page != null) {
-                val otherApplication = page.packageName?.toString()?.let { it != MOMO } == true
-                val usable = page.packageName?.toString() == MOMO
-                if (usable) {
-                    val value = read(page)
-                    if (value != null) return page to value
-                }
-                val departed = otherApplication || (usable && selectedMainTab(page) != null)
-                roots.remove(page)
-                page.recycle()
-                if (departed) {
-                    report("PAGE_DEPARTED", "NORMAL")
-                    onEnded("PAGE_DEPARTED")
-                }
+        val page = service.rootInActiveWindow.owned()
+        if (page != null) {
+            val pkg = page.packageName?.toString()
+            if (pkg == MOMO) {
+                val surface = PageTree.read(page)?.let(::ProfileSurface)
+                if (surface != null) return page to surface
+            }
+            if (interrupted()) throw InterruptedException()
+            if ((pkg != null && pkg != MOMO) || (pkg == MOMO && selectedMainTab(page) != null)) {
+                report("PAGE_DEPARTED", "NORMAL")
+                done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "PAGE_DEPARTED"))
             }
         }
-        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        if (interrupted()) throw InterruptedException()
         report("CONTROL_UNAVAILABLE", "FAULT")
-        onEnded("CONTROL_UNAVAILABLE")
+        done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, "CONTROL_UNAVAILABLE"))
     }
 
     private fun report(reason: String, nature: String) {
@@ -182,9 +177,7 @@ internal class PersonalDynamicTransaction(
     private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Boolean {
         if (interrupted()) return false
         val entering = readingDurationMs == null
-        var (page, surface) = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "PAGE_DEPARTED") ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.FAILED, reason)) }) { root ->
-            PageTree.read(root)?.let(::ProfileSurface)
-        }
+        var (page, surface) = readSurface(done)
         if (entering) {
             val tab = try {
                 personalDynamicTab(surface)
@@ -194,8 +187,11 @@ internal class PersonalDynamicTransaction(
             }
             if (tab == null || (!tab.selected && tab.bounds == null)) {
                 surface.close()
-                report("CONTROL_UNAVAILABLE", "FAULT")
-                done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, "CONTROL_UNAVAILABLE"))
+                if (interrupted()) throw InterruptedException()
+                val departed = selectedMainTab(page) != null
+                val reason = if (departed) "PAGE_DEPARTED" else "CONTROL_UNAVAILABLE"
+                report(reason, if (departed) "NORMAL" else "FAULT")
+                done(ProfileVisitTransaction.VisitResult(if (departed) ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.FAILED, reason))
             }
             if (!tab.selected) {
                 surface.close()
@@ -206,9 +202,7 @@ internal class PersonalDynamicTransaction(
                 if (interrupted()) throw InterruptedException()
                 roots.remove(page)
                 page.recycle()
-                val current = readControl({ reason -> done(ProfileVisitTransaction.VisitResult(if (reason == "PAGE_DEPARTED") ProfileVisitTransaction.Status.CANCELLED else ProfileVisitTransaction.Status.FAILED, reason)) }) { root ->
-                    PageTree.read(root)?.let(::ProfileSurface)
-                }
+                val current = readSurface(done)
                 page = current.first
                 surface = current.second
             }
@@ -240,41 +234,39 @@ internal class PersonalDynamicTransaction(
             }
             if (preferSwipe) null else PersonalFeed.read(it)
         }
-        run {
-            if (list != null && list.regions.isNotEmpty()) {
-                RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
-                time.pause(clock())
-                val status = gestureTool.tap(service, page, list.regions.random(random))
-                if (status != GestureStatus.COMPLETED)
-                    RuntimeLog.normal("个人动态", "入口动作结果", status.name)
-                if (interrupted()) throw InterruptedException()
-                roots.remove(page)
-                page.recycle()
-                val returned = createDetail().execute { current ->
-                    PageTree.read(current)?.let(::ProfileSurface)?.use { profileTabSelection(it) == true } == true
-                }
-                if (interrupted()) throw InterruptedException()
-                if (!returned.returnedToParent) {
-                    done(ProfileVisitTransaction.VisitResult(
-                        if (returned.status == DynamicDetailTransaction.Result.Status.CANCELLED)
-                            ProfileVisitTransaction.Status.CANCELLED else if (returned.status == DynamicDetailTransaction.Result.Status.COMPLETED)
-                            ProfileVisitTransaction.Status.FAILED else if (returned.status == DynamicDetailTransaction.Result.Status.FAILED)
-                            ProfileVisitTransaction.Status.FAILED else ProfileVisitTransaction.Status.UNKNOWN,
-                        returned.reason))
-                }
-                return true
-            }
-            val region = safeViewport(window, bottomActions(page)) ?: return false
-            val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll")
-            if (status == GestureStatus.COMPLETED) {
-                return true
+        if (list != null && list.regions.isNotEmpty()) {
+            RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
+            time.pause(clock())
+            val status = gestureTool.tap(service, page, list.regions.random(random))
+            if (status != GestureStatus.COMPLETED)
+                RuntimeLog.normal("个人动态", "入口动作结果", status.name)
+            if (interrupted()) throw InterruptedException()
+            roots.remove(page)
+            page.recycle()
+            val returned = createDetail().execute { current ->
+                PageTree.read(current)?.let(::ProfileSurface)?.use { profileTabSelection(it) == true } == true
             }
             if (interrupted()) throw InterruptedException()
-            val reason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
-            report(reason, "FAULT")
-            done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason))
+            if (!returned.returnedToParent) {
+                done(ProfileVisitTransaction.VisitResult(
+                    when (returned.status) {
+                        DynamicDetailTransaction.Result.Status.CANCELLED -> ProfileVisitTransaction.Status.CANCELLED
+                        DynamicDetailTransaction.Result.Status.UNKNOWN -> ProfileVisitTransaction.Status.UNKNOWN
+                        else -> ProfileVisitTransaction.Status.FAILED
+                    },
+                    returned.reason))
+            }
+            return true
         }
-        return false
+        val region = safeViewport(window, bottomActions(page)) ?: return false
+        val status = gestureTool.swipeUp(service, page, region, "personal-dynamic-list-scroll")
+        if (status == GestureStatus.COMPLETED) {
+            return true
+        }
+        if (interrupted()) throw InterruptedException()
+        val reason = "PERSONAL_DYNAMIC_SCROLL_" + status.name
+        report(reason, "FAULT")
+        done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, reason))
     }
 
 }
