@@ -150,9 +150,9 @@ internal class DynamicReadingTransaction(
     private val navigationPause: (Long) -> Unit = { Thread.sleep(it) }
 ) : DynamicDetailTransaction {
 
-    private fun failed(reason: String): Result {
+    private fun failed(reason: String, parentConfirmed: Boolean): Result {
         RuntimeLog.fault("动态详情", "事务结果", reason)
-        return Result(Status.FAILED, false, reason)
+        return Result(Status.FAILED, parentConfirmed, reason)
     }
 
     private fun departed(page: AccessibilityNodeInfo): Boolean {
@@ -183,7 +183,7 @@ internal class DynamicReadingTransaction(
         var facts: ReadingContent? = null
         try {
             if (!entryTapAttempted) {
-                val entry = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE")
+                val entry = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
                 try {
                     if (entry.packageName?.toString() != MOMO) return detailScopeLeft(false)
                     val targets = dynamicEntryRegions(entry, random)
@@ -191,7 +191,7 @@ internal class DynamicReadingTransaction(
                         RuntimeLog.normal("动态详情", "事务结果", "ENTRY_TARGET_UNAVAILABLE")
                         return Result(Status.COMPLETED, true, "ENTRY_TARGET_UNAVAILABLE")
                     }
-                    if (targets.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE")
+                    if (targets.isEmpty()) return failed("ENTRY_REGION_UNAVAILABLE", parentConfirmed = false)
                     RuntimeLog.normal("动态详情", "入口目标", "内容区域已识别")
                     val status = gestureTool.tap(service, entry, targets.random(random))
                     if (status != GestureStatus.COMPLETED)
@@ -200,7 +200,7 @@ internal class DynamicReadingTransaction(
             }
             while (!Thread.currentThread().isInterrupted) {
                 val boundary = currentChange()
-                val page = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE")
+                val page = service.rootInActiveWindow ?: return failed("ROOT_UNAVAILABLE", parentConfirmed = false)
                 var released = false
                 fun release() { if (!released) { page.recycle(); released = true } }
                 try {
@@ -210,7 +210,7 @@ internal class DynamicReadingTransaction(
                     val surface = DynamicReadingPage.read(page, entered, facts = facts == null, returnOnly = returnOnly)
                     if (surface == null) {
                         if (!returnOnly || entered != ReadingKind.ORDINARY) {
-                            return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else if (returnOnly) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST")
+                            return failed(if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else if (returnOnly) "DETAIL_RETURN_SURFACE_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST", parentConfirmed = false)
                         }
                         release()
                         if (!awaitChange(boundary, null)) return Result(Status.CANCELLED, false, "DETAIL_WAIT_ENDED")
@@ -287,7 +287,7 @@ internal class DynamicReadingTransaction(
                                 if (entered == ReadingKind.ORDINARY && departed(current)) return detailScopeLeft(false)
                                 val returning = DynamicReadingPage.read(current, entered, facts = false, returnOnly = true)
                                 if (returning == null) {
-                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED")
+                                    if (entered != ReadingKind.ORDINARY) return failed("DETAIL_RETURN_SURFACE_UNCONFIRMED", parentConfirmed = false)
                                     continue
                                 }
                                 val target = returning.close ?: continue
