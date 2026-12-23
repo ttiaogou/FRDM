@@ -165,6 +165,14 @@ class ORTSessionManager(
             } catch (t: Throwable) {
                 throw OCRError.ModelLoadFailed("recognition", t)
             }
+            runCatching {
+                listOf("detection" to detSession, "recognition" to recSession).forEach { (model, session) ->
+                    session?.inputInfo?.forEach { (name, node) ->
+                        val info = node.info as? ai.onnxruntime.TensorInfo
+                        Log.i("FreedomOcrEngine", "OCR_MODEL_INPUT model=$model;name=$name;shape=${info?.shape?.contentToString()};type=${info?.type}")
+                    }
+                }
+            }
             coldLoadTimeMs = SystemClock.elapsedRealtime() - loadStart
         } catch (failure: Throwable) {
             primaryFailure = failure
@@ -240,6 +248,9 @@ class ORTSessionManager(
     ): Pair<FloatArray, LongArray> {
         val scope = checkNotNull(activeRequest) { "Native inference requires a request deadline" }
         scope.deadline.checkActive()
+        runCatching {
+            trace(scope.requestId, "INPUT", "model=$modelName;sequence=${scope.progressSequence + 1};shape=${shape.contentToString()};elementCount=${input.size};type=FLOAT")
+        }
         val tensor = try {
             traced(scope.requestId, "${modelName}_TENSOR_CREATE") { OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(input), shape) }
         } catch (t: Throwable) {
