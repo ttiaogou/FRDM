@@ -246,7 +246,21 @@ class FloatingWindowService : Service() {
                     right = p.x + width / 2 >= screen.x / 2
                     dock(false)
                 } else if (event.actionMasked == MotionEvent.ACTION_UP && !wakeOnly) {
-                    view.performClick()
+                    if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout() &&
+                        hypot((event.rawX - downX).toDouble(), (event.rawY - downY).toDouble()) <= touchSlop) {
+                        clicks.reset()
+                        val feedback = if (FreedomAccessibilityService.isWechatCaptureRunning) {
+                            FreedomAccessibilityService.stopWechatCapture()
+                            "微信研究采集已停止"
+                        } else if (FreedomAccessibilityService.startWechatCapture()) {
+                            "微信研究采集已启动"
+                        } else {
+                            "无法启动微信研究采集：请确认采集功能已开放、无障碍已连接、陌陌业务已停止且当前为微信"
+                        }
+                        Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show()
+                    } else {
+                        view.performClick()
+                    }
                 }
                 dragged = false
                 wakeOnly = false
