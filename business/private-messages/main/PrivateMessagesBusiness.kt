@@ -492,8 +492,6 @@ class PrivateMessagesBusiness(
                 }
                 if (Thread.currentThread().isInterrupted)
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-                if (profileOutcome == MessageOutcome.CANCELLED)
-                    return@visitWork MessageOutcome.CANCELLED to false
                 val before = service.rootInActiveWindow ?: run {
                     RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
                     return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
@@ -507,6 +505,10 @@ class PrivateMessagesBusiness(
                 }
                 val fresh = if (sourceEntry != null) before else {
                     sourceTree?.close()
+                    if (profileOutcome == MessageOutcome.CANCELLED) {
+                        before.recycle()
+                        return@visitWork MessageOutcome.CANCELLED to false
+                    }
                     val action = try { profile.returnFromProfile(before) } finally { before.recycle() }
                     if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED)
                         return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
