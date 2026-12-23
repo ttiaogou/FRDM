@@ -14,7 +14,7 @@ import kotlin.math.ceil
 /** Research: acquire OCR facts and deliver the same image and coordinates to the text parser. */
 internal object WechatListOcr {
     fun recognize(context: Context, screenshot: Bitmap, screenBounds: Rect, listBounds: Rect?,
-                  sessionId: String, eventId: String, active: () -> Boolean): WechatTextParser.Result? {
+                  sessionId: String, eventId: String, listFacts: WechatScreenshot.ListFacts?, active: () -> Boolean): WechatTextParser.Result? {
         val facts = JSONObject().put("captureSessionId", sessionId).put("eventId", eventId)
         fun report(status: String) {
             RuntimeLog.normal("微信OCR", "消息列表识别", facts.put("status", status).toString())
@@ -111,6 +111,9 @@ internal object WechatListOcr {
                 RuntimeLog.normal("微信文本解析", "解析结果", JSONObject()
                     .put("captureSessionId", sessionId).put("eventId", eventId)
                     .put("listPixelBounds", fullPixels.flattenToString()).put("messages", messages)
+                    .put("listFacts", listFacts?.let { JSONObject().put("eventType", it.eventType)
+                        .put("contentChangeTypes", it.contentChangeTypes).put("itemCount", it.itemCount)
+                        .put("fromIndex", it.fromIndex).put("toIndex", it.toIndex) } ?: JSONObject.NULL)
                     .put("unassociatedCount", parsed.unassociated.size).toString())
                 return parsed
             } finally { if (input !== screenshot) input.recycle() }

@@ -264,6 +264,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (changed || windowChanged) onRunFactsChanged?.invoke()
         var snapshotEventId: String? = null
         var wechatListBounds: android.graphics.Rect? = null
+        var wechatListFacts: com.freedom.transactions.wechat.WechatScreenshot.ListFacts? = null
         // Window transitions and missing package facts are evidence, not content authorization.
         if (captureSessionId != null && captureSessionId == wechatCaptureSessionId && (windowChanged ||
                 eventPackage == WECHAT_OBSERVATION_PACKAGE ||
@@ -342,6 +343,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                     if (node?.optString("className") == "androidx.recyclerview.widget.RecyclerView" &&
                         node.optString("viewIdResourceName") == "com.tencent.mm:id/bp0" &&
                         node.optInt("windowId", -1) == activeRootWindowId) {
+                        wechatListFacts = com.freedom.transactions.wechat.WechatScreenshot.ListFacts(
+                            event.eventType, event.contentChangeTypes, event.itemCount, event.fromIndex, event.toIndex)
                         val rect = node.optJSONArray("boundsInScreen")
                         if (rect != null && rect.length() == 4) {
                             wechatListBounds = android.graphics.Rect(rect.getInt(0), rect.getInt(1),
@@ -361,7 +364,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                     (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
                         event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
                         event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
-                    wechatScreenshot?.capture(captureSessionId, snapshotEventId, activeRootWindowId, received, wechatListBounds) {
+                    wechatScreenshot?.capture(captureSessionId, snapshotEventId, activeRootWindowId, received, wechatListBounds, wechatListFacts) {
                         wechatCaptureSessionId == captureSessionId
                     }
                 }

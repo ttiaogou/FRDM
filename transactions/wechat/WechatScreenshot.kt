@@ -14,6 +14,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Research only: one native screenshot in flight, no event or node retained. */
 class WechatScreenshot(private val service: AccessibilityService) {
+    /** Original event attributes, not a message count or a new-message decision. */
+    data class ListFacts(val eventType: Int, val contentChangeTypes: Int,
+                         val itemCount: Int, val fromIndex: Int, val toIndex: Int)
+
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
 
@@ -29,9 +33,12 @@ class WechatScreenshot(private val service: AccessibilityService) {
         } finally { root.recycle() }
     }
 
-    fun capture(sessionId: String, eventId: String, windowId: Int, received: Long, listBounds: Rect?, active: () -> Boolean) {
+    fun capture(sessionId: String, eventId: String, windowId: Int, received: Long, listBounds: Rect?, listFacts: ListFacts?, active: () -> Boolean) {
         val facts = JSONObject().put("captureSessionId", sessionId).put("eventId", eventId)
             .put("windowId", windowId).put("receivedElapsedRealtime", received)
+            .put("listFacts", listFacts?.let { JSONObject().put("eventType", it.eventType)
+                .put("contentChangeTypes", it.contentChangeTypes).put("itemCount", it.itemCount)
+                .put("fromIndex", it.fromIndex).put("toIndex", it.toIndex) } ?: JSONObject.NULL)
         fun report(status: String) {
             RuntimeLog.normal("微信截图", "原生采集", facts.put("status", status).toString())
         }
@@ -91,7 +98,7 @@ class WechatScreenshot(private val service: AccessibilityService) {
                                                     .put("status", "CAPTURED")
                                                 RuntimeLog.image("微信截图", "原生采集", facts.toString(), false,
                                                     encoded, encoded.size)
-                                                WechatListOcr.recognize(service, crop, region, listBounds, sessionId, eventId, active)
+                                                WechatListOcr.recognize(service, crop, region, listBounds, sessionId, eventId, listFacts, active)
                                             } else report("ENCODE_OR_WINDOW_INVALID")
                                         } finally { if (crop !== software) crop.recycle() }
                                     }
