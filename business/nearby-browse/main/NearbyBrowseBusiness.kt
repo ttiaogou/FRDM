@@ -122,10 +122,6 @@ class NearbyBrowseBusiness(
                     stopRound()
                     return false
                 }
-                if (visit.status == ProfileVisitTransaction.Status.CANCELLED) {
-                    stopRound()
-                    return false
-                }
                 val before = service.rootInActiveWindow ?: run {
                     report("SOURCE_NOT_CONFIRMED", "FAULT")
                     stopRound("ROUND_DEFERRED")
@@ -140,6 +136,10 @@ class NearbyBrowseBusiness(
                         RuntimeLog.normal("附近", "资料查阅结束",
                             "status=${visit.status}; reason=${visit.reason}; childReturnResult=true")
                         return true
+                    }
+                    if (visit.status == ProfileVisitTransaction.Status.CANCELLED) {
+                        stopRound()
+                        return false
                     }
                     child.returnFromProfile(before)
                 } finally { before.recycle() }
