@@ -52,6 +52,7 @@ class PrivateMessagesBusiness(
         var admitted = false
         var complete = false
         val repliedUsers = mutableSetOf<String>()
+        val attemptedRows = mutableSetOf<String>()
         try {
             val limit = configuration.read()?.replyUsers ?: run {
                 RuntimeLog.fault("私聊", "业务结果", "PRIVATE_CONFIGURATION_UNAVAILABLE")
@@ -98,6 +99,7 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "UNREAD_TARGET_UNAVAILABLE")
                         return@step null
                     }
+                    if (!attemptedRows.add(rowKey(name, fields.asSequence()))) continue
                     return@step processVisit(page, list, row, name, fields, repliedUsers)
                 }
                 if (list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }) false
@@ -126,6 +128,7 @@ class PrivateMessagesBusiness(
                         RuntimeLog.fault("私聊", "业务结果", "HISTORY_IDENTITY_UNCONFIRMED")
                         return@step null
                     }
+                    if (!attemptedRows.add("history:" + rowKey(name, fields.asSequence()))) continue
                     return@step processVisit(page, list, row, name, fields, repliedUsers, historical = true)
                 }
                 if (list.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
@@ -498,28 +501,28 @@ class PrivateMessagesBusiness(
                     RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
                     return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 }
-                val returnAction = try {
-                    if (before.packageName?.toString() != "com.immomo.momo")
+                val fresh = if (try {
+                    before.packageName?.toString() == "com.immomo.momo" && PageTree.read(before)?.use { privateList(it) != null } == true
+                } catch (failure: Throwable) {
+                    before.recycle()
+                    throw failure
+                }) before else {
+                    val action = try { profile.returnFromProfile(before) } finally { before.recycle() }
+                    if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED)
                         return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-                    if (PageTree.read(before)?.use { privateList(it) != null } == true) {
-                        return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to true
+                    service.rootInActiveWindow ?: run {
+                        RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
+                        return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                     }
-                    profile.returnFromProfile(before)
-                } finally { before.recycle() }
-                if (Thread.currentThread().isInterrupted || returnAction == ProfileVisitTransaction.Status.CANCELLED)
-                    return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
-                val fresh = service.rootInActiveWindow ?: run {
-                    RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
-                    return@visitWork (profileOutcome ?: MessageOutcome.RETRYABLE) to false
                 }
-                if (fresh.packageName?.toString() != "com.immomo.momo") {
+                if (fresh.packageName?.toString() != "com.immomo.momo" || Thread.currentThread().isInterrupted) {
                     fresh.recycle()
                     return@visitWork (profileOutcome ?: MessageOutcome.CANCELLED) to false
                 }
                 try {
                     val clicked = PageTree.read(fresh)?.use { tree ->
                         val entry = privateList(tree) ?: run {
-                            if (returnAction != ProfileVisitTransaction.Status.CANCELLED) RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
+                            RuntimeLog.fault("私聊", "业务结果", "SOURCE_NOT_CONFIRMED")
                             return@use false
                         }
                         if (profileOutcome != null) return@visitWork profileOutcome to true
