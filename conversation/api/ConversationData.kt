@@ -23,18 +23,6 @@ interface ConversationVisits {
 
 }
 
-/** Optional durable round progress for a caller of the existing visit data owner.
- * The caller owns the payload and completion policy. Storage only supplies CAS and atomic visit retirement. */
-interface VisitRounds : ConversationVisits {
-    fun roundCheckpoint(owner: String, platform: String): VisitRoundCheckpoint?
-
-    fun commitRound(
-        expected: VisitRoundCheckpoint?,
-        next: VisitRoundCheckpoint?,
-        completedVisit: VisitCheckpoint? = null
-    ): Boolean
-}
-
 /** Message transaction owns reply and receipt operations, not list traversal checkpoints. */
 interface ConversationReplies {
     /** Preserve observed appended facts without declaring a cross-session identity match. */
@@ -91,7 +79,7 @@ interface PrivateReplyFollowUps {
 class ConversationData internal constructor(
     private val storage: ConversationStorage,
     private val clock: () -> Long
-) : VisitRounds, ConversationReplies, PrivateReplyFollowUps {
+) : ConversationVisits, ConversationReplies, PrivateReplyFollowUps {
     private constructor(context: Context) :
         this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis)
 
@@ -145,7 +133,7 @@ class ConversationData internal constructor(
         if (bounded.histories.size > MAX_CONVERSATIONS ||
             bounded.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
-            next.visits.size > MAX_VISITS || next.rounds.size > MAX_ROUNDS ||
+            next.visits.size > MAX_VISITS ||
             next.privateReplies.size > MAX_IDENTITIES
         ) {
             fail(DataError.CAPACITY)
@@ -258,49 +246,6 @@ class ConversationData internal constructor(
             persist(s.copy(visits = s.visits.filterNot { it === old }))
             true
         }
-
-    override fun roundCheckpoint(owner: String, platform: String): VisitRoundCheckpoint? =
-        synchronized(lock) {
-            listOf(owner, platform).forEach(::requireId)
-            state(now()).rounds.singleOrNull { it.owner == owner && it.platform == platform }
-        }
-
-    /** A reply result and its round accounting are committed before the obligation disappears.
-     * A lost acknowledgement can retry the same exact write without duplicating a count.
-     * No business phase, filter or count policy is interpreted here. */
-    override fun commitRound(
-        expected: VisitRoundCheckpoint?,
-        next: VisitRoundCheckpoint?,
-        completedVisit: VisitCheckpoint?
-    ): Boolean = synchronized(lock) {
-        val scope = expected ?: next ?: return@synchronized false
-        if (next != null && (!next.sameScope(scope) || next.roundId != scope.roundId)) return@synchronized false
-        if (completedVisit != null && (expected == null || next == null ||
-                completedVisit.owner != scope.owner || completedVisit.platform != scope.platform))
-            return@synchronized false
-        val s = state(now())
-        val old = s.rounds.singleOrNull { it.sameScope(scope) }
-        val visit = completedVisit?.let { requested -> s.visits.singleOrNull { it.sameKey(requested) } }
-        if (old == next && (completedVisit == null || visit == null)) return@synchronized true
-        if (old != expected && old != next) return@synchronized false
-        val taskCompleted = if (completedVisit != null) {
-            if (visit != completedVisit) return@synchronized false
-            val contact = visit?.contactId ?: return@synchronized false
-            val tasks = s.tasks.filter {
-                it.request.scope == ConversationScope(scope.platform, contact) &&
-                    it.request.visitId == visit.taskId
-            }
-            tasks.any { it.state == TaskState.COMPLETED } && tasks.all {
-                it.state == TaskState.COMPLETED || it.safetyTerminal
-            }
-        } else true
-        if (visit != null && !taskCompleted) return@synchronized false
-        persist(s.copy(
-            rounds = s.rounds.filterNot { it.sameScope(scope) } + listOfNotNull(next),
-            visits = if (visit == null) s.visits else s.visits.filterNot { it === visit }
-        ))
-        true
-    }
 
     // Appended observations have actual row facts, but not an independently proven historical identity.
     override fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>) = synchronized(lock) {

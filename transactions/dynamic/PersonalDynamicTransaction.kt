@@ -1,7 +1,7 @@
 package com.freedom.transactions.dynamic
 
-import com.freedom.transactions.page.overlappingControls
 import com.freedom.transactions.page.NodeUnavailable
+import com.freedom.transactions.page.Entry
 import com.freedom.runtimelog.RuntimeLog
 
 
@@ -10,8 +10,6 @@ import android.graphics.Rect
 import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.safeViewport
 import com.freedom.transactions.page.valid
-import com.freedom.transactions.page.intersection
-import com.freedom.transactions.page.subtract
 import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
@@ -29,32 +27,46 @@ import kotlin.math.roundToLong
 import kotlin.random.Random
 
 
-/** Only the selected personal-feed list and its required local evidence. */
-internal class PersonalFeed(
-    val regions: List<Rect>
-) {
+/** Native content coordinates of the personal feed, without reconstructed regions. */
+internal class PersonalFeed(val regions: List<Rect>) {
     companion object {
-        fun readConfirmed(surface: ProfileSurface): PersonalFeed? {
+        fun read(surface: ProfileSurface): PersonalFeed? {
             val tree = surface.tree
-            val pager = tree.find("pagertabcontent")?.singleOrNull {
-                it.kind == "ViewPager" && it.node.isVisibleToUser && it.node.bounds.valid()
-            } ?: return null
+            val pagers = tree.find("pagertabcontent") ?: return null
             return try {
-                val listEntry = tree.walk(pager) { !it.node.kind("RecyclerView") }.singleOrNull {
-                    it.node != pager.node && it.node.kind("RecyclerView") && it.node.isVisibleToUser &&
-                        it.node.isEnabled && pager.node.bounds.intersection(it.node.bounds) != null
-                } ?: return null
-                val list = listEntry.node
-                val viewport = list.bounds.intersection(pager.node.bounds)?.intersection(tree.window) ?: return null
-                val outside = overlappingControls(tree.root, list, viewport) ?: return null
-                val visible = outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
-                val regions = tree.walk(listEntry) { it === listEntry }.drop(1).map { it.node }
-                    .filter { it.isVisibleToUser && it.isEnabled }.flatMap { row ->
-                        dynamicContentRegions(row).mapNotNull { it.intersection(row.bounds) }
-                            .flatMap { region -> visible.mapNotNull { it.intersection(region) } }
-                    }.filter { it.width() > 2 && it.height() > 2 }.distinct().toList()
+                val regions = pagers.asSequence()
+                    .filter { it.kind == "ViewPager" && it.node.isVisibleToUser }
+                    .flatMap { pager ->
+                        tree.walk(pager) { it.kind != "RecyclerView" }
+                            .filter { it.kind == "RecyclerView" && it.node.isVisibleToUser && it.node.isEnabled }
+                    }
+                    .flatMap { list ->
+                        tree.walk(list) { it === list }.drop(1)
+                            .filter { it.kind == "FrameLayout" && it.node.isVisibleToUser && it.node.isEnabled }
+                    }
+                    .flatMap { row -> contentRegions(tree, row).asSequence() }
+                    .distinct().toList()
                 PersonalFeed(regions)
             } catch (_: NodeUnavailable) { null }
+        }
+
+        private fun contentRegions(tree: PageTree, row: Entry): List<Rect> {
+            // The native card's content section follows its header, independently of its action bar.
+            val card = tree.walk(row) { it.kind == "FrameLayout" }
+                .firstOrNull { it.kind == "ViewGroup" } ?: return emptyList()
+            val sections = tree.walk(card) { it === card }.drop(1).take(2).toList()
+            if (sections.firstOrNull()?.kind != "ViewGroup") return emptyList()
+            val body = sections.getOrNull(1)?.takeIf { it.kind == "ViewGroup" } ?: return emptyList()
+            val content = tree.walk(body).drop(1).toList()
+            return content.filter { entry ->
+                val node = entry.node
+                node.isVisibleToUser && node.isEnabled && node.isClickable &&
+                    !node.isEditable && !node.isPassword && node.bounds.valid() &&
+                    ((entry.childOf(body) && (entry.kind == "View" || entry.kind == "TextView")) ||
+                        ((entry.kind == "FrameLayout" || entry.kind == "ViewGroup") &&
+                            content.any { it.childOf(entry) &&
+                                (it.kind == "ImageView" || it.kind == "TextureView" || it.kind == "SurfaceView") }))
+            }.map { it.node.bounds }
         }
     }
 }
@@ -209,7 +221,7 @@ internal class PersonalDynamicTransaction(
                 RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_READING_COMPLETED")
                 done(ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED))
             }
-            val list = if (preferSwipe) null else PageTree.read(page)?.let(::ProfileSurface)?.use { PersonalFeed.readConfirmed(it) }
+            val list = if (preferSwipe) null else PageTree.read(page)?.let(::ProfileSurface)?.use { PersonalFeed.read(it) }
             if (list != null && list.regions.isNotEmpty()) {
                 RuntimeLog.normal("个人动态", "详情目标", "可用内容区域已识别")
                 time.pause(clock())

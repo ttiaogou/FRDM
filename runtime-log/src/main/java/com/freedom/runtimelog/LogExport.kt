@@ -74,8 +74,6 @@ internal object LogExport {
             ExportResult(true, true)
         } catch (failure: Exception) {
             ExportResult(true, false, failure.toString())
-        } finally {
-            storage.invalidateSnapshotInventory()
         }
     }
 }

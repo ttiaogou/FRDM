@@ -137,7 +137,8 @@ class FreedomAccessibilityService : AccessibilityService() {
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
             createMessage = { target ->
                 createMessageTransaction(this, gestures, input, ai, data, ocr, target)
-            }, currentChange = ::currentChange, awaitChange = ::awaitChange)
+            }, currentChange = ::currentChange,
+            awaitChange = { after, timeout -> awaitChange(after, timeout, true) })
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
             createProfile = {
                 createProfileVisitTransaction(this, gestures,

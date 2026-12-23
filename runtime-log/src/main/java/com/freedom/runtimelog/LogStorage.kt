@@ -7,14 +7,6 @@ import org.json.JSONObject
 internal class LogStorage(internal val directory: File) {
     private val capacity = 100_000_000L
     private val log = File(directory, "runtime.jsonl")
-    private var snapshotFiles: java.util.ArrayDeque<Pair<File, Long>>? = null
-    private var snapshotBytes = 0L
-
-    // All snapshot file mutations and export run on the serial writer.
-    internal fun invalidateSnapshotInventory() {
-        snapshotFiles = null
-        snapshotBytes = 0L
-    }
 
     fun append(record: LogRecord) {
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
@@ -24,21 +16,40 @@ internal class LogStorage(internal val directory: File) {
         trim()
     }
 
+    fun appendImage(record: LogRecord, bytes: ByteArray, length: Int) {
+        appendImage(record) { output ->
+            require(length in 1..bytes.size)
+            output.write(bytes, 0, length)
+        }
+    }
+
+    fun appendImage(record: LogRecord, write: (java.io.OutputStream) -> Unit) {
+        val images = File(directory, "ocr")
+        var file: File? = null
+        try {
+            if (!images.isDirectory && !images.mkdirs() && !images.isDirectory) {
+                throw IOException("Cannot create OCR attachment directory")
+            }
+            file = File.createTempFile("ocr-", ".png", images)
+            file.outputStream().use(write)
+        } catch (failure: Exception) {
+            file?.delete()
+            append(record.copy(attachmentError = failure.javaClass.simpleName))
+            return
+        }
+        val saved = requireNotNull(file)
+        // Once the record is appended, the rolling cleanup owns its attachment.
+        append(record.copy(attachment = saved.relativeTo(directory).invariantSeparatorsPath))
+    }
+
     fun appendSnapshot(snapshot: NodeSnapshot) {
         val folder = File(directory, "snapshots")
         if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) {
             throw IOException("Cannot create snapshot directory")
         }
-        val files = snapshotFiles ?: java.util.ArrayDeque<Pair<File, Long>>().also { inventory ->
-            val existing = folder.listFiles() ?: throw IOException("Cannot list snapshots")
-            existing.filter { it.isFile }.sortedBy { it.lastModified() }.forEach {
-                inventory.addLast(it to it.length())
-            }
-            snapshotBytes = inventory.sumOf { it.second }
-            snapshotFiles = inventory
-        }
         val started = android.os.SystemClock.elapsedRealtime()
         val file = File.createTempFile("snapshot-", ".json", folder)
+        val record: LogRecord
         try {
             val data = snapshot.json()
             data.put("queueMs", started - snapshot.finished)
@@ -49,39 +60,69 @@ internal class LogStorage(internal val directory: File) {
             val metrics = JSONObject().put("timestamp", snapshot.timestamp)
                 .put("file", file.name).put("bytes", file.length())
                 .put("serializeMs", serialized - started).put("writeMs", written - serialized)
-            append(LogRecord(snapshot.timestamp, "node-snapshot", "saved", metrics.toString(), false))
-            val bytes = file.length()
-            files.addLast(file to bytes)
-            snapshotBytes += bytes
-            while (snapshotBytes > capacity) {
-                val (old, size) = files.first
-                if (!old.delete()) throw IOException("Cannot rotate snapshot")
-                files.removeFirst()
-                snapshotBytes -= size
-            }
+            record = LogRecord(snapshot.timestamp, "node-snapshot", "saved", metrics.toString(), false,
+                attachment = file.relativeTo(directory).invariantSeparatorsPath)
         } catch (failure: Exception) {
             file.delete()
-            invalidateSnapshotInventory()
             throw failure
         }
+        append(record)
     }
 
     fun trim() {
-        var used = log.length()
+        var used = directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         if (used <= capacity) return
         val lines = if (log.isFile) log.readLines(Charsets.UTF_8) else emptyList()
+        val attachments = listOf("ocr", "snapshots").flatMap { folder ->
+            File(directory, folder).listFiles()?.filter { it.isFile }.orEmpty()
+        }.associateBy { it.relativeTo(directory).invariantSeparatorsPath }
+        val references = lines.map { line ->
+            runCatching {
+                val record = JSONObject(line)
+                val attachment = record.optString("attachment")
+                if (attachment.isNotEmpty() && !record.isNull("attachment")) attachment
+                else if (record.optString("source") == "node-snapshot" &&
+                    record.optString("action") == "saved") {
+                    val name = JSONObject(record.optString("result")).optString("file")
+                    if (name.isNotEmpty() && File(name).name == name &&
+                        name.startsWith("snapshot-") && name.endsWith(".json")) "snapshots/$name"
+                    else ""
+                } else ""
+            }.getOrDefault("")
+        }
+        val counts = references.groupingBy { it }.eachCount().toMutableMap()
+        for ((name, file) in attachments) {
+            if (name !in counts) {
+                val size = file.length()
+                if (!file.delete()) throw IOException("Cannot remove orphan attachment")
+                used -= size
+            }
+        }
         val oldest = lines.indices.sortedWith(compareBy<Int> {
             runCatching { JSONObject(lines[it]).getLong("timestamp") }.getOrDefault(Long.MIN_VALUE)
         }.thenBy { it })
         val removed = HashSet<Int>()
+        val expired = ArrayList<File>()
         for (index in oldest) {
             if (used <= capacity) break
-            val line = lines[index]
             removed.add(index)
-            used -= line.toByteArray(Charsets.UTF_8).size + 1L
+            used -= lines[index].toByteArray(Charsets.UTF_8).size + 1L
+            val name = references[index]
+            val remaining = counts.getValue(name) - 1
+            counts[name] = remaining
+            if (remaining == 0) attachments[name]?.let {
+                expired.add(it)
+                used -= it.length()
+            }
         }
+        // Remove references before deleting their files, never the reverse.
         if (removed.isNotEmpty()) replaceLines(lines.filterIndexed { index, _ -> index !in removed })
-        if (log.length() > capacity) throw IOException("Runtime log capacity could not be enforced")
+        for (file in expired) {
+            if (file.exists() && !file.delete()) throw IOException("Cannot remove expired attachment")
+        }
+        if (directory.walkTopDown().filter { it.isFile }.sumOf { it.length() } > capacity) {
+            throw IOException("Runtime log capacity could not be enforced")
+        }
     }
 
     internal fun replaceLines(lines: List<String>) {

@@ -14,6 +14,7 @@ interface AiConfiguration {
     fun settings(): AiSettings
     fun saveModel(model: ModelSettings, keyChange: KeyChange = KeyChange.Keep): AiSettings
     fun savePersonalization(value: Personalization): AiSettings
+    fun saveFallbackReply(value: String): AiSettings
 }
 
 /** Independent AI boundary. Configuration calls and generation run on the caller's worker. */
@@ -55,7 +56,7 @@ class AiModelSystem internal constructor(
                                 }.trim()
                     }
                     StoredSettings(
-                        next, key, previous.personalization
+                        next, key, previous.personalization, previous.fallbackReply
                     )
                 }.publicSettings()
         }
@@ -65,9 +66,16 @@ class AiModelSystem internal constructor(
             repository
                 .update { previous ->
                     StoredSettings(
-                        previous.model, previous.key, value
+                        previous.model, previous.key, value, previous.fallbackReply
                     )
                 }.publicSettings()
+        }
+
+    override fun saveFallbackReply(value: String): AiSettings =
+        synchronized(lock) {
+            repository.update { previous ->
+                StoredSettings(previous.model, previous.key, previous.personalization, value)
+            }.publicSettings()
         }
 
     private fun ready(value: StoredSettings) =
@@ -118,10 +126,8 @@ class AiModelSystem internal constructor(
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
 
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext, safeTargets)
-        for (attempt in 1..3) {
+        for (attempt in 1..2) {
             if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt - 1)
-            // Retain the proven strict-to-simple protocol; the third submission uses
-            // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
             val payload = payloadFor(mode)
             val response = try {
@@ -152,15 +158,15 @@ class AiModelSystem internal constructor(
                     }
                 }
             }
-            if (attempt == 3) {
+            if (attempt == 2) {
                 if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
-                // Local text policy, not another provider or a successful remote response.
-                return AiResult.Decision(
-                    "？？？",
-                    attempt, localFallback = true
-                )
+                val fallback = snapshot.fallbackReply.lines()
+                    .map(String::trim).filter(String::isNotEmpty).randomOrNull()
+                    ?: return AiResult.NoReply(attempt)
+                if (AiProtocol.blockedDraft(fallback))
+                    return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
+                return AiResult.Decision(fallback, attempt, localFallback = true)
             }
-            // Reuse the existing retry interval for both retry opportunities.
             try {
                 delay(2500L)
             } catch (_: InterruptedException) {

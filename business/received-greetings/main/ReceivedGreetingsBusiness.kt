@@ -3,8 +3,7 @@ package com.freedom.business.receivedgreetings
 import com.freedom.runtimelog.RuntimeLog
 
 
-import com.freedom.conversation.api.VisitRounds
-import com.freedom.conversation.api.VisitRoundCheckpoint
+import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.Unread
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.core.accessibility.api.ScreenRect
@@ -27,33 +26,19 @@ import com.freedom.transactions.message.MessageOutcome
 import com.freedom.transactions.page.messageInboxWorkspace
 import java.util.UUID
 
-/** Sole process construction entry. Configuration is read only when a new root starts. */
-/** Preserve the durable closing payload values exactly. */
-internal enum class GreetingRoundOutcome { COMPLETE, DEFERRED }
-
-/** The encrypted checkpoint is the only durable round authority. The in-memory attempt set
- * is deliberately per admission: failed work becomes eligible again only on a later traversal. */
-internal class GreetingRound private constructor(
-    checkpoint: VisitRoundCheckpoint,
-    settings: GreetingSettings,
-    private var completed: Map<String, String>,
-    closing: GreetingRoundOutcome?
-) {
-    var checkpoint = checkpoint
-        private set
-    var settings = settings
-        private set
-    var closing = closing
-        private set
+/** Local traversal facts for one business execution. */
+internal class GreetingRound(val settings: GreetingSettings) {
+    private val repliedUsers = mutableSetOf<String>()
     private val attempted = HashSet<String>()
     private val attemptedVisits = HashSet<String>()
     var deferred = false
         private set
 
-    val count get() = completed.values.toSet().size
+    val count get() = repliedUsers.size
     val reachedLimit get() = settings.roundLimit > 0 && count >= settings.roundLimit
-    val capacityReached get() = attempted.size >= 4096 || completed.size >= 4096
+    val capacityReached get() = attempted.size >= 4096
     fun defer() { deferred = true }
+    fun replied(contact: String) { repliedUsers.add(contact) }
 
     fun attempted(row: GreetingRow, visit: VisitCheckpoint) {
         attempted += row.rowKey
@@ -94,54 +79,6 @@ internal class GreetingRound private constructor(
         return null
     }
 
-    fun completedCheckpoint(taskId: String, contact: String): VisitRoundCheckpoint {
-        val next = completed + (taskId to contact)
-        return checkpoint.copy(payload = encode(settings, next, closing))
-    }
-
-    fun closingCheckpoint(outcome: GreetingRoundOutcome) =
-        checkpoint.copy(payload = encode(settings, completed, outcome))
-
-    fun adopt(next: VisitRoundCheckpoint) { restore(next, this) }
-
-    companion object {
-        private fun encode(settings: GreetingSettings, completed: Map<String, String>, closing: GreetingRoundOutcome?): String =
-            buildString {
-                append(GreetingSetting.entries.joinToString(",") { settings[it].toString() })
-                append('\n')
-                append(closing?.name ?: "-")
-                completed.toSortedMap().forEach { (task, contact) ->
-                    append('\n').append(task).append(',').append(contact)
-                }
-            }
-
-        fun start(owner: String, platform: String, settings: GreetingSettings): GreetingRound =
-            restore(VisitRoundCheckpoint(owner, platform, UUID.randomUUID().toString(), encode(settings, emptyMap(), null)))
-
-        fun restore(checkpoint: VisitRoundCheckpoint): GreetingRound = restore(checkpoint, null)
-
-        private fun restore(checkpoint: VisitRoundCheckpoint, current: GreetingRound?): GreetingRound {
-            val lines = checkpoint.payload.split('\n')
-            require(lines.size in 2..4098)
-            val values = lines.first().split(',').map(String::toInt)
-            require(values.size == GreetingSetting.entries.size)
-            val settings = GreetingSettings(values[0], values[1], values[2], values[3], values[4])
-            val closing = lines[1].takeUnless { it == "-" }?.let(GreetingRoundOutcome::valueOf)
-            val completed = linkedMapOf<String, String>()
-            for (line in lines.drop(2)) {
-                val parts = line.split(',')
-                require(parts.size == 2 && parts[0].matches(Regex("[A-Za-z0-9_-]{1,256}")) &&
-                    parts[1].matches(Regex("[A-Za-z0-9_-]{4,32}")))
-                require(completed.put(parts[0], parts[1]) == null)
-            }
-            return current?.apply {
-                this.checkpoint = checkpoint
-                this.settings = settings
-                this.completed = completed
-                this.closing = closing
-            } ?: GreetingRound(checkpoint, settings, completed, closing)
-        }
-    }
 }
 
 /** Owns traversal, local round progress and the direct conversation result.
@@ -149,7 +86,7 @@ internal class GreetingRound private constructor(
 class ReceivedGreetingsBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
-    private val visits: VisitRounds,
+    private val visits: ConversationVisits,
     private val configuration: () -> GreetingSettings?,
     private val createProfile: (String?) -> ProfileVisitTransaction,
     private val createConversation: (ConversationEntry) -> ConversationTransaction,
@@ -158,43 +95,22 @@ class ReceivedGreetingsBusiness(
     private val awaitChange: (Long, Long?) -> Boolean,
 ) {
     private val id = "received-greetings"
-    private var round: GreetingRound? = null
 
     private fun report(reason: String, nature: String = "NORMAL") {
         if (nature == "FAULT") RuntimeLog.fault("招呼", "业务结果", reason)
         else RuntimeLog.normal("招呼", "业务结果", reason)
     }
 
-    private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
-        if (round != null) report(reason, nature)
-        round = null
-    }
-
-    private fun begin(): Boolean {
-        val work = runCatching {
-            val saved = visits.roundCheckpoint(id, "com.immomo.momo")
-            if (saved != null) GreetingRound.restore(saved)
-            else {
-                val settings = configuration() ?: return false
-                val initial = GreetingRound.start(id, "com.immomo.momo", settings)
-                if (!visits.commitRound(null, initial.checkpoint)) return false
-                initial
-            }
-        }.getOrNull() ?: return false
-        round = work
-        report("ROUND_STARTED")
-        return true
-    }
-
     /** The greeting business owns inbox evidence and decides when its round has returned. */
     @Suppress("DEPRECATION")
     private fun returnToInbox(): AccessibilityNodeInfo? {
+        var departed = false
         fun readSide(): Pair<AccessibilityNodeInfo, android.graphics.Rect?>? {
             val page = service.rootInActiveWindow ?: return null
             var delivered = false
             try {
                 if (page.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
-                    stopRound("ROUND_DEFERRED")
+                    departed = true
                     return null
                 }
                 var excluded = false
@@ -213,7 +129,7 @@ class ReceivedGreetingsBusiness(
                     return page to null
                 }
                 if (selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true)
-                    stopRound("ROUND_DEFERRED")
+                    departed = true
                 return null
             } catch (_: RuntimeException) {
                 return null
@@ -231,17 +147,14 @@ class ReceivedGreetingsBusiness(
             source.recycle()
         }
         if (status != GestureStatus.COMPLETED) {
-            stopRound("ROUND_DEFERRED")
+            report("ROUND_DEFERRED")
             return null
         }
         var after = boundary
         while (!Thread.currentThread().isInterrupted) {
             val observed = currentChange()
             val side = readSide()
-            if (round == null) {
-                side?.first?.recycle()
-                return null
-            }
+            if (departed) return null
             if (side != null) {
                 if (side.second == null) return side.first
                 side.first.recycle()
@@ -252,33 +165,16 @@ class ReceivedGreetingsBusiness(
             }
             if (!awaitChange(after, null)) break
         }
-        stopRound("ROUND_DEFERRED")
+        report("ROUND_DEFERRED")
         return null
     }
 
     private fun finish(work: GreetingRound) {
-        run {
-            if (work.closing == null) {
-                val outstanding = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull() ?: return
-                val outcome = if (work.deferred || outstanding.isNotEmpty())
-                    GreetingRoundOutcome.DEFERRED else GreetingRoundOutcome.COMPLETE
-                val checkpoint = work.closingCheckpoint(outcome)
-                if (!runCatching { visits.commitRound(work.checkpoint, checkpoint) }.getOrDefault(false)) return
-                work.adopt(checkpoint)
-            }
-        }
-        val arrived = returnToInbox()
+        val arrived = returnToInbox() ?: return
         try {
-            if (arrived != null) {
-                val closingRound = checkNotNull(round)
-                val outcome = checkNotNull(closingRound.closing)
-                if (runCatching { visits.commitRound(closingRound.checkpoint, null) }.getOrDefault(false)) {
-                    report("ROUND_" + outcome.name)
-                    round = null
-                                        }
-            }
-        } finally { arrived?.recycle() }
-        return
+            report(if (work.reachedLimit || !work.deferred) "ROUND_COMPLETE; repliedUsers=${work.count}"
+                else "ROUND_DEFERRED; repliedUsers=${work.count}")
+        } finally { arrived.recycle() }
     }
 
     private fun submitScroll(page: AccessibilityNodeInfo, list: GreetingList): Boolean {
@@ -292,51 +188,30 @@ class ReceivedGreetingsBusiness(
         return gesture.submitDirect(service, page, request) == GestureStatus.COMPLETED
     }
 
-    /** Positive departure, not absence of an entry or a child-page fingerprint. */
-    private fun departureConfirmed(page: AccessibilityNodeInfo): Boolean {
-        val inbox = messageInboxWorkspace(page, requireRows = false) { _, _ -> true } == true
-        if (inbox) return round?.closing == null
-        return selectedMainTab(page)?.let { it != "maintab_layout_chat" } == true
-    }
-
-
     @Suppress("DEPRECATION")
     fun execute() {
+        val settings = configuration() ?: return
+        val work = GreetingRound(settings)
+        var admitted = false
         while (!Thread.currentThread().isInterrupted) {
-            var page: AccessibilityNodeInfo? = null
+            val root = service.rootInActiveWindow ?: return
             try {
-                val root = service.rootInActiveWindow ?: return
-                page = root
-                if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
-                    if (round != null) stopRound("ROUND_DEFERRED")
+                if (root.packageName?.toString() != "com.immomo.momo") return
+                val list = GreetingList.read(root) ?: return
+                if (!admitted) {
+                    admitted = true
+                    report("ROUND_STARTED")
+                }
+                if (work.reachedLimit) {
+                    finish(work)
                     return
                 }
-                val work = round
-                val progressed = if (work?.closing != null) {
-                    finish(work)
-                    false
-                } else {
-                    val list = GreetingList.read(root) ?: run {
-                        if (work != null && departureConfirmed(root)) stopRound("ROUND_DEFERRED")
-                        return
-                    }
-                    if (work == null && !begin()) return
-                    if (work?.reachedLimit == true) {
-                        finish(work)
-                        false
-                    } else drive(root, list)
-                }
-                if (round == null) return
-                if (progressed) continue
-                return
-            } finally {
-                page?.recycle()
-            }
+                if (!drive(root, list, work)) return
+            } finally { root.recycle() }
         }
     }
 
-    private fun drive(page: AccessibilityNodeInfo, list: GreetingList): Boolean {
-        val work = checkNotNull(round)
+    private fun drive(page: AccessibilityNodeInfo, list: GreetingList, work: GreetingRound): Boolean {
         if (list.loading) return false
         if (work.capacityReached) {
             work.defer()
@@ -430,6 +305,7 @@ class ReceivedGreetingsBusiness(
                 var sent = false
                 while (receipt.outcome == MessageOutcome.SENT) {
                     sent = true
+                    work.replied(captured)
                     if (receipt.appended.none {
                             it.direction == com.freedom.conversation.api.Direction.INCOMING && !it.nonReplyMedia
                         }) break
@@ -447,32 +323,13 @@ class ReceivedGreetingsBusiness(
             val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY)
             if (successful) {
                 val contact = contact ?: return@run false
-                val saved = runCatching {
-                    visits.pendingVisits(id, "com.immomo.momo").singleOrNull { it.taskId == visit.taskId }
-                }
-                if (saved.isFailure) return@run false
-                val actual = saved.getOrNull()
-                if (outcome == MessageOutcome.NO_REPLY) {
-                    // A normal visit without sending owns no reply task or count.
-                    // Keep the original completed-send CAS gate unchanged.
-                    if (actual != null && (actual.contactId != contact ||
-                            !runCatching { visits.clearVisit(actual) }.getOrDefault(false))) return@run false
-                    RuntimeLog.normal("招呼", "访问结果提交", "NO_REPLY; 无回复计数")
-                } else if (actual == null) {
-                    // A commit may have succeeded on disk even when its acknowledgement was lost.
-                    val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()
-                        ?: return@run false
-                    if (persisted.roundId != work.checkpoint.roundId) return@run false
-                    work.adopt(persisted)
-                    RuntimeLog.normal("招呼", "访问结果恢复", "outcome=$outcome")
-                } else {
-                    if (actual.contactId != contact) return@run false
-                    val next = work.completedCheckpoint(visit.taskId, contact)
-                    if (!runCatching { visits.commitRound(work.checkpoint, next, actual) }.getOrDefault(false))
-                        return@run false
-                    work.adopt(next)
-                    RuntimeLog.normal("招呼", "访问结果提交", "outcome=$outcome")
-                }
+                val cleared = runCatching {
+                    val actual = visits.pendingVisits(id, "com.immomo.momo").filter { it.taskId == visit.taskId }
+                    actual.isEmpty() || (actual.size == 1 && actual.single().contactId == contact &&
+                        visits.clearVisit(actual.single()))
+                }.getOrDefault(false)
+                if (!cleared) return@run false
+                RuntimeLog.normal("招呼", "访问结果提交", "outcome=$outcome; repliedUsers=${work.count}")
             } else if (existing != null && outcome != MessageOutcome.CANCELLED &&
                 !Thread.currentThread().isInterrupted) {
                 val cleared = runCatching {
@@ -488,12 +345,12 @@ class ReceivedGreetingsBusiness(
         if (!recorded) {
             work.defer()
             report("GREETINGS_VISIT_RECORD_UNCONFIRMED", "FAULT")
-            stopRound("ROUND_DEFERRED")
+            report("ROUND_DEFERRED")
             return false
         }
         if (!returned) {
             RuntimeLog.normal("招呼", "访问结束", "outcome=$outcome; childReturnResult=false")
-            stopRound("ROUND_DEFERRED")
+            report("ROUND_DEFERRED")
             return false
         }
         work.attempted(row, visit)

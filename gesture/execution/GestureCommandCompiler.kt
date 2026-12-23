@@ -424,7 +424,7 @@ internal class GestureCommandCompiler(
             displayBounds = targetRegion,
             random = random
         ) ?: return null
-        val commands = GestureGeometryPolicy.createTapCommands(point, targetRegion, random) ?: return null
+        val commands = GestureGeometryPolicy.createTapCommands(point, targetRegion) ?: return null
         val validationRegion = GestureGeometryPolicy.tapValidationRegion(targetRegion) ?: return null
         return CompiledTap(commands, validationRegion)
     }

@@ -128,11 +128,19 @@ internal class GestureEngine(
             finish(entry, GestureStatus.NOT_DISPATCHED, "invalid_request_or_policy")
             return
         }
-        val compiled = compiler.compile(validated.request, decision) as? GestureCommandCompilationResult.Compiled
-        val command = compiled?.command
-        if (command == null || validator.validateAndApprove(command) !is GestureCommandValidationResult.Approved) {
-            finish(entry, GestureStatus.NOT_DISPATCHED, "invalid_geometry")
-            return
+        val command = when (val compiled = compiler.compile(validated.request, decision)) {
+            is GestureCommandCompilationResult.Compiled -> compiled.command
+            is GestureCommandCompilationResult.Rejected -> {
+                finish(entry, GestureStatus.NOT_DISPATCHED, compiled.reason)
+                return
+            }
+        }
+        when (val validation = validator.validateAndApprove(command)) {
+            is GestureCommandValidationResult.Approved -> Unit
+            is GestureCommandValidationResult.Rejected -> {
+                finish(entry, GestureStatus.NOT_DISPATCHED, validation.reason)
+                return
+            }
         }
         entry.command = command
         if (!current(entry)) {

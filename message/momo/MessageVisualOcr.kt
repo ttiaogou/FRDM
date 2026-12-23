@@ -25,7 +25,8 @@ internal object MessageVisualOcr {
         image: Bitmap?,
         sourceBounds: Rect,
         ocr: OcrRecognition,
-        precedingTextBefore: Int?
+        precedingTextBefore: Int?,
+        cropFailure: (OcrFailure, Rect, Rect?) -> Unit
     ): MessageObservation {
         if (image == null) return MessageObservation(
             native.id, native.status, native.listBounds,
@@ -48,7 +49,13 @@ internal object MessageVisualOcr {
                     continue
                 }
                 val box = pixelRegion(sourceBounds, image.width, image.height, area)
-                if (box == null || (box.right.toLong() - box.left) * (box.bottom.toLong() - box.top) > ContentSeparation.MAX_PIXELS) {
+                if (box == null) {
+                    cropFailure(OcrFailure.INVALID_CROP_REGION, area, null)
+                    completed += update(row, ContentSeparation.failed(OcrFailure.INVALID_CROP_REGION));
+                    continue
+                }
+                if ((box.right.toLong() - box.left) * (box.bottom.toLong() - box.top) > ContentSeparation.MAX_PIXELS) {
+                    cropFailure(OcrFailure.BUDGET, area, box)
                     completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
                     continue
                 }
@@ -57,6 +64,7 @@ internal object MessageVisualOcr {
                 } catch (
                     _: RuntimeException
                 ) {
+                    cropFailure(OcrFailure.INVALID_RESULT, area, box)
                     completed += update(row, ContentSeparation.failed(OcrFailure.INVALID_RESULT));
                     continue
                 }
