@@ -229,18 +229,58 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (changed || windowChanged) onRunFactsChanged?.invoke()
         if (wechatEventCaptureEnabled && activePackage == WECHAT_OBSERVATION_PACKAGE &&
             eventPackage == WECHAT_OBSERVATION_PACKAGE) {
-            RuntimeLog.nativeEvent(org.json.JSONObject()
+            val facts = nativeRecordFacts(event)
                 .put("eventType", event.eventType)
                 .put("eventTime", event.eventTime)
                 .put("receivedElapsedRealtime", received)
                 .put("packageName", eventPackage)
                 .put("eventWindowId", event.windowId)
                 .put("activePackage", activePackage)
-                .toString())
+                .put("action", event.action)
+                .put("movementGranularity", event.movementGranularity)
+                .put("contentChangeTypes", event.contentChangeTypes)
+                .put("recordCount", event.recordCount)
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                facts.put("windowChanges", event.windowChanges)
+            }
+            val records = org.json.JSONArray()
+            for (index in 0 until event.recordCount) {
+                records.put(nativeRecordFacts(event.getRecord(index)))
+            }
+            facts.put("records", records)
+            RuntimeLog.nativeEvent(facts.toString())
         }
         if (activePackage != null && (belongsToTarget || activePackage == WECHAT_OBSERVATION_PACKAGE)) {
             RuntimeLog.snapshot(this, activePackage, event, received)
         }
+    }
+
+    // Copy only public scalar facts while the framework-owned record is valid.
+    // Text and parcelable payloads are not read before the protected-content and
+    // authorized-session boundaries are established in the research capture.
+    private fun nativeRecordFacts(record: android.view.accessibility.AccessibilityRecord): org.json.JSONObject {
+        val facts = org.json.JSONObject()
+            .put("className", record.className?.toString() ?: org.json.JSONObject.NULL)
+            .put("checked", record.isChecked)
+            .put("enabled", record.isEnabled)
+            .put("password", record.isPassword)
+            .put("fullScreen", record.isFullScreen)
+            .put("scrollable", record.isScrollable)
+            .put("itemCount", record.itemCount)
+            .put("currentItemIndex", record.currentItemIndex)
+            .put("fromIndex", record.fromIndex)
+            .put("toIndex", record.toIndex)
+            .put("scrollX", record.scrollX)
+            .put("scrollY", record.scrollY)
+            .put("maxScrollX", record.maxScrollX)
+            .put("maxScrollY", record.maxScrollY)
+            .put("addedCount", record.addedCount)
+            .put("removedCount", record.removedCount)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            facts.put("scrollDeltaX", record.scrollDeltaX)
+            facts.put("scrollDeltaY", record.scrollDeltaY)
+        }
+        return facts
     }
 
     override fun onInterrupt() {
