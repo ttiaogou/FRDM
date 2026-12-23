@@ -237,12 +237,20 @@ internal class ProfileTransaction(
 
     override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
         if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
-        fun readLabel(root: AccessibilityNodeInfo): String? =
-            PageTree.read(root)?.let(::ProfileSurface)?.use { surface ->
-                val labels = surface.tabTitles?.map { it.label() }.orEmpty()
-                labels.firstOrNull { it.startsWith("动态") }
+        fun readLabel(root: AccessibilityNodeInfo): String? {
+            val titles = root.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
+            try {
+                val labels = titles.filter { node ->
+                    node.packageName?.toString() == MOMO && node.windowId == root.windowId &&
+                        node.kind("TextView") && node.isVisibleToUser && node.bounds.valid() && !node.protectedText()
+                }.map { node ->
+                    node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        ?: node.contentDescription?.toString()?.trim().orEmpty()
+                }
+                return labels.firstOrNull { it.startsWith("动态") }
                     ?: if (labels.any { it in setOf("关于他", "关于她", "关于TA") }) "" else null
-            }
+            } finally { titles.forEach { if (it !== root) it.recycle() } }
+        }
         var (page, label) = readControl({ reason ->
             return@withRoots ProfileVisitTransaction.VisitResult(
                 if (reason == "CONTROL_UNAVAILABLE") ProfileVisitTransaction.Status.FAILED
