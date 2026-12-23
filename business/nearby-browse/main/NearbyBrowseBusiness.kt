@@ -117,37 +117,26 @@ class NearbyBrowseBusiness(
                     stopRound()
                     return false
                 }
-                val visit = try {
-                    child.browsePersonalDynamics(10)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    stopRound()
-                    return false
-                } catch (_: RuntimeException) {
-                    report("PROFILE_EXECUTION_UNCONFIRMED", "FAULT")
-                    ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.FAILED, "PROFILE_EXECUTION_UNCONFIRMED")
-                }
+                val visit = child.browsePersonalDynamics(10)
                 if (Thread.currentThread().isInterrupted) {
                     stopRound()
                     return false
                 }
-                fun sourceConfirmed(): Boolean {
-                    val current = service.rootInActiveWindow ?: return false
-                    return try { NearbyPage.selectedCategory(current) == "附近" }
-                    finally { current.recycle() }
+                if (visit.status == ProfileVisitTransaction.Status.CANCELLED) {
+                    stopRound()
+                    return false
                 }
-                val returned = if (sourceConfirmed()) true else {
-                    if (visit.status == ProfileVisitTransaction.Status.CANCELLED) {
-                        stopRound()
-                        return false
-                    }
-                    val action = child.returnFromProfile()
-                    val confirmed = !Thread.currentThread().isInterrupted && sourceConfirmed()
-                    if (!confirmed && action == ProfileVisitTransaction.Status.CANCELLED) {
-                        stopRound()
-                        return false
-                    }
-                    confirmed
+                val action = child.returnFromProfile()
+                if (Thread.currentThread().isInterrupted) {
+                    stopRound()
+                    return false
+                }
+                val current = service.rootInActiveWindow
+                val returned = try { current != null && NearbyPage.selectedCategory(current) == "附近" }
+                    finally { current?.recycle() }
+                if (!returned && action == ProfileVisitTransaction.Status.CANCELLED) {
+                    stopRound()
+                    return false
                 }
                 if (Thread.currentThread().isInterrupted) {
                     stopRound()
