@@ -61,7 +61,7 @@ internal class OcrEngineHolder(
             recScoreThresh = if (options.scoreThreshold >= 0f) options.scoreThreshold else 0f,
             recBatchSize = extras.getInt(PaddleOcrOptionExtraKeys.REC_BATCH_SIZE, 1).coerceAtLeast(1),
         )
-        val key = EngineKey.from(files.modelId, files.version, options.cpuThreadNum.coerceAtLeast(1), requestConfig)
+        val key = EngineKey.from(files.modelId, files.version, 1, requestConfig)
         synchronized(lock) {
             if (releaseFailed) throw OcrNativeCleanupFailure("ENGINE_STATE", IllegalStateException("Engine health is unknown after failed native release"))
             cachedEngine?.let {
