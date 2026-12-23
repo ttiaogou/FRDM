@@ -134,7 +134,7 @@ interface ProfileVisitTransaction {
     fun captureIdentity(): Result
     fun browsePersonalDynamics(threshold: Int?): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
-    fun returnFromProfile(): Status
+    fun returnFromProfile(page: AccessibilityNodeInfo): Status
 }
 
 fun createProfileVisitTransaction(
@@ -279,29 +279,23 @@ internal class ProfileTransaction(
         finally { roots.forEach { it.recycle() }; roots.clear() }
     }
 
-    override fun returnFromProfile(): ProfileVisitTransaction.Status = withRoots {
-        if (interrupted()) return@withRoots ProfileVisitTransaction.Status.CANCELLED
-        val page = service.rootInActiveWindow.owned()
-        if (interrupted()) return@withRoots ProfileVisitTransaction.Status.CANCELLED
-        if (page == null) {
-            report("PROFILE_RETURN_ROOT_UNAVAILABLE", "FAULT")
-            return@withRoots ProfileVisitTransaction.Status.UNKNOWN
-        }
+    override fun returnFromProfile(page: AccessibilityNodeInfo): ProfileVisitTransaction.Status {
+        if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
         if (page.packageName?.toString() != MOMO) {
             report("PAGE_DEPARTED", "NORMAL")
-            return@withRoots ProfileVisitTransaction.Status.CANCELLED
+            return ProfileVisitTransaction.Status.CANCELLED
         }
         val backTarget = profileBackControl(page)
-        if (interrupted()) return@withRoots ProfileVisitTransaction.Status.CANCELLED
+        if (interrupted()) return ProfileVisitTransaction.Status.CANCELLED
         if (backTarget == null) {
             RuntimeLog.fault("资料", "事务结果", "PROFILE_RETURN_CONTROL_UNAVAILABLE")
-            return@withRoots ProfileVisitTransaction.Status.FAILED
+            return ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "返回目标", "返回控件已识别")
         if (gestureTool.tap(service, page, backTarget, description = "资料返回") != GestureStatus.COMPLETED) {
-            return@withRoots ProfileVisitTransaction.Status.FAILED
+            return ProfileVisitTransaction.Status.FAILED
         }
         RuntimeLog.normal("资料", "事务结果", "PROFILE_RETURN_ACTION_COMPLETED")
-        ProfileVisitTransaction.Status.COMPLETED
+        return ProfileVisitTransaction.Status.COMPLETED
     }
 }
