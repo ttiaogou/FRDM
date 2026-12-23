@@ -112,13 +112,27 @@ class NearbyBrowseBusiness(
                 val child = createProfile()
                 val visit = if (gesture.tap(service, page, target) == GestureStatus.COMPLETED)
                     child.browsePersonalDynamics(10) else null
-                val returnResult = if (visit?.status == ProfileVisitTransaction.Status.COMPLETED)
-                    child.returnFromProfile() else null
-                val returned = returnResult == ProfileVisitTransaction.Status.COMPLETED
+                if (Thread.currentThread().isInterrupted) {
+                    stopRound()
+                    return false
+                }
+                fun sourceConfirmed(): Boolean {
+                    val current = service.rootInActiveWindow ?: return false
+                    return try { NearbyPage.selectedCategory(current) == "附近" }
+                    finally { current.recycle() }
+                }
+                val returned = if (sourceConfirmed()) true else {
+                    child.returnFromProfile()
+                    !Thread.currentThread().isInterrupted && sourceConfirmed()
+                }
+                if (Thread.currentThread().isInterrupted) {
+                    stopRound()
+                    return false
+                }
+                RuntimeLog.normal("附近", "资料查阅结束",
+                    "status=${visit?.status}; reason=${visit?.reason}; childReturnResult=$returned")
                 if (!returned) {
-                    if (visit?.status == ProfileVisitTransaction.Status.CANCELLED)
-                        RuntimeLog.normal("附近", "资料查阅结束", visit?.reason ?: "CANCELLED")
-                    else RuntimeLog.normal("附近", "资料查阅中断", "childReturnResult=false")
+                    report("SOURCE_NOT_CONFIRMED", "FAULT")
                     stopRound("ROUND_DEFERRED")
                     return false
                 }
