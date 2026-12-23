@@ -331,7 +331,7 @@ internal class MessageTransactionImpl(
                             if (it.direction ==
                                 Direction.INCOMING
                             ) AiRole.USER else AiRole.ASSISTANT,
-                            it.text, it.precedingText
+                            it.text, it.precedingText, it.timeLabel
                         )
                     }, replyTargetIndices
                 )

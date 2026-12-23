@@ -158,7 +158,8 @@ class ContextMessage internal constructor(
     val text: String,
     val stableMessageId: String?,
     /** Local safety evidence from the actual ordered history; never serialized to the provider. */
-    val precedingText: String? = null
+    val precedingText: String? = null,
+    val timeLabel: String? = null
 )
 
 enum class TaskState { PENDING, COMPLETED, SEND_UNKNOWN }

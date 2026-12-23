@@ -123,7 +123,10 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
         replyTargetIndices: List<Int>
     ): (Mode) -> JSONObject {
         val instructions = redact(personalization.instructions())
-        val safe = context.map { AiMessage(it.role, redact(it.text)) }
+        val safe = context.map { AiMessage(it.role, redact(it.text), timeLabel = it.timeLabel?.let(::redact)) }
+        val timeLabels = safe.mapIndexedNotNull { index, message ->
+            message.timeLabel?.let { "第${index + 1}条前显示：$it" }
+        }
         val mixed = safe.any { it.role == AiRole.USER } && safe.any { it.role == AiRole.ASSISTANT }
         val targets = replyTargetIndices.joinToString("、") { (it + 1).toString() }
         val targetInstruction = "【本次任务】\n本次回复对象为按顺序提供的聊天记录第${targets}条（不含系统提示），其余消息作为上下文。\n不将后续己方消息作为待回复对象。"
@@ -132,6 +135,10 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
             val task = if (strict) "结合上下文自然回应，无需逐条回复。"
                 else "针对本次待回复消息，尝试采用简单的日常交流方式回应。语义不明确时，可以简短询问；不适宜直接回应时，可以婉拒或转移话题。无需展开复杂内容。"
             var prompt = (if (strict) STRICT_BASE else SIMPLE_BASE) + "\n\n" + targetInstruction + "\n" + task
+            prompt += "\n\n【时间语境】\n当前设备时间：" +
+                java.time.ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z")) +
+                "\n结合聊天记录中的时间标签和当前实际时间理解聊天语境，不虚构未知的消息时间。"
+            if (timeLabels.isNotEmpty()) prompt += "\n" + timeLabels.joinToString("\n")
             if (instructions.isNotBlank()) prompt += "\n\n【用户人设】\n" + instructions
             prompt += "\n\n【输出协议】\n" + (if (mode == Mode.STRICT_JSON) STRICT else SIMPLE)
             if (strict && model.provider == AiProvider.DEEPSEEK)

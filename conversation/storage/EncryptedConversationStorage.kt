@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(26);
+            d.writeInt(27);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -148,6 +148,7 @@ internal object ConversationCodec {
                     d.writeUTF(m.projectionCoverage.name)
                     d.writeBoolean(m.projectionConfidence != null)
                     m.projectionConfidence?.let(d::writeFloat)
+                    d.nullable(m.timeLabel)
                 }
             }
             d.writeInt(state.tasks.size)
@@ -221,7 +222,7 @@ internal object ConversationCodec {
         check(bytes.size in 4..MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 24..26)
+            check(version in 24..27)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -242,9 +243,10 @@ internal object ConversationCodec {
                     val message = d.readLong().let { if (it == 0L) null else it }
                     val coverage = ProjectionCoverage.valueOf(d.readUTF())
                     val confidence = if (d.readBoolean()) d.readFloat() else null
+                    val timeLabel = if (version >= 27) d.nullable() else null
                     MessageEvidence(
                         observation, index, visual, revision, stable, direction, directionEvidence,
-                        kind, quality, raw, text, observed, message, coverage, confidence
+                        kind, quality, raw, text, observed, message, coverage, confidence, timeLabel
                     )
                 }
                 History(scope, first, messages)
@@ -325,7 +327,7 @@ internal object ConversationCodec {
                     PrivateReplyLedger(scope, count, image == "COMPLETED", interception == "COMPLETED", attempt)
                 } else PrivateReplyLedger(scope, count, d.readBoolean(), d.readBoolean(), d.nullable())
             }
-            if (version == 26) repeat(d.count(MAX_TASKS)) {
+            if (version >= 26) repeat(d.count(MAX_TASKS)) {
                 val scope = d.scope()
                 val taskId = d.readUTF()
                 val visitId = d.readUTF()

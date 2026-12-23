@@ -99,7 +99,7 @@ class AiModelSystem internal constructor(
             val preceding = message.precedingText?.let {
                 AiProtocol.safeText(it) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
             }
-            AiMessage(message.role, text, preceding)
+            AiMessage(message.role, text, preceding, message.timeLabel?.let(AiProtocol::safeText))
         }
         val blocked = validated.mapIndexed { index, message ->
             val adjacent = validated.getOrNull(index - 1)?.text
