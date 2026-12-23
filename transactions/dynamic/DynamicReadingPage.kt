@@ -35,9 +35,7 @@ internal data class ReadingSurface(
     val likes: Int? = null
 )
 
-internal fun AccessibilityNodeInfo.safe(w: Rect) = bounds.let { b ->
-    b.takeIf { it.valid() && w.contains(it) && isVisibleToUser && isEnabled && !isEditable && !isPassword }
-}
+private fun AccessibilityNodeInfo.returnBounds() = bounds.takeIf { isVisibleToUser && isEnabled }
 internal object DynamicReadingPage {
     private val digits = Regex("""^\d+$""")
 
@@ -57,7 +55,7 @@ internal object DynamicReadingPage {
                     } == true
                 }
                 if (toolbar != null) {
-                    val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
+                    val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.returnBounds()
                     return ReadingSurface(ReadingKind.LOCATION, close, null)
                 }
                 if (entered == ReadingKind.LOCATION) return null
@@ -76,7 +74,7 @@ internal object DynamicReadingPage {
                         }
                     }
                 }.distinct()
-                val close = toolbars.singleOrNull()?.children()?.firstOrNull()?.takeIf { it.kind("ImageView") }?.safe(w)
+                val close = toolbars.singleOrNull()?.children()?.firstOrNull()?.takeIf { it.kind("ImageView") }?.returnBounds()
                 return if (entered == ReadingKind.VIDEO && close == null) null
                     else ReadingSurface(ReadingKind.VIDEO, close, null)
             }
@@ -96,7 +94,7 @@ internal object DynamicReadingPage {
                 if (!returnOnly && node.kind("RecyclerView")) lists.add(node)
                 header(node)
             }.singleOrNull() ?: return null
-            val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.safe(w)
+            val close = childOrNull(toolbar, 0)?.takeIf { it.kind("ImageView") && it.isClickable }?.returnBounds()
             if (returnOnly) return ReadingSurface(ReadingKind.ORDINARY, close, null)
 
             // Select the visible list that actually extends below this toolbar.
