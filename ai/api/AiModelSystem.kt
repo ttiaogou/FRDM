@@ -176,11 +176,21 @@ class AiModelSystem internal constructor(
             }
             if (attempt == 2) {
                 if (!active()) return AiResult.Failure(AiError.CANCELLED, attempt)
-                val fallback = snapshot.fallbackReply.lines()
-                    .map(String::trim).filter(String::isNotEmpty).randomOrNull()
-                    ?: return AiResult.NoReply(attempt)
-                if (AiProtocol.blockedDraft(fallback))
+                val candidates = snapshot.fallbackReply.lines()
+                    .map(String::trim).filter(String::isNotEmpty)
+                val selected = candidates.indices.randomOrNull()
+                if (selected == null) {
+                    RuntimeLog.normal("AI", "本地兜底选择", "candidateCount=0; selected=none")
+                    return AiResult.NoReply(attempt)
+                }
+                val fallback = candidates[selected]
+                val fact = "candidateCount=${candidates.size}; selected=${selected + 1}; " +
+                    "distinctCount=${candidates.distinct().size}; selectedLength=${fallback.length}"
+                if (AiProtocol.blockedDraft(fallback)) {
+                    RuntimeLog.normal("AI", "本地兜底选择", "$fact; outcome=SAFETY_BLOCKED")
                     return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
+                }
+                RuntimeLog.normal("AI", "本地兜底选择", "$fact; outcome=SELECTED")
                 return AiResult.Decision(fallback, attempt, localFallback = true)
             }
             try {
