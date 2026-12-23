@@ -432,6 +432,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                         } else {
                             entry.put("displayId", org.json.JSONObject.NULL)
                         }
+                        entry.put("root", nativeRelatedNodeFacts { window.root })
                         entry.put("status", "CAPTURED")
                     } catch (failure: Exception) {
                         entry.put("status", "FAILED").put("errorType", failure.javaClass.name)
