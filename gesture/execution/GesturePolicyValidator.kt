@@ -159,10 +159,8 @@ internal class GesturePolicyValidator(
             val end = (stroke.commands.getOrNull(1) as? GesturePathCommand.LineTo)?.point
                 ?: return "edge_back_end_invalid"
             if (stroke.commands.size != 2 || stroke.startDelayMs != 0L || stroke.willContinue ||
-                stroke.durationMs != 300L ||
                 start.x != (metrics.widthPixels - 1).toFloat() ||
-                start.y != metrics.heightPixels / 2f ||
-                end.x != metrics.widthPixels * 0.75f || end.y != start.y ||
+                end.y != start.y ||
                 start.x <= end.x || (start.x - end.x) / stroke.durationMs > MAX_VALIDATED_SEGMENT_SPEED_PX_PER_MS
             ) return "edge_back_geometry_invalid"
         }

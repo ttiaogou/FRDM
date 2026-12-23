@@ -535,6 +535,7 @@ internal class GestureTrailOverlay {
                 GestureKind.SWIPE -> "滑动"
                 GestureKind.DRAG -> "拖动"
                 GestureKind.CUSTOM -> "手势"
+                GestureKind.EDGE_BACK -> "边缘返回"
             }
     }
 }
