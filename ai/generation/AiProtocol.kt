@@ -8,6 +8,12 @@ internal enum class Mode { STRICT_JSON, SIMPLE_JSON }
 
 internal enum class AiAction { REPLY, WAIT, DO_NOT_REPLY }
 
+internal sealed interface ParsedReply {
+    class Reply(val draft: String) : ParsedReply
+    data object NoReply : ParsedReply
+    data object Invalid : ParsedReply
+}
+
 internal object AiProtocol {
     private const val STRICT_BASE = """【基础规则】
 你是我的聊天回复助手，只输出可以直接发送的内容。
@@ -182,33 +188,33 @@ WAIT：draft 为 null。
     fun parseReply(
         raw: String,
         mode: Mode
-    ): String? {
+    ): ParsedReply {
         val values = try {
             readObject(normalize(raw))
         } catch (_: Exception) {
-            return null
+            return ParsedReply.Invalid
         }
         val strict = setOf("action", "reason", "draft")
         val simple = mode == Mode.SIMPLE_JSON && values.keys == setOf("action", "draft")
         if (!simple && values.keys != strict && values.keys != strict + "reasonDetail")
-            return null
-        val actionValue = values["action"] ?: return null
+            return ParsedReply.Invalid
+        val actionValue = values["action"] ?: return ParsedReply.Invalid
         val action = AiAction.entries.firstOrNull { it.name == actionValue }
-            ?: return null
+            ?: return ParsedReply.Invalid
         val reason = if (simple) "SIMPLE_JSON" else values["reason"]
-            ?: return null
-        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return null
+            ?: return ParsedReply.Invalid
+        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return ParsedReply.Invalid
         val detail = values["reasonDetail"]
         if ("reasonDetail" in values && (detail.isNullOrBlank() || detail.length > 1000))
-            return null
+            return ParsedReply.Invalid
         val draft = values["draft"]
         if (action == AiAction.REPLY) {
-            if (draft.isNullOrBlank()) return null
-            if (draft.length > 2000) return null
+            if (draft.isNullOrBlank()) return ParsedReply.Invalid
+            if (draft.length > 2000) return ParsedReply.Invalid
             if (draft != draft.trim() || draft.any { Character.isISOControl(it) && it != '\n' && it != '\t' })
-                return null
-        } else if (draft != null) return null
-        return draft
+                return ParsedReply.Invalid
+        } else if (draft != null) return ParsedReply.Invalid
+        return if (action == AiAction.REPLY) ParsedReply.Reply(checkNotNull(draft)) else ParsedReply.NoReply
     }
 
     // Compatibility: an explicitly fenced object or the first complete prefixed object.

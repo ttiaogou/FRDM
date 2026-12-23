@@ -149,12 +149,15 @@ class AiModelSystem internal constructor(
                         return AiResult.Failure(response.code, attempt)
                 }
                 is WireResult.Body -> {
-                    val draft = AiProtocol.parseReply(response.text, mode)
-                    if (draft != null) {
-                        if (AiProtocol.blockedDraft(draft)) {
-                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
+                    when (val parsed = AiProtocol.parseReply(response.text, mode)) {
+                        is ParsedReply.Reply -> {
+                            if (AiProtocol.blockedDraft(parsed.draft)) {
+                                return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt)
+                            }
+                            return AiResult.Decision(parsed.draft, attempt)
                         }
-                        return AiResult.Decision(draft, attempt)
+                        ParsedReply.NoReply -> return AiResult.NoReply(attempt)
+                        ParsedReply.Invalid -> Unit
                     }
                 }
             }
