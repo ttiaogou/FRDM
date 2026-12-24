@@ -5,6 +5,7 @@ import com.freedom.runtimelog.RuntimeLog
 
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.selectedMainTab
+import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -43,10 +44,29 @@ class NearbyBrowseBusiness(
 
     @Suppress("DEPRECATION")
     fun execute() {
+        // 同一阻断最多两次；只有正常业务推进才清零。
+        var recoveryAttempts = 0
+        fun recover(page: AccessibilityNodeInfo): Boolean {
+            if (!roundActive || Thread.currentThread().isInterrupted ||
+                page.packageName?.toString() != "com.immomo.momo" || !nativeActive(page)) return false
+            val category = NearbyPage.selectedCategory(page)
+            if ((category != null && category != "附近") ||
+                selectedMainTab(page)?.let { it != "maintab_layout_nearby" } == true) return false
+            if (recoveryAttempts >= 2 || (recoveryAttempts > 0 && category == "附近")) {
+                stopRound("NEARBY_RECOVERY_UNCONFIRMED", "FAULT")
+                return false
+            }
+            recoveryAttempts++
+            gesture.edgeBack(service, page, description = "nearby-unexpected-recovery")
+            return true
+        }
         while (!Thread.currentThread().isInterrupted) {
             var owned: AccessibilityNodeInfo? = null
             try {
-                val root = service.rootInActiveWindow ?: return
+                val root = service.rootInActiveWindow ?: run {
+                    if (recoveryAttempts > 0) stopRound("NEARBY_RECOVERY_ROOT_UNAVAILABLE", "FAULT")
+                    return
+                }
                 owned = root
                 if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
                     if (roundActive) stopRound("ROUND_DEFERRED")
@@ -56,6 +76,8 @@ class NearbyBrowseBusiness(
                 if (category != "附近") {
                     if (roundActive && (category == "动态" || category == "AI小陌" ||
                             selectedMainTab(root)?.let { it != "maintab_layout_nearby" } == true)) stopRound("ROUND_DEFERRED")
+                    if (roundActive && category == null && recover(root)) continue
+                    if (recoveryAttempts > 0 && roundActive) stopRound("NEARBY_RECOVERY_UNCONFIRMED", "FAULT")
                     return
                 }
                 if (!roundActive) {
@@ -66,7 +88,12 @@ class NearbyBrowseBusiness(
                     deadline = clock() + random.nextLong(600L, 801L) * 1_000L
                     continue
                 }
-                if (!drive(root)) return
+                val attemptsBefore = recoveryAttempts
+                if (!drive(root, ::recover)) {
+                    if (recoveryAttempts > 0 && roundActive) stopRound("NEARBY_RECOVERY_UNCONFIRMED", "FAULT")
+                    return
+                }
+                if (attemptsBefore == recoveryAttempts) recoveryAttempts = 0
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 stopRound()
@@ -81,13 +108,13 @@ class NearbyBrowseBusiness(
         }
     }
 
-    private fun drive(page: AccessibilityNodeInfo): Boolean {
+    private fun drive(page: AccessibilityNodeInfo, recover: (AccessibilityNodeInfo) -> Boolean): Boolean {
         if (clock() >= deadline) {
-            val target = NearbyPage.dynamicControl(page) ?: return false
+            val target = NearbyPage.dynamicControl(page) ?: return recover(page)
             finish(page, target)
             return false
         }
-        val scope = NearbyPage.listScope(page) ?: return false
+        val scope = NearbyPage.listScope(page) ?: return recover(page)
         scope.use {
             val region = scope.scrollRegion()
             val preferProfile = random.nextInt(100) >= 70
@@ -128,7 +155,11 @@ class NearbyBrowseBusiness(
                         stopRound()
                         return false
                     }
-                    child.returnFromProfile(before)
+                    val result = child.returnFromProfile(before)
+                    // 资料入口未成立时由附近接管；不接管详情事务的失败。
+                    if (result == ProfileVisitTransaction.Status.UNKNOWN && visit.reason == "CONTROL_UNAVAILABLE")
+                        return recover(before)
+                    result
                 } finally { before.recycle() }
                 if (Thread.currentThread().isInterrupted || action == ProfileVisitTransaction.Status.CANCELLED) {
                     stopRound()
@@ -156,7 +187,7 @@ class NearbyBrowseBusiness(
                 return true
             }
 
-            if (region == null) return false
+            if (region == null) return recover(page)
             val coordinates = gesture.coordinates() ?: return false
             RuntimeLog.normal("附近", "列表滑动目标", "滑动区域已识别")
             val id = UUID.randomUUID().toString()
