@@ -90,8 +90,6 @@ internal object GestureDynamicsPolicy {
         val effectiveMotion = if (!randomization.enabled) motion else motion.copy(
             initialVelocityPxPerSecond = motion.initialVelocityPxPerSecond *
                 sampleScale(randomization.initialVelocityVariationRatio, random),
-            maximumVelocityPxPerSecond = motion.maximumVelocityPxPerSecond *
-                sampleScale(randomization.maximumVelocityVariationRatio, random),
             releaseVelocityPxPerSecond = motion.releaseVelocityPxPerSecond *
                 sampleScale(randomization.releaseVelocityVariationRatio, random),
             accelerationPxPerSecondSquared = motion.accelerationPxPerSecondSquared *
