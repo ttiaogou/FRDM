@@ -5,6 +5,7 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationVisits
+import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
