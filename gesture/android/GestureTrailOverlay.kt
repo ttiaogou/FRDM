@@ -225,7 +225,7 @@ internal class GestureTrailOverlay {
             val transaction = SurfaceControl.Transaction()
             try {
                 transaction.setBuffer(control, buffer)
-                transaction.show(control)
+                transaction.setVisibility(control, true)
                 transaction.apply()
             } finally {
                 transaction.close()
