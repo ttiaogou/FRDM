@@ -162,8 +162,7 @@ internal class GestureEngine(
                 GestureVisualizationResult.FAILED -> "visualization_failed"
                 GestureVisualizationResult.SHOWN -> error("Shown visualization is not a rejection")
             }
-            runCatching { visualizer.onFailed(command, reason) }
-            RuntimeLog.fault("手势", entry.request.description, reason)
+            runCatching { RuntimeLog.fault("轨迹可视化", entry.request.description, reason) }
         }
         dispatch(entry, command)
     }
