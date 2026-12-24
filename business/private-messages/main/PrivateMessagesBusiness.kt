@@ -5,7 +5,6 @@ import com.freedom.runtimelog.RuntimeLog
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.conversation.api.ConversationVisits
-import com.freedom.conversation.api.ConversationDataException
 import com.freedom.conversation.api.PrivateReplyFollowUps
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.conversation.api.Unread
@@ -20,6 +19,7 @@ import com.freedom.transactions.page.kind
 import com.freedom.transactions.page.protectedText
 import com.freedom.transactions.page.walkNodes
 import com.freedom.transactions.page.safeViewport
+import com.freedom.transactions.page.nativeActive
 import android.graphics.Rect
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.message.MessageRequest
@@ -58,13 +58,22 @@ class PrivateMessagesBusiness(
                 return
             }
             fun limitReached() = limit > 0 && repliedUsers.size >= limit
+            var recoveryAttempted = false
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
                 if (Thread.currentThread().isInterrupted) return null
                 val page = service.rootInActiveWindow ?: return null
                 try {
                     return PageTree.read(page)?.use { tree ->
-                        val entry = privateList(tree) ?: return@use null
+                        val entry = privateList(tree) ?: run {
+                            if (admitted && !recoveryAttempted && nativeActive(page)) {
+                                recoveryAttempted = true
+                                gesture.edgeBack(service, page, "private-list-unexpected-recovery")
+                                return@use true
+                            }
+                            return@use null
+                        }
+                        recoveryAttempted = false
                         if (!admitted) {
                             admitted = true
                             RuntimeLog.normal("私聊", "业务结果", "ROUND_STARTED")
@@ -579,8 +588,11 @@ class PrivateMessagesBusiness(
                 val (target, failure) = try { child.enter(admittedPage) }
                 catch (e: Throwable) { admittedPage.recycle(); throw e }
                 if (target == null) {
-                    admittedPage.recycle()
-                    return@visitWork (failure ?: MessageOutcome.FAILED) to false
+                    try {
+                        if (failure == MessageOutcome.RETRYABLE && nativeActive(admittedPage))
+                            gesture.edgeBack(service, admittedPage, "private-conversation-unexpected-recovery")
+                    } finally { admittedPage.recycle() }
+                    return null
                 }
                 executeVisit(child, request, target, admittedPage) { repliedUsers.add(contact) }
             }
