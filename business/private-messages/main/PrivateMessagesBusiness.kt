@@ -59,47 +59,30 @@ class PrivateMessagesBusiness(
                 return
             }
             fun limitReached() = limit > 0 && repliedUsers.size >= limit
-            // One recovery per interrupted step until a confirmed normal action progresses.
             var recoveryAttempted = false
-            fun recoverBlocked(page: AccessibilityNodeInfo, source: String): Boolean {
-                if (Thread.currentThread().isInterrupted || !nativeActive(page) || recoveryAttempted) return false
-                recoveryAttempted = true
-                val gestureResult = gesture.edgeBack(service, page, "private-unexpected-recovery-$source")
-                val confirmed = if (gestureResult == GestureStatus.COMPLETED && !Thread.currentThread().isInterrupted)
-                    service.rootInActiveWindow?.let { root ->
-                        try { PageTree.read(root)?.use { privateList(it) != null } == true }
-                        finally { root.recycle() }
-                    } == true else false
-                RuntimeLog.normal("私聊", "恢复结果", "source=$source; gesture=$gestureResult; listConfirmed=$confirmed")
-                return confirmed
-            }
             // Each iteration consumes the current native list and releases its references.
             fun step(action: (AccessibilityNodeInfo, PageTree, Entry, MutableSet<AccessibilityNodeInfo>) -> Boolean?): Boolean? {
                 if (Thread.currentThread().isInterrupted) return null
-                var page = service.rootInActiveWindow ?: return null
+                val page = service.rootInActiveWindow ?: return null
                 try {
-                    var tree = PageTree.read(page)
-                    if (admitted && tree?.let(::privateList) == null) {
-                        tree?.close()
-                        tree = null
-                        if (!recoverBlocked(page, "list")) return null
-                        page.recycle()
-                        page = service.rootInActiveWindow ?: return null
-                        tree = PageTree.read(page)
-                    }
-                    return tree?.use { tree ->
-                        val entry = privateList(tree) ?: return@use null
+                    return PageTree.read(page)?.use { tree ->
+                        val entry = privateList(tree) ?: run {
+                            if (admitted && !recoveryAttempted && nativeActive(page)) {
+                                recoveryAttempted = true
+                                gesture.edgeBack(service, page, "private-list-unexpected-recovery")
+                                return@use true
+                            }
+                            return@use null
+                        }
+                        recoveryAttempted = false
                         if (!admitted) {
                             admitted = true
                             RuntimeLog.normal("私聊", "业务结果", "ROUND_STARTED")
                         }
                         val owned = java.util.Collections.newSetFromMap(
                             java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
-                        try {
-                            val progressed = action(page, tree, entry, owned)
-                            if (progressed == true) recoveryAttempted = false
-                            progressed
-                        } finally { owned.forEach { it.recycle() } }
+                        try { action(page, tree, entry, owned) }
+                        finally { owned.forEach { it.recycle() } }
                     }
                 } finally { page.recycle() }
             }
@@ -606,17 +589,11 @@ class PrivateMessagesBusiness(
                 val (target, failure) = try { child.enter(admittedPage) }
                 catch (e: Throwable) { admittedPage.recycle(); throw e }
                 if (target == null) {
-                    admittedPage.recycle()
-                    val blocked = service.rootInActiveWindow
-                    if (blocked != null) {
-                        try {
-                            if (failure == MessageOutcome.RETRYABLE &&
-                                PageTree.read(blocked)?.use { privateList(it) == null } == true &&
-                                recoverBlocked(blocked, "conversation"))
-                                return@visitWork MessageOutcome.RETRYABLE to true
-                        } finally { blocked.recycle() }
-                    }
-                    return@visitWork (failure ?: MessageOutcome.FAILED) to false
+                    try {
+                        if (failure == MessageOutcome.RETRYABLE && nativeActive(admittedPage))
+                            gesture.edgeBack(service, admittedPage, "private-conversation-unexpected-recovery")
+                    } finally { admittedPage.recycle() }
+                    return null
                 }
                 executeVisit(child, request, target, admittedPage) { repliedUsers.add(contact) }
             }

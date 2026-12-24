@@ -5,6 +5,7 @@ import com.freedom.runtimelog.RuntimeLog
 
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.selectedMainTab
+import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -18,7 +19,7 @@ import com.freedom.transactions.profile.ProfileVisitTransaction
 import java.util.UUID
 import kotlin.random.Random
 
-/** Owns the original list, advertisement, profile visit and local budget. */
+/** Owns the original list, profile visit and local budget. */
 class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
@@ -34,21 +35,23 @@ class NearbyBrowseBusiness(
     }
 
     private var deadline = 0L
-    private var closeAttempted = false
 
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (roundActive) report(reason, nature)
         roundActive = false
-        closeAttempted = false
     }
 
     @Suppress("DEPRECATION")
     fun execute() {
+        var recoveryAttempts = 0
         while (!Thread.currentThread().isInterrupted) {
             var owned: AccessibilityNodeInfo? = null
             try {
-                val root = service.rootInActiveWindow ?: return
+                val root = service.rootInActiveWindow ?: run {
+                    if (recoveryAttempts > 0) stopRound("SOURCE_NOT_CONFIRMED", "FAULT")
+                    return
+                }
                 owned = root
                 if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
                     if (roundActive) stopRound("ROUND_DEFERRED")
@@ -56,10 +59,22 @@ class NearbyBrowseBusiness(
                 }
                 val category = NearbyPage.selectedCategory(root)
                 if (category != "附近") {
-                    if (roundActive && (category == "动态" || category == "AI小陌" ||
-                            selectedMainTab(root)?.let { it != "maintab_layout_nearby" } == true)) stopRound("ROUND_DEFERRED")
+                    if (!roundActive) return
+                    if (category != null || selectedMainTab(root) != null) {
+                        stopRound("ROUND_DEFERRED")
+                        return
+                    }
+                    // 附近任务阻断时最多恢复两次，每次重新确认原主页。
+                    if (recoveryAttempts < 2 && nativeActive(root) && !Thread.currentThread().isInterrupted) {
+                        recoveryAttempts++
+                        if (gesture.edgeBack(service, root, description = "nearby-unexpected-recovery") != GestureStatus.COMPLETED)
+                            recoveryAttempts = 2
+                        continue
+                    }
+                    stopRound("SOURCE_NOT_CONFIRMED", "FAULT")
                     return
                 }
+                recoveryAttempts = 0
                 if (!roundActive) {
                     val target = NearbyPage.refreshControl(root) ?: return
                     if (gesture.tap(service, root, target, description = "nearby-entry-refresh") != GestureStatus.COMPLETED) return
@@ -81,31 +96,21 @@ class NearbyBrowseBusiness(
                 owned?.recycle()
             }
         }
+        if (Thread.currentThread().isInterrupted) stopRound()
     }
 
     private fun drive(page: AccessibilityNodeInfo): Boolean {
         if (clock() >= deadline) {
-            val ad = NearbyPage.exitAdvertisement(page)
-            if (ad == null) closeAttempted = false
-            val target = NearbyPage.dynamicControl(page, ad)
-            if (target == null) {
-                if (ad?.close != null && !closeAttempted) return closeAdvertisement(page, ad.close)
-                return false
-            }
+            val target = NearbyPage.dynamicControl(page) ?: return false
             finish(page, target)
             return false
         }
         val scope = NearbyPage.listScope(page) ?: return false
         scope.use {
-            val ad = scope.advertisement()
-            if (ad == null) closeAttempted = false
-
-            if (ad?.close != null && !closeAttempted) return closeAdvertisement(page, ad.close)
-
-            val region = scope.scrollRegion(ad)
+            val region = scope.scrollRegion()
             val preferProfile = random.nextInt(100) >= 70
             val target = if (preferProfile || region == null)
-                scope.read(ad)?.randomOrNull(random)
+                scope.read()?.randomOrNull(random)
             else null
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
@@ -161,11 +166,7 @@ class NearbyBrowseBusiness(
                 }
                 RuntimeLog.normal("附近", "资料查阅结束",
                     "status=${visit.status}; reason=${visit.reason}; childReturnResult=$returned")
-                if (!returned) {
-                    report("SOURCE_NOT_CONFIRMED", "FAULT")
-                    stopRound("ROUND_DEFERRED")
-                    return false
-                }
+                // 交回附近主循环，复用原主页感知与阻断出口。
                 return true
             }
 
@@ -181,18 +182,6 @@ class NearbyBrowseBusiness(
             val submitted = gesture.submitDirect(service, page, request)
             return submitted == GestureStatus.COMPLETED
         }
-    }
-
-    private fun closeAdvertisement(page: AccessibilityNodeInfo, close: Rect): Boolean {
-        val coordinates = gesture.coordinates() ?: return false
-        val actionId = UUID.randomUUID().toString()
-        val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
-        RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
-        closeAttempted = true
-        val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
-            GestureExecutionContext(coordinates), "nearby-ad-close")
-        val status = gesture.submitDirect(service, page, request)
-        return status == GestureStatus.COMPLETED
     }
 
     private fun finish(page: AccessibilityNodeInfo, target: Rect) {
