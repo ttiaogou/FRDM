@@ -17,8 +17,7 @@ internal class GestureEngine(
     private val platform: GestureExecutionPort,
     private val visualizer: GestureVisualizationPort,
     settings: GesturePolicySettingsProvider,
-    random: Random = Random.Default,
-    private val service: android.accessibilityservice.AccessibilityService
+    random: Random = Random.Default
 ) : GestureApi {
     private class Entry(
         val request: GestureIntentRequest,
@@ -219,7 +218,7 @@ internal class GestureEngine(
                     }
 
                 },
-                command.id, guard
+                guard
             ) {
                 synchronized(lock) { entry.attempted = true }
             }

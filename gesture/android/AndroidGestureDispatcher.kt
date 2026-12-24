@@ -28,7 +28,6 @@ internal class AndroidGestureDispatcher(
     override fun dispatchGesture(
         spec: GestureSpec,
         listener: GestureResultListener,
-        commandId: String?,
         guard: GestureDispatchGuard,
         onPlatformDispatch: () -> Unit
     ): GestureSubmission {
@@ -54,7 +53,6 @@ internal class AndroidGestureDispatcher(
             )
             addAll(spec.additionalStrokes)
         }
-        if (strokes.isEmpty()) return GestureSubmission.DEFERRED_NOT_READY
 
         // Convert every path before beginning platform dispatch. A malformed later segment must
         // never leave a finger-down prefix with no valid continuation or release geometry.

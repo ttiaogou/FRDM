@@ -8,7 +8,6 @@ internal interface GestureExecutionPort : AutoCloseable {
     fun dispatchGesture(
         spec: GestureSpec,
         listener: GestureResultListener,
-        commandId: String?,
         guard: GestureDispatchGuard,
         onPlatformDispatch: () -> Unit
     ): GestureSubmission
