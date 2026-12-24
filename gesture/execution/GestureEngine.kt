@@ -153,17 +153,7 @@ internal class GestureEngine(
             finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
             return
         }
-        val visualization = runCatching { visualizer.show(command) }.getOrDefault(GestureVisualizationResult.FAILED)
-        if (visualization != GestureVisualizationResult.SHOWN) {
-            val reason = when (visualization) {
-                GestureVisualizationResult.CANCELLED -> "visualization_cancelled"
-                GestureVisualizationResult.UNAVAILABLE -> "visualization_unavailable"
-                GestureVisualizationResult.TIMEOUT -> "visualization_timeout"
-                GestureVisualizationResult.FAILED -> "visualization_failed"
-                GestureVisualizationResult.SHOWN -> error("Shown visualization is not a rejection")
-            }
-            runCatching { RuntimeLog.fault("轨迹可视化", entry.request.description, reason) }
-        }
+        runCatching { visualizer.show(command) }
         dispatch(entry, command)
     }
 
