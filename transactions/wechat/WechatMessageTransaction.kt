@@ -40,7 +40,22 @@ class WechatMessageTransaction {
                     page.bounds.top - source.top, page.bounds.width(), page.bounds.height())
                 try {
                     val lines = ocr.recognize(crop)
-                    if (valid()) WechatMessageParser.parse(crop, lines).takeIf { valid() } else null
+                    if (valid()) WechatMessageParser.parse(crop, lines).takeIf { valid() }?.also { messages ->
+                        // Temporary device-test evidence; remove before final delivery.
+                        val facts = org.json.JSONArray()
+                        messages.forEachIndexed { index, message ->
+                            facts.put(org.json.JSONObject()
+                                .put("index", index)
+                                .put("direction", message.direction.name)
+                                .put("text", message.text)
+                                .put("bounds", org.json.JSONArray(listOf(message.box.left,
+                                    message.box.top, message.box.right, message.box.bottom))))
+                        }
+                        RuntimeLog.normal("微信消息事务", "临时解析取证", org.json.JSONObject()
+                            .put("windowId", page.windowId)
+                            .put("listBounds", page.bounds.toShortString())
+                            .put("messages", facts).toString())
+                    } else null
                 } finally { if (crop !== pixels) crop.recycle() }
             } finally { pixels.recycle() }
         }.also { if (it == null && current()) RuntimeLog.fault("微信消息事务", "截图及OCR", "未取得有效结果") }
