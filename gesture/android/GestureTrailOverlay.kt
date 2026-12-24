@@ -4,9 +4,8 @@ import android.animation.ValueAnimator
 import android.accessibilityservice.AccessibilityService
 import android.os.Build
 import android.view.SurfaceControl
-import android.media.ImageReader
+import android.graphics.Bitmap
 import android.hardware.HardwareBuffer
-import android.graphics.PorterDuff
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -41,7 +40,8 @@ internal class GestureTrailOverlay {
     private var trailView: TrailView? = null
     private var attached = false
     private var probeControl: SurfaceControl? = null
-    private var probeReader: ImageReader? = null
+    private var probeBitmap: Bitmap? = null
+    private var probeBuffer: HardwareBuffer? = null
     private val clearDrawingRunnable = Runnable { isolate("clear_drawing") { trailView?.clearDrawing() } }
 
     fun showGesture(context: Context, command: GestureCommand) {
@@ -201,52 +201,36 @@ internal class GestureTrailOverlay {
             .build()
         try {
             reportExperimentWindows(service, "before_surface_attach")
-            val reader = ImageReader.newInstance(
-                160, 160, PixelFormat.RGBA_8888, 2,
-                HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_COMPOSER_OVERLAY
-            )
-            probeReader = reader
             probeControl = control
             trailView = view
-            reader.setOnImageAvailableListener({ source ->
-                isolate("probe_frame") {
-                    val image = source.acquireNextImage() ?: return@isolate
-                    if (closed || probeControl !== control) {
-                        image.close()
-                        return@isolate
-                    }
-                    try {
-                        val buffer = image.hardwareBuffer ?: error("probe_buffer_unavailable")
-                        image.fence.use { fence ->
-                            SurfaceControl.Transaction().use { transaction ->
-                                transaction.setBuffer(control, buffer, fence) { releaseFence ->
-                                    releaseFence.use {
-                                        try { image.setFence(it) } finally { image.close() }
-                                    }
-                                }.show(control).apply()
-                            }
-                        }
-                        reportExperimentWindows(service, "probe_buffer_submitted")
-                    } catch (failure: Exception) {
-                        image.close()
-                        throw failure
-                    }
-                }
-            }, mainHandler)
-            service.attachAccessibilityOverlayToDisplay(display.displayId, control)
-            reportExperimentWindows(service, "surface_attach_requested")
-            val canvas = reader.surface.lockCanvas(null)
-            try {
-                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            val bitmap = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
+            val hardwareBitmap = try {
+                val canvas = Canvas(bitmap)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.CYAN
                     style = Paint.Style.STROKE
                     strokeWidth = 5f
                 }
                 canvas.drawCircle(80f, 80f, 30f, paint)
+                bitmap.copy(Bitmap.Config.HARDWARE, false)
+                    ?: error("probe_hardware_bitmap_unavailable")
             } finally {
-                reader.surface.unlockCanvasAndPost(canvas)
+                bitmap.recycle()
             }
+            probeBitmap = hardwareBitmap
+            val buffer = hardwareBitmap.hardwareBuffer
+            probeBuffer = buffer
+            service.attachAccessibilityOverlayToDisplay(display.displayId, control)
+            reportExperimentWindows(service, "surface_attach_requested")
+            val transaction = SurfaceControl.Transaction()
+            try {
+                transaction.setBuffer(control, buffer)
+                transaction.show(control)
+                transaction.apply()
+            } finally {
+                transaction.close()
+            }
+            reportExperimentWindows(service, "probe_buffer_submitted")
             return view
         } catch (failure: Exception) {
             removeOnMainThread()
@@ -284,8 +268,9 @@ internal class GestureTrailOverlay {
                 }
                 runCatching { control.release() }
             }
-            runCatching { probeReader?.close() }
-            probeReader = null
+            runCatching { probeBuffer?.close() }
+            probeBuffer = null
+            probeBitmap = null
             return
         }
         val view = trailView
