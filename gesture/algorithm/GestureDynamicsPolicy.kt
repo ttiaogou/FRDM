@@ -357,7 +357,11 @@ internal object GestureDynamicsPolicy {
         if (seconds <= 0.0) return null
         return when (profile.mode) {
             GestureMotionMode.DURATION_DRIVEN -> {
-                val derivativeMax = (0..2_000).maxOf { velocityDerivative(profile.velocityCurve, it / 2_000.0) }
+                val derivativeMax = when (profile.velocityCurve) {
+                    GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI / 2.0
+                    GestureVelocityCurve.CUBIC_EASE_OUT -> 3.0
+                    GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> 2.0
+                }
                 val peak = distance * derivativeMax / seconds
                 if (!peak.isFinite() ||
                     peak > profile.maximumVelocityPxPerSecond + 0.5f
@@ -623,16 +627,6 @@ internal object GestureDynamicsPolicy {
             GestureVelocityCurve.QUADRATIC_EASE_IN_OUT ->
                 if (t < 0.5) 2.0 * t * t
                 else 1.0 - (2.0 - 2.0 * t).let { it * it } / 2.0
-        }
-
-    private fun velocityDerivative(
-        curve: GestureVelocityCurve,
-        t: Double
-    ): Double =
-        when (curve) {
-            GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI / 2.0 * sin(PI * t)
-            GestureVelocityCurve.CUBIC_EASE_OUT -> 3.0 * (1.0 - t) * (1.0 - t)
-            GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 * t else 4.0 * (1.0 - t)
         }
 
     private fun normalizeDegrees(angle: Float): Float {
