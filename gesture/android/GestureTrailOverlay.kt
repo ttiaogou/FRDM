@@ -19,13 +19,16 @@ import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GesturePoint
 import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureKind
+import com.freedom.core.accessibility.gesture.GestureVisualizationPort
 import com.freedom.runtimelog.RuntimeLog
 
 /**
  * Non-interactive visualization for the exact coordinate path submitted to dispatchGesture().
  * The visual window is an ACCESSIBILITY_OVERLAY and does not require SYSTEM_ALERT_WINDOW.
  */
-internal class GestureTrailOverlay {
+internal class GestureTrailOverlay(
+    private val serviceContext: Context
+) : GestureVisualizationPort {
     private val SWIPE_HOLD_AFTER_COMPLETE_MS = 650L
     private val CANCEL_HOLD_MS = 420L
 
@@ -36,12 +39,12 @@ internal class GestureTrailOverlay {
     private var attached = false
     private val clearDrawingRunnable = Runnable { isolate("clear_drawing") { trailView?.clearDrawing() } }
 
-    fun showGesture(context: Context, command: GestureCommand) {
+    override fun show(command: GestureCommand) {
         runOnMain {
             val reason = runCatching {
                 val renderedStrokes = commandStrokes(command)
                     ?: return@runCatching "visualization_path_unavailable"
-                val view = ensureAttached(context)
+                val view = ensureAttached(serviceContext)
                     ?: return@runCatching "visualization_overlay_unavailable"
                 mainHandler.removeCallbacks(clearDrawingRunnable)
                 view.showCommand(command, renderedStrokes)
@@ -53,36 +56,36 @@ internal class GestureTrailOverlay {
         }
     }
 
-    fun completeGesture(commandId: String) {
+    override fun onCompleted(command: GestureCommand) {
         runOnMain {
             val view = trailView ?: return@runOnMain
-            if (!view.finishCommand(commandId)) return@runOnMain
+            if (!view.finishCommand(command.id)) return@runOnMain
             mainHandler.removeCallbacks(clearDrawingRunnable)
             mainHandler.postDelayed(clearDrawingRunnable, SWIPE_HOLD_AFTER_COMPLETE_MS)
         }
     }
 
-    fun cancelGesture(commandId: String) {
+    override fun onCancelled(command: GestureCommand) {
         runOnMain {
             val view = trailView ?: return@runOnMain
-            if (!view.cancelCommand(commandId)) return@runOnMain
+            if (!view.cancelCommand(command.id)) return@runOnMain
             mainHandler.removeCallbacks(clearDrawingRunnable)
             mainHandler.postDelayed(clearDrawingRunnable, CANCEL_HOLD_MS)
         }
     }
 
-    fun rejectGesture(
-        commandId: String,
+    override fun onRejected(
+        command: GestureCommand,
         reason: String
     ) {
-        showCommandResult(commandId, "未执行：${reason.take(36)}", CANCEL_HOLD_MS)
+        showCommandResult(command.id, "未执行：${reason.take(36)}", CANCEL_HOLD_MS)
     }
 
-    fun failGesture(
-        commandId: String,
+    override fun onFailed(
+        command: GestureCommand,
         reason: String
     ) {
-        showCommandResult(commandId, "执行失败：${reason.take(36)}", CANCEL_HOLD_MS)
+        showCommandResult(command.id, "执行失败：${reason.take(36)}", CANCEL_HOLD_MS)
     }
 
     private fun showCommandResult(
@@ -98,7 +101,7 @@ internal class GestureTrailOverlay {
         }
     }
 
-    fun clear() {
+    override fun clear() {
         closed = true
         mainHandler.removeCallbacksAndMessages(null)
         post("clear") { removeOnMainThread() }
