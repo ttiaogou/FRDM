@@ -172,10 +172,10 @@ object MomoMessages {
             val icons = read.find("iv_message_status", row) ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             for (icon in icons) {
                 if (icon.parents.lastOrNull { resource(it) == ROOT } != row) continue
+                if (!icon.node.isClickable) continue
                 val box = icon.parents.lastOrNull { resource(it) == "message_status_view" }
                     ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
                 if (!visible(icon)) return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
-                if (!icon.node.isClickable) continue
                 val animations = read.find("iv_message_status_svga", row) ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
                 val animation = animations.any { box in it.parents && visible(it) }
                 if (MessageParser.nativeSendFailed(icon.node, animation)) return@use MessageParser.SendEvidence(MessageParser.SendStatus.FAILED)
