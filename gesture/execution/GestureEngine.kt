@@ -153,7 +153,6 @@ internal class GestureEngine(
             finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
             return
         }
-        runCatching { visualizer.show(command) }
         dispatch(entry, command)
     }
 
@@ -240,6 +239,7 @@ internal class GestureEngine(
                         )
                     }
                 }
+                runCatching { visualizer.show(command) }
             }
             GestureSubmission.DEFERRED_NOT_READY -> finish(entry, GestureStatus.NOT_DISPATCHED,
                 if (synchronized(lock) { entry.attempted }) "platform_dispatch_refused" else "platform_not_dispatched")
