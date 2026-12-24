@@ -29,19 +29,6 @@ internal enum class GestureAxis { HORIZONTAL, VERTICAL, FREE_ANGLE }
 
 internal enum class GestureCurveBend { POSITIVE_NORMAL, NEGATIVE_NORMAL, RANDOM }
 
-internal data class GesturePlatformCapabilityReport(
-    val pressureInjectionSupported: Boolean = false,
-    val contactAreaInjectionSupported: Boolean = false,
-    val toolTypeInjectionSupported: Boolean = false,
-    val pointerLifecycleSupported: Boolean = true,
-    val continuedStrokeSupported: Boolean = true,
-    val postReleaseInertiaControllable: Boolean = false
-) {
-    companion object {
-        val ACCESSIBILITY_SERVICE = GesturePlatformCapabilityReport()
-    }
-}
-
 internal data class GestureDirectionProfile(
     val axis: GestureAxis = GestureAxis.VERTICAL,
     val baseAngleDegrees: Float? = null,

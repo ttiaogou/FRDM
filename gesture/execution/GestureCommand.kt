@@ -23,8 +23,6 @@ internal class GestureCommand(
     /** Exact runtime/window/display snapshot shared by the request, preview and platform dispatch. */
     val executionContext: GestureExecutionContext,
     val description: String = "",
-    internal val platformCapabilities: GesturePlatformCapabilityReport =
-        GesturePlatformCapabilityReport.ACCESSIBILITY_SERVICE,
     /** Kinematic metadata describes release velocity; post-release fling remains target-app owned. */
     internal val releaseVelocityPxPerSecond: Float = 0f,
     /** Advisory fling prediction only; the host app controls post-UP scrolling. */
