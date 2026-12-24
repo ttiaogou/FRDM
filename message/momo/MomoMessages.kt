@@ -163,8 +163,7 @@ object MomoMessages {
                 slot.collectionItemInfo?.rowIndex?.let { it in before until count } == true
             }.flatMap { slot ->
                 read.find(OUTGOING_AVATAR, slot).orEmpty().mapNotNull { marker ->
-                    if (marker.parents.any { resource(it) == CONTAINER }) null
-                    else marker.parents.lastOrNull { resource(it) == ROOT }
+                    marker.parents.lastOrNull { resource(it) == ROOT }
                 }
             }.distinct()
             val row = added.singleOrNull() ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
@@ -172,12 +171,9 @@ object MomoMessages {
             val icons = read.find("iv_message_status", row) ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             for (icon in icons) {
                 if (icon.parents.lastOrNull { resource(it) == ROOT } != row) continue
-                val box = icon.parents.lastOrNull { resource(it) == "message_status_view" }
-                    ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
-                if (!visible(icon)) return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
                 if (!icon.node.isClickable) continue
                 val animations = read.find("iv_message_status_svga", row) ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
-                val animation = animations.any { box in it.parents && visible(it) }
+                val animation = animations.any { it.parents.lastOrNull { parent -> resource(parent) == ROOT } == row }
                 if (MessageParser.nativeSendFailed(icon.node, animation)) return@use MessageParser.SendEvidence(MessageParser.SendStatus.FAILED)
                 return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
             }
