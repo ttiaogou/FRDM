@@ -8,7 +8,6 @@ import com.freedom.core.accessibility.gesture.GestureMotionProfile
 import com.freedom.core.accessibility.gesture.GestureDirectionProfile
 import com.freedom.core.accessibility.gesture.GestureDynamicsSettings
 import com.freedom.core.accessibility.gesture.GesturePauseProfile
-import com.freedom.core.accessibility.gesture.GestureTouchProfile
 import com.freedom.core.accessibility.gesture.GestureSwipeRandomizationProfile
 import com.freedom.core.accessibility.gesture.GestureTrajectoryKind
 import com.freedom.core.accessibility.gesture.GestureVelocityCurve
@@ -62,7 +61,6 @@ internal data class GesturePolicyDecision(
     val motion: GestureMotionProfile? = null,
     val pause: GesturePauseProfile = GesturePauseProfile(),
     val swipeRandomization: GestureSwipeRandomizationProfile = GestureSwipeRandomizationProfile(),
-    val touch: GestureTouchProfile = GestureTouchProfile(),
     val sampleCount: Int = 120,
     val tremorFrequencyHz: Float = 10f,
     val tremorAmplitudePx: Float = 1.2f,
@@ -107,23 +105,11 @@ internal class GesturePolicyManager(
             )
         }
 
-    private fun selectHorizontalPaging(): GesturePolicyDecision? {
-        val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.touch.isValid()) return null
-        return GesturePolicyDecision(
-            algorithmId = GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL,
-            touch = settings.touch,
-        )
-    }
+    private fun selectHorizontalPaging(): GesturePolicyDecision =
+        GesturePolicyDecision(GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL)
 
-    private fun selectTap(): GesturePolicyDecision? {
-        val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.touch.isValid()) return null
-        return GesturePolicyDecision(
-            algorithmId = GestureAlgorithmId.SAFE_UNIFORM_TAP,
-            touch = settings.touch,
-        )
-    }
+    private fun selectTap(): GesturePolicyDecision =
+        GesturePolicyDecision(GestureAlgorithmId.SAFE_UNIFORM_TAP)
 
     private fun selectCurvedSwipe(): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadCurvedSwipeSettings).getOrNull() ?: return null
@@ -146,7 +132,6 @@ internal class GesturePolicyManager(
         curveSettings: CurvedSwipePolicySettings? = null
     ): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.touch.isValid()) return null
 
         val calibration = algorithm == GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER
         val allCandidates = settings.trajectoryCandidates.distinct()
@@ -201,7 +186,6 @@ internal class GesturePolicyManager(
             pause = if (calibration) GesturePauseProfile() else settings.pause,
             swipeRandomization = if (calibration) GestureSwipeRandomizationProfile.DETERMINISTIC
             else settings.swipeRandomization,
-            touch = settings.touch,
             sampleCount = if (trajectory.isTremor() && curveSettings != null) {
                 curveSettings.microPerturbationPathSteps.coerceIn(24, 256)
             } else if (curveSettings != null) {

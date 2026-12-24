@@ -23,8 +23,6 @@ internal class GestureCommand(
     /** Exact runtime/window/display snapshot shared by the request, preview and platform dispatch. */
     val executionContext: GestureExecutionContext,
     val description: String = "",
-    /** Descriptive only: not injectable through AccessibilityService.dispatchGesture(). */
-    internal val touchProfile: GestureTouchProfile = GestureTouchProfile(),
     internal val platformCapabilities: GesturePlatformCapabilityReport =
         GesturePlatformCapabilityReport.ACCESSIBILITY_SERVICE,
     /** Kinematic metadata describes release velocity; post-release fling remains target-app owned. */

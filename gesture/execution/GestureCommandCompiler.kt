@@ -142,8 +142,7 @@ internal class GestureCommandCompiler(
                     ),
                     validationRegion = GestureCoordinateRegion(end.x, start.y, start.x, start.y),
                     executionContext = request.executionContext,
-                    description = request.description,
-                    touchProfile = policyDecision.touch
+                    description = request.description
                 )
             }
             is GestureIntent.Tap -> {
@@ -158,8 +157,7 @@ internal class GestureCommandCompiler(
                     ),
                     validationRegion = tap.validationRegion,
                     executionContext = request.executionContext,
-                    description = request.description,
-                    touchProfile = policyDecision.touch
+                    description = request.description
                 )
             }
             is GestureIntent.DoubleTap -> {
@@ -181,8 +179,7 @@ internal class GestureCommandCompiler(
                     ),
                     validationRegion = tap.validationRegion,
                     executionContext = request.executionContext,
-                    description = request.description,
-                    touchProfile = policyDecision.touch
+                    description = request.description
                 )
             }
             is GestureIntent.VerticalSwipe -> {
@@ -296,8 +293,7 @@ internal class GestureCommandCompiler(
             ),
             validationRegion = region,
             executionContext = executionContext,
-            description = description,
-            touchProfile = policyDecision.touch
+            description = description
         )
     }
 
@@ -419,7 +415,6 @@ internal class GestureCommandCompiler(
             validationRegion = validationRegion,
             executionContext = executionContext,
             description = description,
-            touchProfile = policyDecision.touch,
             releaseVelocityPxPerSecond = plan.motion.releaseVelocityPxPerSecond,
             inertiaEstimate = plan.inertiaEstimate
         )
