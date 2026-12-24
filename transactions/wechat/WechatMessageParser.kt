@@ -109,7 +109,8 @@ object WechatMessageParser {
             if (group.isEmpty()) null else Message(bubble.direction, bubble.box,
                 group.sortedWith(compareBy<Line> { it.box.top }.thenBy { it.box.left })
                     .joinToString("\n") { it.text })
-        }.sortedBy { it.box.top }
-        return messages
+        }.sortedWith(compareBy<Message> { it.box.top }.thenBy { it.box.left })
+        // Collapse equal content only within this observation, preserving first occurrence.
+        return messages.distinctBy { it.direction to it.text }
     }
 }
