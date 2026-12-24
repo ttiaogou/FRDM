@@ -2,8 +2,6 @@ package com.freedom.ui.components
 
 import android.app.Dialog
 import android.content.Context
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.widget.Toast
 import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.ui.floating.FloatingWindowService
@@ -218,20 +216,6 @@ internal fun toggleRunControl(context: Context) {
         Toast.makeText(context, "无障碍服务未连接", Toast.LENGTH_SHORT).show()
         return
     }
-    val launch = context.packageManager.getLaunchIntentForPackage("com.immomo.momo")
-    if (launch == null) {
-        Toast.makeText(context, "无法打开目标应用", Toast.LENGTH_SHORT).show()
-        return
-    }
     if (!FreedomAccessibilityService.startBusiness()) return
-    refreshRunControls(true)
-    try {
-        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: ActivityNotFoundException) {
-        FreedomAccessibilityService.stopBusiness()
-        refreshRunControls()
-    } catch (_: SecurityException) {
-        FreedomAccessibilityService.stopBusiness()
-        refreshRunControls()
-    }
+    refreshRunControls()
 }
