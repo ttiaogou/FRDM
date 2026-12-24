@@ -8,6 +8,7 @@ import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureCoordinateRegion
 import com.freedom.core.accessibility.gesture.GestureGeometryPolicy
 import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureKind
 import com.freedom.core.accessibility.gesture.GestureDynamicsPolicy
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
@@ -64,7 +65,7 @@ internal class GestureCommandCompiler(
             return GestureCommandCompilationResult.Rejected("coordinate_context_changed_before_compile")
         }
         val command = try {
-            compileCommand(validatedRequest, policyDecision, metrics)
+            compileCommand(request, policyDecision, metrics)
         } catch (rejected: GestureCommandCompilationRejected) {
             return GestureCommandCompilationResult.Rejected(rejected.reason)
         } catch (failure: Exception) {
@@ -113,12 +114,10 @@ internal class GestureCommandCompiler(
         }
 
     private fun compileCommand(
-        validatedRequest: ValidatedGestureRequest,
+        request: GestureIntentRequest,
         policyDecision: GesturePolicyDecision,
         metrics: GestureCoordinateContext
     ): GestureCommand? {
-        val request = validatedRequest.request
-
         val displayBounds = ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels)
         // AccessibilityService 无法读取目标应用完整的 WindowInsets；在屏幕边缘保留保守的 24dp 安全带，
         // 避免点击或滑动落入常见的系统边缘手势区域。

@@ -60,6 +60,11 @@ internal data class GestureSpec(
     init {
         require(commands.isNotEmpty() && durationMs > 0 && startDelayMs >= 0)
     }
+
+    fun strokes(): List<GestureStrokeSpec> = buildList {
+        add(GestureStrokeSpec(commands, durationMs, startDelayMs, false, willContinue))
+        addAll(additionalStrokes)
+    }
 }
 
 internal enum class GestureCompletion { COMPLETED, CANCELLED }

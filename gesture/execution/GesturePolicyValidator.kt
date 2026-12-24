@@ -121,18 +121,7 @@ internal class GesturePolicyValidator(
             region.bottom >= metrics.heightPixels.toFloat()
         ) return "validation_region_outside_display"
 
-        val strokes = buildList {
-            add(
-                GestureStrokeSpec(
-                    commands = command.gesture.commands,
-                    durationMs = command.gesture.durationMs,
-                    startDelayMs = command.gesture.startDelayMs,
-                    continuationOfPrevious = false,
-                    willContinue = command.gesture.willContinue
-                )
-            )
-            addAll(command.gesture.additionalStrokes)
-        }
+        val strokes = command.gesture.strokes()
 
         if (command.kind == GestureKind.EDGE_BACK) {
             val stroke = strokes.singleOrNull() ?: return "edge_back_requires_single_stroke"

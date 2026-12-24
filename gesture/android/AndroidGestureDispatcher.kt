@@ -10,7 +10,6 @@ import com.freedom.gesture.api.GestureDispatchGuard
 import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GestureResultListener
 import com.freedom.core.accessibility.api.GestureSpec
-import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.GestureSubmission
 
 /** Only physical Android dispatch and continuation management. */
@@ -41,18 +40,7 @@ internal class AndroidGestureDispatcher(
             }
         }
 
-        val strokes = buildList {
-            add(
-                GestureStrokeSpec(
-                    commands = spec.commands,
-                    durationMs = spec.durationMs,
-                    startDelayMs = spec.startDelayMs,
-                    continuationOfPrevious = false,
-                    willContinue = spec.willContinue
-                )
-            )
-            addAll(spec.additionalStrokes)
-        }
+        val strokes = spec.strokes()
 
         // Convert every path before beginning platform dispatch. A malformed later segment must
         // never leave a finger-down prefix with no valid continuation or release geometry.
