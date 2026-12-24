@@ -1,6 +1,5 @@
 package com.freedom.application.gesture
 
-import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 
 /**
@@ -26,25 +25,3 @@ internal sealed interface GestureRequestValidationResult {
     ) : GestureRequestValidationResult
 }
 
-/**
- * Runtime-only capability proving that one immutable compiled command passed geometry policy.
- * The command itself is immutable and cannot be constructed/copied from outside :gesture-runtime.
- */
-internal class ApprovedGestureCommand private constructor(
-    val command: GestureCommand
-) {
-    internal companion object {
-        /** Production call site is restricted to GesturePolicyValidator.validateAndApprove. */
-        internal fun issueAfterValidation(command: GestureCommand): ApprovedGestureCommand = ApprovedGestureCommand(command)
-    }
-}
-
-internal sealed interface GestureCommandValidationResult {
-    data class Approved(
-        val command: ApprovedGestureCommand
-    ) : GestureCommandValidationResult
-
-    data class Rejected(
-        val reason: String
-    ) : GestureCommandValidationResult
-}

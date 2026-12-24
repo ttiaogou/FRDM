@@ -31,21 +31,6 @@ internal class GesturePolicyValidator(
         }
     }
 
-    /**
-     * The only production transition that can issue ApprovedGestureCommand. Only live coordinate context is checked again
-     * by the coordinator before dispatch.
-     */
-    fun validateAndApprove(command: GestureCommand): GestureCommandValidationResult {
-        val failure = validate(command)
-        return if (failure == null) {
-            GestureCommandValidationResult.Approved(
-                ApprovedGestureCommand.issueAfterValidation(command)
-            )
-        } else {
-            GestureCommandValidationResult.Rejected(failure)
-        }
-    }
-
     private fun validateRequestFields(request: GestureIntentRequest): String? {
         if (request.id.isBlank()) return "request_id_is_blank"
         if (request.description.isBlank()) return "request_description_is_blank"

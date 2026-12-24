@@ -141,12 +141,10 @@ internal class GestureEngine(
                 return
             }
         }
-        when (val validation = validator.validateAndApprove(command)) {
-            is GestureCommandValidationResult.Approved -> Unit
-            is GestureCommandValidationResult.Rejected -> {
-                finish(entry, GestureStatus.NOT_DISPATCHED, validation.reason)
-                return
-            }
+        val failure = validator.validate(command)
+        if (failure != null) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, failure)
+            return
         }
         entry.command = command
         if (!current(entry)) {
