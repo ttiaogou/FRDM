@@ -5,7 +5,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.gesture.api.GestureApi
 import com.freedom.gesture.api.GestureStatus
-import com.freedom.gesture.api.edgeBack
+import com.freedom.transactions.page.unexpectedRecovery
 import com.freedom.gesture.api.swipeUp
 import com.freedom.gesture.api.tap
 import com.freedom.ocr.OcrRecognition
@@ -173,7 +173,7 @@ class DynamicBrowsingBusiness(
                         }
                         if (roundDurationMs != null && !recoveryAttempted && nativeActive(page)) {
                             recoveryAttempted = true
-                            gesture.edgeBack(service, page, description = "dynamic-home-unexpected-recovery")
+                            gesture.unexpectedRecovery(service, page, description = "dynamic-home-unexpected-recovery")
                             continue
                         }
                         if (recoveryAttempted)
@@ -224,7 +224,7 @@ class DynamicBrowsingBusiness(
                         if (region == null) {
                             if (!recoveryAttempted && nativeActive(page)) {
                                 recoveryAttempted = true
-                                gesture.edgeBack(service, page, description = "dynamic-home-unexpected-recovery")
+                                gesture.unexpectedRecovery(service, page, description = "dynamic-home-unexpected-recovery")
                                 continue
                             }
                             RuntimeLog.fault("动态首页", "入口目标", "HOME_ACTION_REGION_UNAVAILABLE")
