@@ -122,10 +122,16 @@ internal class GestureEngine(
             if (closed || active != null || pending.isEmpty()) return
             pending.removeFirst().also { active = it }
         }
-        val validated = validator.validateRequest(entry.request) as? GestureRequestValidationResult.Accepted
+        val validated = when (val validation = validator.validateRequest(entry.request)) {
+            is GestureRequestValidationResult.Accepted -> validation
+            is GestureRequestValidationResult.Rejected -> {
+                finish(entry, GestureStatus.NOT_DISPATCHED, validation.reason)
+                return
+            }
+        }
         val decision = runCatching { policies.select(entry.request) }.getOrNull()
-        if (validated == null || decision == null) {
-            finish(entry, GestureStatus.NOT_DISPATCHED, "invalid_request_or_policy")
+        if (decision == null) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, "invalid_policy")
             return
         }
         val command = when (val compiled = compiler.compile(validated.request, decision)) {
