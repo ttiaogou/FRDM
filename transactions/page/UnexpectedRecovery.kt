@@ -21,7 +21,8 @@ fun GestureApi.unexpectedRecovery(
             val target = tree.walk(Entry(root, emptyList())).firstOrNull {
                 it.node.isClickable && tree.usable(it) &&
                     (it.node.text?.contains("退出") == true ||
-                        it.node.viewIdResourceName?.contains("close") == true)
+                        it.node.viewIdResourceName?.contains("close") == true ||
+                        it.node.text?.toString() == "取消")
             }
             if (target != null)
                 tap(service, root, target.node.bounds, description = "$description-close")
