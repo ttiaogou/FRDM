@@ -163,8 +163,7 @@ object MomoMessages {
                 slot.collectionItemInfo?.rowIndex?.let { it in before until count } == true
             }.flatMap { slot ->
                 read.find(OUTGOING_AVATAR, slot).orEmpty().mapNotNull { marker ->
-                    if (marker.parents.any { resource(it) == CONTAINER }) null
-                    else marker.parents.lastOrNull { resource(it) == ROOT }
+                    marker.parents.lastOrNull { resource(it) == ROOT }
                 }
             }.distinct()
             val row = added.singleOrNull() ?: return@use MessageParser.SendEvidence(MessageParser.SendStatus.UNKNOWN)
