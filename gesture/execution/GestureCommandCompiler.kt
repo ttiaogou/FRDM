@@ -226,7 +226,7 @@ internal class GestureCommandCompiler(
                 val viewport = intersect(intent.viewport, systemGestureSafeBounds, pagingBounds) ?: return null
                 compileHorizontalPagingSwipe(
                     request.id, request.description, viewport, intent.direction,
-                    policyDecision, request.executionContext
+                    request.executionContext
                 )
             }
             is GestureIntent.CalibrationSwipe -> {
@@ -252,7 +252,6 @@ internal class GestureCommandCompiler(
         description: String,
         viewport: ScreenRect,
         direction: HorizontalPagingDirection,
-        policyDecision: GesturePolicyDecision,
         executionContext: com.freedom.core.accessibility.gesture.GestureExecutionContext
     ): GestureCommand? {
         val region = GestureGeometryPolicy.validationRegion(viewport) ?: return null
