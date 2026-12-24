@@ -4,6 +4,7 @@ import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result
 import com.freedom.transactions.dynamic.DynamicDetailTransaction.Result.Status
 
 import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.unexpectedRecovery
 import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.usable
 import com.freedom.transactions.page.walkNodes
@@ -180,7 +181,7 @@ internal class DynamicReadingTransaction(
         val surface = DynamicReadingPage.read(page, entered, facts = false, returnOnly = true)
         if (surface == null)
             return returnToParent(parentMatches, readingFailure = reason) {
-                gestureTool.edgeBack(service, page, description = "dynamic-unexpected-recovery")
+                gestureTool.unexpectedRecovery(service, page, description = "dynamic-unexpected-recovery")
             }
         val close = surface.close
         if (close == null) {
@@ -220,7 +221,7 @@ internal class DynamicReadingTransaction(
                         val reason = if (entered == null) "DETAIL_ENTRY_UNCONFIRMED" else "DETAIL_READING_SURFACE_LOST"
                         RuntimeLog.fault("动态详情", "事务结果", reason)
                         return returnToParent(parentMatches, readingFailure = reason) {
-                            gestureTool.edgeBack(service, page, description = "dynamic-unexpected-recovery")
+                            gestureTool.unexpectedRecovery(service, page, description = "dynamic-unexpected-recovery")
                         }
                     }
                     if (entered == null) {
