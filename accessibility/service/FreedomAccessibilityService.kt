@@ -17,6 +17,7 @@ import com.freedom.ai.api.AiModelSystem
 import com.freedom.ocr.OcrManager
 import com.freedom.transactions.conversation.createConversationTransaction
 import com.freedom.transactions.message.createMessageTransaction
+import com.freedom.transactions.wechat.WechatMessageTransaction
 import com.freedom.transactions.profile.createProfileVisitTransaction
 import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import com.freedom.gesture.api.AndroidGestureSystem
@@ -43,6 +44,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         fun stopBusiness() { nativeService?.setRunning(false) }
 
     }
+
+    private val wechatMessage = WechatMessageTransaction()
 
     private val nativeChange = Object()
     private var changeMarker = 0L
@@ -179,7 +182,13 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (!windowChanged && eventPackage != null && eventPackage !in supportedPackages) return
         val root = rootInActiveWindow
         val belongsToTarget = try {
-            root?.packageName?.toString() in supportedPackages
+            val activePackage = root?.packageName?.toString()
+            if (running && activePackage == "com.tencent.mm" && root != null) {
+                wechatMessage.recognize(event, activePackage, root.windowId)?.let {
+                    RuntimeLog.normal("微信消息事务", "页面识别", it.toShortString())
+                }
+            }
+            activePackage in supportedPackages
         } finally {
             @Suppress("DEPRECATION")
             root?.recycle()
