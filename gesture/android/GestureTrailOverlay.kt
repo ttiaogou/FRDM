@@ -123,7 +123,7 @@ internal class GestureTrailOverlay {
                 endPoint = commands.lastOrNull()?.let(::endPointOf)
             )
         }
-        return rendered.takeIf { it.isNotEmpty() }
+        return rendered
     }
 
     private fun endPointOf(command: GesturePathCommand): GesturePoint =
@@ -323,8 +323,7 @@ internal class GestureTrailOverlay {
 
         fun finishCommand(id: String): Boolean {
             if (commandId != id || mode != Mode.COMMAND) return false
-            commandAnimator?.cancel()
-            commandAnimator = null
+            stopAnimation()
             commandElapsedMs = commandTotalDurationMs
             statusLabel = statusLabel.replace("执行中", "已完成")
             invalidate()
@@ -333,8 +332,7 @@ internal class GestureTrailOverlay {
 
         fun cancelCommand(id: String): Boolean {
             if (commandId != id || mode != Mode.COMMAND) return false
-            commandAnimator?.cancel()
-            commandAnimator = null
+            stopAnimation()
             statusLabel = statusLabel.replace("执行中", "已中断")
             invalidate()
             return true
@@ -345,16 +343,10 @@ internal class GestureTrailOverlay {
             label: String
         ): Boolean {
             if (commandId != id || mode != Mode.COMMAND) return false
-            commandAnimator?.cancel()
-            commandAnimator = null
+            stopAnimation()
             statusLabel = label
             invalidate()
             return true
-        }
-
-        fun setStatus(label: String) {
-            statusLabel = label
-            invalidate()
         }
 
         fun clearDrawing() {
@@ -381,10 +373,7 @@ internal class GestureTrailOverlay {
             getLocationOnScreen(screenLocation)
             canvas.save()
             canvas.translate(-screenLocation[0].toFloat(), -screenLocation[1].toFloat())
-            when (mode) {
-                Mode.NONE -> Unit
-                Mode.COMMAND -> drawCommand(canvas)
-            }
+            drawCommand(canvas)
             if (statusLabel.isNotBlank()) drawStatus(canvas, statusLabel)
             canvas.restore()
         }
