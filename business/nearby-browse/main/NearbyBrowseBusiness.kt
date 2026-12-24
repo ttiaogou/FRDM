@@ -5,6 +5,7 @@ import com.freedom.runtimelog.RuntimeLog
 
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.selectedMainTab
+import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -43,10 +44,14 @@ class NearbyBrowseBusiness(
 
     @Suppress("DEPRECATION")
     fun execute() {
+        var recoveryAttempts = 0
         while (!Thread.currentThread().isInterrupted) {
             var owned: AccessibilityNodeInfo? = null
             try {
-                val root = service.rootInActiveWindow ?: return
+                val root = service.rootInActiveWindow ?: run {
+                    if (recoveryAttempts > 0) stopRound("SOURCE_NOT_CONFIRMED", "FAULT")
+                    return
+                }
                 owned = root
                 if (root.packageName?.toString()?.let { it != "com.immomo.momo" } == true) {
                     if (roundActive) stopRound("ROUND_DEFERRED")
@@ -54,10 +59,21 @@ class NearbyBrowseBusiness(
                 }
                 val category = NearbyPage.selectedCategory(root)
                 if (category != "附近") {
-                    if (roundActive && (category == "动态" || category == "AI小陌" ||
-                            selectedMainTab(root)?.let { it != "maintab_layout_nearby" } == true)) stopRound("ROUND_DEFERRED")
+                    if (!roundActive) return
+                    if (category != null || selectedMainTab(root) != null) {
+                        stopRound("ROUND_DEFERRED")
+                        return
+                    }
+                    // 附近任务阻断时最多恢复两次，每次重新确认原主页。
+                    if (recoveryAttempts < 2 && nativeActive(root) && !Thread.currentThread().isInterrupted) {
+                        recoveryAttempts++
+                        gesture.edgeBack(service, root, description = "nearby-unexpected-recovery")
+                        continue
+                    }
+                    stopRound("SOURCE_NOT_CONFIRMED", "FAULT")
                     return
                 }
+                recoveryAttempts = 0
                 if (!roundActive) {
                     val target = NearbyPage.refreshControl(root) ?: return
                     if (gesture.tap(service, root, target, description = "nearby-entry-refresh") != GestureStatus.COMPLETED) return
@@ -148,11 +164,8 @@ class NearbyBrowseBusiness(
                 }
                 RuntimeLog.normal("附近", "资料查阅结束",
                     "status=${visit.status}; reason=${visit.reason}; childReturnResult=$returned")
-                if (!returned) {
-                    report("SOURCE_NOT_CONFIRMED", "FAULT")
-                    stopRound("ROUND_DEFERRED")
-                    return false
-                }
+                // 交回附近主循环，复用原主页感知与阻断出口。
+                if (!returned) return true
                 return true
             }
 
