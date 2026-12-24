@@ -150,8 +150,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                     }
                     try {
                         if (page != null && running && !Thread.currentThread().isInterrupted) {
-                            val lines = wechatMessage.read(this, ocr, page) { running && targetWindow }
-                            if (lines != null) RuntimeLog.normal("微信消息事务", "OCR完成", "行数=${lines.size}")
+                            val messages = wechatMessage.read(this, ocr, page) { running && targetWindow }
+                            if (messages != null) RuntimeLog.normal("微信消息事务", "消息解析完成", "条数=${messages.size}")
                         }
                         if (running && targetWindow && !Thread.currentThread().isInterrupted) privateMessages?.execute()
                         if (running && targetWindow && !Thread.currentThread().isInterrupted) receivedGreetings?.execute()

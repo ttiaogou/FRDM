@@ -4,7 +4,6 @@ import android.graphics.Rect
 import android.graphics.Bitmap
 import android.accessibilityservice.AccessibilityService
 import com.freedom.ocr.OcrRecognition
-import com.freedom.ocr.OcrLineResult
 import com.freedom.transactions.screenshot.captureNative
 import com.freedom.runtimelog.RuntimeLog
 import android.view.accessibility.AccessibilityEvent
@@ -27,11 +26,11 @@ class WechatMessageTransaction {
         } finally { root.recycle() }
     }
 
-    fun read(service: AccessibilityService, ocr: OcrRecognition, page: Page, current: () -> Boolean): List<OcrLineResult>? {
+    fun read(service: AccessibilityService, ocr: OcrRecognition, page: Page, current: () -> Boolean): List<WechatMessageParser.Message>? {
         if (android.os.Build.VERSION.SDK_INT < 30 || !current()) return null
         val window = windowBounds(service, page) ?: return null
         fun valid() = current() && !Thread.currentThread().isInterrupted && windowBounds(service, page) == window
-        return captureNative<List<OcrLineResult>?>(service, page.windowId, window, ::valid, { 2000L },
+        return captureNative<List<WechatMessageParser.Message>?>(service, page.windowId, window, ::valid, { 2000L },
             { _, _ -> null }, { null }, { _ -> null }) { bitmap, source, _ ->
             if (!source.contains(page.bounds) || !valid()) return@captureNative null
             val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative null
@@ -40,7 +39,7 @@ class WechatMessageTransaction {
                     page.bounds.top - source.top, page.bounds.width(), page.bounds.height())
                 try {
                     val lines = ocr.recognize(crop)
-                    if (valid()) lines else null
+                    if (valid()) WechatMessageParser.parse(crop, lines).takeIf { valid() } else null
                 } finally { if (crop !== pixels) crop.recycle() }
             } finally { pixels.recycle() }
         }.also { if (it == null && current()) RuntimeLog.fault("微信消息事务", "截图及OCR", "未取得有效结果") }
