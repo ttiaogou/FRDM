@@ -34,7 +34,7 @@ internal class GestureTrailOverlay {
     private var windowManager: WindowManager? = null
     private var trailView: TrailView? = null
     private var attached = false
-    private val removeRunnable = Runnable { isolate("remove") { removeOnMainThread() } }
+    private val clearDrawingRunnable = Runnable { isolate("clear_drawing") { trailView?.clearDrawing() } }
 
     fun showGesture(context: Context, command: GestureCommand) {
         runOnMain {
@@ -43,7 +43,7 @@ internal class GestureTrailOverlay {
                     ?: return@runCatching "visualization_path_unavailable"
                 val view = ensureAttached(context)
                     ?: return@runCatching "visualization_overlay_unavailable"
-                mainHandler.removeCallbacks(removeRunnable)
+                mainHandler.removeCallbacks(clearDrawingRunnable)
                 view.showCommand(command, renderedStrokes)
                 null
             }.getOrElse { "visualization_failed: ${it.javaClass.simpleName}" }
@@ -57,8 +57,8 @@ internal class GestureTrailOverlay {
         runOnMain {
             val view = trailView ?: return@runOnMain
             if (!view.finishCommand(commandId)) return@runOnMain
-            mainHandler.removeCallbacks(removeRunnable)
-            mainHandler.postDelayed(removeRunnable, SWIPE_HOLD_AFTER_COMPLETE_MS)
+            mainHandler.removeCallbacks(clearDrawingRunnable)
+            mainHandler.postDelayed(clearDrawingRunnable, SWIPE_HOLD_AFTER_COMPLETE_MS)
         }
     }
 
@@ -66,8 +66,8 @@ internal class GestureTrailOverlay {
         runOnMain {
             val view = trailView ?: return@runOnMain
             if (!view.cancelCommand(commandId)) return@runOnMain
-            mainHandler.removeCallbacks(removeRunnable)
-            mainHandler.postDelayed(removeRunnable, CANCEL_HOLD_MS)
+            mainHandler.removeCallbacks(clearDrawingRunnable)
+            mainHandler.postDelayed(clearDrawingRunnable, CANCEL_HOLD_MS)
         }
     }
 
@@ -93,8 +93,8 @@ internal class GestureTrailOverlay {
         runOnMain {
             val view = trailView ?: return@runOnMain
             if (!view.showCommandResult(commandId, label)) return@runOnMain
-            mainHandler.removeCallbacks(removeRunnable)
-            mainHandler.postDelayed(removeRunnable, holdMs)
+            mainHandler.removeCallbacks(clearDrawingRunnable)
+            mainHandler.postDelayed(clearDrawingRunnable, holdMs)
         }
     }
 
@@ -357,6 +357,18 @@ internal class GestureTrailOverlay {
             invalidate()
         }
 
+        fun clearDrawing() {
+            stopAnimation()
+            mode = Mode.NONE
+            commandId = null
+            renderedStrokes = emptyList()
+            commandElapsedMs = 0L
+            commandTotalDurationMs = 1L
+            statusLabel = ""
+            progressPath.reset()
+            invalidate()
+        }
+
         fun stopAnimation() {
             commandAnimator?.cancel()
             commandAnimator = null
@@ -364,6 +376,7 @@ internal class GestureTrailOverlay {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
+            if (mode == Mode.NONE) return
             val screenLocation = IntArray(2)
             getLocationOnScreen(screenLocation)
             canvas.save()
