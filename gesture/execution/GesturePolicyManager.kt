@@ -33,14 +33,6 @@ internal fun interface GesturePolicySettingsProvider {
     fun loadDynamicsSettings(): GestureDynamicsSettings = GestureDynamicsSettings()
 }
 
-internal object DefaultGesturePolicySettingsProvider : GesturePolicySettingsProvider {
-    override fun loadCurvedSwipeSettings() =
-        CurvedSwipePolicySettings(
-            curveOffsetRatio = 0.012f,
-            microPerturbationFrequencyHz = 10f
-        )
-}
-
 internal enum class GestureAlgorithmId {
     SAFE_UNIFORM_TAP,
     VERTICAL_CUBIC_BEZIER,
@@ -80,7 +72,7 @@ internal class GesturePolicyManager(
     fun select(request: GestureIntentRequest): GesturePolicyDecision? =
         when (val intent = request.intent) {
             is GestureIntent.Tap,
-            is GestureIntent.DoubleTap -> selectTap()
+            is GestureIntent.DoubleTap -> GesturePolicyDecision(GestureAlgorithmId.SAFE_UNIFORM_TAP)
             is GestureIntent.VerticalSwipe -> selectMotion(
                 GestureAlgorithmId.VERTICAL_CUBIC_BEZIER,
                 baseAngle = if (intent.direction == VerticalSwipeDirection.UP) -90f else 90f,
@@ -96,19 +88,13 @@ internal class GesturePolicyManager(
                     GestureIntentAxis.FREE_ANGLE -> GestureAxis.FREE_ANGLE
                 }
             )
-            is GestureIntent.HorizontalPagingSwipe -> selectHorizontalPaging()
+            is GestureIntent.HorizontalPagingSwipe -> GesturePolicyDecision(GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL)
             GestureIntent.EdgeBack -> GesturePolicyDecision(GestureAlgorithmId.EDGE_BACK)
             is GestureIntent.CalibrationSwipe -> selectMotion(
                 GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER,
                 baseAngle = -90f, axis = GestureAxis.VERTICAL
             )
         }
-
-    private fun selectHorizontalPaging(): GesturePolicyDecision =
-        GesturePolicyDecision(GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL)
-
-    private fun selectTap(): GesturePolicyDecision =
-        GesturePolicyDecision(GestureAlgorithmId.SAFE_UNIFORM_TAP)
 
     private fun selectCurvedSwipe(): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadCurvedSwipeSettings).getOrNull() ?: return null
