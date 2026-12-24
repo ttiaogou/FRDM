@@ -74,7 +74,7 @@ internal data class GesturePolicyDecision(
 
 /**
  * Chooses the compatible path family and motion profile independently for each request. Low-level
- * parameters never enter Business GestureIntent. All invalid settings fail closed.
+ * parameters never enter Business GestureIntent. Selected parameters are validated by their consumers.
  */
 internal class GesturePolicyManager(
     private val settingsProvider: GesturePolicySettingsProvider,
@@ -146,7 +146,7 @@ internal class GesturePolicyManager(
         curveSettings: CurvedSwipePolicySettings? = null
     ): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.isValid()) return null
+        if (!settings.touch.isValid()) return null
 
         val calibration = algorithm == GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER
         val allCandidates = settings.trajectoryCandidates.distinct()
@@ -180,11 +180,7 @@ internal class GesturePolicyManager(
         val direction = settings.direction.copy(
             axis = axis,
             // Preserve the semantic direction (UP/DOWN or the requested angle); policy offsets may rotate it.
-            baseAngleDegrees = baseAngle,
-            curveAmplitudePx = curveSettings?.let {
-                // Ratio is converted to physical pixels only after the viewport is available in Compiler.
-                settings.direction.curveAmplitudePx
-            } ?: settings.direction.curveAmplitudePx
+            baseAngleDegrees = baseAngle
         )
         val motion = GestureMotionProfile(
             mode = motionMode,
@@ -227,12 +223,6 @@ internal class GesturePolicyManager(
             GestureTrajectoryKind.RANDOM_PHASE_2D_TREMOR -> true
             else -> false
         }
-
-    private fun GestureDynamicsSettings.isValid(): Boolean =
-        trajectoryCandidates.isNotEmpty() &&
-            velocityCurveCandidates.isNotEmpty() &&
-            motionModeCandidates.distinct().size == motionModeCandidates.size &&
-            touch.isValid()
 
     private fun CurvedSwipePolicySettings.isValid(): Boolean =
         maxCurveOffsetRatio.isFinite() &&
