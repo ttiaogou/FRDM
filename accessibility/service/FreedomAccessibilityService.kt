@@ -151,9 +151,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                     }
                     try {
                         if (page != null && running && activePackage == "com.tencent.mm" && !Thread.currentThread().isInterrupted) {
-                            val observed = boundary
                             val messages = wechatMessage.read(this, ocr, page) {
-                                running && activePackage == "com.tencent.mm" && currentChange() == observed
+                                running && activePackage == "com.tencent.mm"
                             }
                             if (messages != null) RuntimeLog.normal("微信消息事务", "消息解析完成", "条数=${messages.size}")
                         }

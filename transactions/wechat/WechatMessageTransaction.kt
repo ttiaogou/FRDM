@@ -27,20 +27,29 @@ class WechatMessageTransaction {
     }
 
     fun read(service: AccessibilityService, ocr: OcrRecognition, page: Page, current: () -> Boolean): List<WechatMessageParser.Message>? {
-        if (android.os.Build.VERSION.SDK_INT < 30 || !current()) return null
-        val window = windowBounds(service, page) ?: return null
+        fun fail(reason: String): Nothing? {
+            RuntimeLog.fault("微信消息事务", "截图及OCR", reason)
+            return null
+        }
+        if (android.os.Build.VERSION.SDK_INT < 30) return fail("SCREENSHOT_API_UNAVAILABLE")
+        if (!current()) return fail("WINDOW_OR_RUN_INACTIVE")
+        val window = windowBounds(service, page) ?: return fail("NATIVE_WINDOW_BOUNDS_UNAVAILABLE")
         fun valid() = current() && !Thread.currentThread().isInterrupted && windowBounds(service, page) == window
         return captureNative<List<WechatMessageParser.Message>?>(service, page.windowId, window, ::valid, { 2000L },
-            { _, _ -> null }, { null }, { _ -> null }) { bitmap, source, _ ->
-            if (bitmap.width != source.width() || bitmap.height != source.height() ||
-                !source.contains(page.bounds) || !valid()) return@captureNative null
-            val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative null
+            { _, _ -> null }, { null }, { _ -> null }, failureReason = { fail(it) }) { bitmap, source, _ ->
+            if (bitmap.width != source.width() || bitmap.height != source.height()) return@captureNative fail("SOURCE_BITMAP_SIZE_MISMATCH")
+            if (!source.contains(page.bounds)) return@captureNative fail("LIST_OUTSIDE_SOURCE")
+            if (!valid()) return@captureNative fail("WINDOW_CHANGED_BEFORE_CROP")
+            val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative fail("BITMAP_COPY_FAILED")
             try {
                 val crop = Bitmap.createBitmap(pixels, page.bounds.left - source.left,
                     page.bounds.top - source.top, page.bounds.width(), page.bounds.height())
                 try {
-                    val lines = ocr.recognize(crop)
-                    if (valid()) WechatMessageParser.parse(crop, lines).takeIf { valid() }?.also { messages ->
+                    val lines = try { ocr.recognize(crop) } catch (failure: Exception) {
+                        if (failure is InterruptedException) Thread.currentThread().interrupt()
+                        return@captureNative fail("OCR: ${failure.javaClass.simpleName}: ${failure.message}")
+                    }
+                    if (valid()) WechatMessageParser.parse(crop, lines).takeIf { valid() || run { fail("WINDOW_CHANGED_AFTER_PARSE"); false } }?.also { messages ->
                         // Temporary device-test evidence; remove before final delivery.
                         val facts = org.json.JSONArray()
                         messages.forEachIndexed { index, message ->
@@ -55,10 +64,10 @@ class WechatMessageTransaction {
                             .put("windowId", page.windowId)
                             .put("listBounds", page.bounds.toShortString())
                             .put("messages", facts).toString())
-                    } else null
+                    } else fail("WINDOW_CHANGED_AFTER_OCR")
                 } finally { if (crop !== pixels) crop.recycle() }
             } finally { pixels.recycle() }
-        }.also { if (it == null && current()) RuntimeLog.fault("微信消息事务", "截图及OCR", "未取得有效结果") }
+        }
     }
 
     fun recognize(event: AccessibilityEvent, activePackage: String?, activeWindowId: Int): Rect? {
