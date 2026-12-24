@@ -18,7 +18,7 @@ import com.freedom.transactions.profile.ProfileVisitTransaction
 import java.util.UUID
 import kotlin.random.Random
 
-/** Owns the original list, advertisement, profile visit and local budget. */
+/** Owns the original list, profile visit and local budget. */
 class NearbyBrowseBusiness(
     private val service: AccessibilityService,
     private val gesture: GestureApi,
@@ -34,13 +34,11 @@ class NearbyBrowseBusiness(
     }
 
     private var deadline = 0L
-    private var closeAttempted = false
 
 
     private fun stopRound(reason: String = "ROUND_ABORTED", nature: String = "NORMAL") {
         if (roundActive) report(reason, nature)
         roundActive = false
-        closeAttempted = false
     }
 
     @Suppress("DEPRECATION")
@@ -85,27 +83,16 @@ class NearbyBrowseBusiness(
 
     private fun drive(page: AccessibilityNodeInfo): Boolean {
         if (clock() >= deadline) {
-            val ad = NearbyPage.exitAdvertisement(page)
-            if (ad == null) closeAttempted = false
-            val target = NearbyPage.dynamicControl(page, ad)
-            if (target == null) {
-                if (ad?.close != null && !closeAttempted) return closeAdvertisement(page, ad.close)
-                return false
-            }
+            val target = NearbyPage.dynamicControl(page) ?: return false
             finish(page, target)
             return false
         }
         val scope = NearbyPage.listScope(page) ?: return false
         scope.use {
-            val ad = scope.advertisement()
-            if (ad == null) closeAttempted = false
-
-            if (ad?.close != null && !closeAttempted) return closeAdvertisement(page, ad.close)
-
-            val region = scope.scrollRegion(ad)
+            val region = scope.scrollRegion()
             val preferProfile = random.nextInt(100) >= 70
             val target = if (preferProfile || region == null)
-                scope.read(ad)?.randomOrNull(random)
+                scope.read()?.randomOrNull(random)
             else null
             if (target != null) {
                 RuntimeLog.normal("附近", "资料目标", "资料入口已选中")
@@ -181,18 +168,6 @@ class NearbyBrowseBusiness(
             val submitted = gesture.submitDirect(service, page, request)
             return submitted == GestureStatus.COMPLETED
         }
-    }
-
-    private fun closeAdvertisement(page: AccessibilityNodeInfo, close: Rect): Boolean {
-        val coordinates = gesture.coordinates() ?: return false
-        val actionId = UUID.randomUUID().toString()
-        val rect = ScreenRect(close.left, close.top, close.right, close.bottom)
-        RuntimeLog.normal("附近", "广告关闭目标", "关闭控件已选中")
-        closeAttempted = true
-        val request = GestureIntentRequest(actionId, GestureIntent.Tap(rect, rect, 90L),
-            GestureExecutionContext(coordinates), "nearby-ad-close")
-        val status = gesture.submitDirect(service, page, request)
-        return status == GestureStatus.COMPLETED
     }
 
     private fun finish(page: AccessibilityNodeInfo, target: Rect) {

@@ -8,7 +8,6 @@ import com.freedom.transactions.page.id
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.usable
-import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.subtract
 import com.freedom.transactions.page.activeBounds
 import com.freedom.transactions.page.overlappingControls
@@ -84,44 +83,27 @@ internal object NearbyPage {
             val list = read.walk(listRoot) { !it.kind("RecyclerView") }
                 .singleOrNull { it.kind("RecyclerView") } ?: return null
             retained = true
-            return ListScope(window, listRoot, list, read)
+            return ListScope(window, list, read)
         } catch (_: NearbyRead.Unavailable) { return null }
         finally { if (!retained) read.close() }
     }
 
-    internal data class Advertisement(val close: Rect?, val bounds: Rect? = null)
-    private fun unobstructed(region: Rect, ad: Advertisement?) =
-        ad == null || ad.bounds?.let { region.intersection(it) == null } == true
-
     /** Borrow the page only for this actual list read. The caller closes the scope. */
     internal class ListScope(
         private val window: Rect,
-        private val root: AccessibilityNodeInfo,
         private val list: AccessibilityNodeInfo,
         private val reader: NearbyRead
     ) : AutoCloseable {
-        fun advertisement(): Advertisement? = try {
-            NearbyPage.advertisement(root, window, list, reader)
-        } catch (_: NearbyRead.Unavailable) { Advertisement(null) }
-
-        fun read(ad: Advertisement?): List<Rect>? =
-            try { NearbyPage.read(window, list, reader, ad) }
+        fun read(): List<Rect>? =
+            try { NearbyPage.read(window, list, reader) }
             catch (_: NearbyRead.Unavailable) { null }
 
-        fun scrollRegion(ad: Advertisement?): Rect? =
-            NearbyPage.scrollRegion(window, list, ad)
+        fun scrollRegion(): Rect? = NearbyPage.scrollRegion(window, list)
 
         override fun close() = reader.close()
     }
 
-    fun exitAdvertisement(page: AccessibilityNodeInfo): Advertisement? {
-        val window = activeBounds(page) ?: return Advertisement(null)
-        return try {
-            NearbyRead(page).use { advertisement(page, window, null, it) }
-        } catch (_: NearbyRead.Unavailable) { Advertisement(null) }
-    }
-
-    fun dynamicControl(page: AccessibilityNodeInfo, ad: Advertisement?): Rect? {
+    fun dynamicControl(page: AccessibilityNodeInfo): Rect? {
         val window = activeBounds(page) ?: return null
         return try {
             NearbyRead(page).use { reader ->
@@ -132,79 +114,19 @@ internal object NearbyPage {
                             !title.protected() && title.text?.toString() == "动态" && title.isVisibleToUser
                         }
                 } ?: return null
-                tab.bounds.takeIf { tabs.bounds.contains(it) && window.contains(it) && unobstructed(it, ad) }
+                tab.bounds.takeIf { tabs.bounds.contains(it) && window.contains(it) }
             }
         } catch (_: NearbyRead.Unavailable) { null }
     }
 
-    /** Advertisement detection only scans branches outside people lists. */
-    private fun advertisement(root: AccessibilityNodeInfo, window: Rect, list: AccessibilityNodeInfo?,
-                              read: NearbyRead): Advertisement? {
-        val adLabels = setOf("帮我找", "还没有找合适的？", "小陌按你的偏好找人")
-        var label: AccessibilityNodeInfo? = null
-        var hasLabel = false
-        var structural = false
-        val candidates = ArrayList<Pair<AccessibilityNodeInfo, List<AccessibilityNodeInfo>>>()
-        // Keep only the relevant label and plausible three-child containers.
-        // A second primary label is already sufficient to reject a close action.
-        for (node in read.walk(root) { it != list && (list != null || !it.kind("RecyclerView")) }) {
-            if (node == list || !node.isVisibleToUser) continue
-            if (node.kind("TextView") && !node.protected()) {
-                val text = node.text?.toString()
-                if (text in adLabels) hasLabel = true
-                if (text == "帮我找") {
-                    if (label != null) return Advertisement(null)
-                    label = node
-                }
-            }
-            if (!node.kind("FrameLayout") || !node.isClickable || node.childCount != 3) continue
-            val children = read.children(node)
-            if (!children[0].kind("ImageView") || !children[1].kind("ViewGroup")) continue
-            candidates.add(node to children)
-            if (!structural && children[0].bounds == node.bounds && children[2].kind("FrameLayout") &&
-                children[2].bounds.left >= children[1].bounds.right &&
-                read.children(children[2]).singleOrNull()?.kind("ImageView") == true) structural = true
-        }
-        if (!hasLabel && !structural) return null
-        val primary = label ?: return Advertisement(null)
-        val (ad, children) = candidates.singleOrNull { (_, nodes) ->
-            var primaryFound = false
-            var secondary = false
-            var detail = false
-            for (field in read.walk(nodes[1])) {
-                if (field.protected()) continue
-                if (field == primary) primaryFound = true
-                when (field.text?.toString()) {
-                    "还没有找合适的？" -> secondary = true
-                    "小陌按你的偏好找人" -> detail = true
-                }
-                if (primaryFound && secondary && detail) break
-            }
-            primaryFound && secondary && detail
-        } ?: return Advertisement(null)
-        val bounds = ad.bounds.takeIf { it.valid() && window.contains(it) && children.all { child -> it.contains(child.bounds) } }
-            ?: return Advertisement(null)
-        val close = children[2].takeIf {
-            it.kind("FrameLayout") && it.usable() &&
-                read.children(it).singleOrNull()?.let { image -> image.kind("ImageView") && image.isVisibleToUser } == true &&
-                bounds.contains(it.bounds) && it.bounds.left >= children[1].bounds.right
-        }
-        return Advertisement(close?.bounds, bounds)
-    }
-
-    private fun scrollRegion(window: Rect, list: AccessibilityNodeInfo, ad: Advertisement?): Rect? {
+    private fun scrollRegion(window: Rect, list: AccessibilityNodeInfo): Rect? {
         val viewport = list.bounds.takeIf { it.valid() && list.isVisibleToUser && window.contains(it) } ?: return null
         if (!list.usable()) return null
-        return when {
-            ad == null -> viewport
-            ad.bounds == null -> null
-            else -> viewport.subtract(ad.bounds).maxByOrNull { it.width().toLong() * it.height() }
-        }
+        return viewport
     }
 
     /** Positive one-body structure, without reading names or special-entry labels. */
-    private fun read(window: Rect, list: AccessibilityNodeInfo, read: NearbyRead,
-                     ad: Advertisement?): List<Rect>? {
+    private fun read(window: Rect, list: AccessibilityNodeInfo, read: NearbyRead): List<Rect>? {
         val viewport = list.bounds.takeIf { it.valid() && list.isVisibleToUser && window.contains(it) } ?: return null
         val people = read.children(list).mapNotNull { row ->
             if (!row.kind("FrameLayout") || !row.usable() || !viewport.contains(row.bounds) ||
@@ -220,7 +142,7 @@ internal object NearbyPage {
             if (!avatar.kind("FrameLayout") || read.walk(avatar).none { it.kind("ImageView") && it.isVisibleToUser } ||
                 !info.kind("ViewGroup") || read.walk(info).filter { it.kind("TextView") && it.isVisibleToUser }.take(2).count() < 2)
                 return@mapNotNull null
-            body.bounds.takeIf { unobstructed(it, ad) }
+            body.bounds
         }
         return people
     }
