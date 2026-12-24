@@ -3,7 +3,6 @@ package com.freedom.adapters.accessibility.android
 import android.content.Context
 import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureVisualizationPort
-import com.freedom.core.accessibility.gesture.GestureVisualizationResult
 
 /** Android accessibility-overlay adapter for the shared screen-gesture visualization port. */
 internal class AndroidGestureVisualizer(
@@ -11,7 +10,7 @@ internal class AndroidGestureVisualizer(
 ) : GestureVisualizationPort {
     private val overlay = GestureTrailOverlay()
 
-    override fun show(command: GestureCommand): GestureVisualizationResult =
+    override fun show(command: GestureCommand) =
         overlay.showGesture(serviceContext, command)
 
     override fun onCompleted(command: GestureCommand) = overlay.completeGesture(command.id)
