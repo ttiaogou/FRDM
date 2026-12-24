@@ -175,8 +175,9 @@ internal object GestureDynamicsPolicy {
             return reject("path_length_invalid:total=$totalLength")
         }
 
-        val resolved = resolveMotion(totalLength, effectiveDurationMs, effectiveMotion)
-            ?: return reject("motion_resolution_failed:mode=${effectiveMotion.mode};velocityCurve=${effectiveMotion.velocityCurve}")
+        var motionFailure: String? = null
+        val resolved = resolveMotion(totalLength, effectiveDurationMs, effectiveMotion) { reason -> motionFailure = reason }
+            ?: return reject(motionFailure ?: "motion_resolution_failed:mode=${effectiveMotion.mode};velocityCurve=${effectiveMotion.velocityCurve}")
         val shouldPause = pause.enabled && pause.probability > 0f && random.nextFloat() < pause.probability
         val resolvedPause = if (shouldPause) {
             val durationDistribution = pause.durationDistribution
@@ -351,7 +352,8 @@ internal object GestureDynamicsPolicy {
     private fun resolveMotion(
         distance: Float,
         durationMs: Long,
-        profile: GestureMotionProfile
+        profile: GestureMotionProfile,
+        onRejected: (String) -> Unit
     ): MotionResolution? {
         val seconds = durationMs / 1000.0
         if (seconds <= 0.0) return null
@@ -363,9 +365,13 @@ internal object GestureDynamicsPolicy {
                     GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> 2.0
                 }
                 val peak = distance * derivativeMax / seconds
-                if (!peak.isFinite() ||
-                    peak > profile.maximumVelocityPxPerSecond + 0.5f
-                ) return null
+                if (!peak.isFinite() || peak > profile.maximumVelocityPxPerSecond + 0.5f) {
+                    val reason = if (!peak.isFinite()) "motion_peak_velocity_non_finite" else "motion_peak_velocity_exceeded"
+                    onRejected("$reason:mode=${profile.mode};velocityCurve=${profile.velocityCurve};" +
+                        "pathLengthPx=$distance;durationMs=$durationMs;requiredPeakVelocity=$peak;" +
+                        "maximumVelocity=${profile.maximumVelocityPxPerSecond};tolerancePxPerSecond=0.5")
+                    return null
+                }
                 MotionResolution(durationMs) { time -> easingProgress(profile.velocityCurve, time.coerceIn(0.0, 1.0)) }
             }
             GestureMotionMode.KINEMATIC_LIMITED -> {
