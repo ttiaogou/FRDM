@@ -1,6 +1,6 @@
 package com.freedom.application.gesture
 
-import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.GesturePoint
@@ -8,14 +8,12 @@ import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureKind
-import com.freedom.core.accessibility.gesture.GestureGeometryPolicy
-import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
 import kotlin.math.abs
 import kotlin.math.hypot
 
 /** Final geometry, safe-region and Android continuation validation shared by compiler and executor. */
 internal class GesturePolicyValidator(
-    private val displayMetrics: () -> DisplayMetricsSnapshot
+    private val displayMetrics: () -> GestureCoordinateContext
 ) {
     /**
      * Validates untrusted business input before the compiler is allowed to inspect its geometry.
@@ -29,21 +27,6 @@ internal class GesturePolicyValidator(
             )
         } else {
             GestureRequestValidationResult.Rejected(failure)
-        }
-    }
-
-    /**
-     * The only production transition that can issue ApprovedGestureCommand. Only live coordinate context is checked again
-     * by the coordinator before dispatch.
-     */
-    fun validateAndApprove(command: GestureCommand): GestureCommandValidationResult {
-        val failure = validate(command)
-        return if (failure == null) {
-            GestureCommandValidationResult.Approved(
-                ApprovedGestureCommand.issueAfterValidation(command)
-            )
-        } else {
-            GestureCommandValidationResult.Rejected(failure)
         }
     }
 
@@ -119,13 +102,13 @@ internal class GesturePolicyValidator(
     }
 
     fun coordinatesCurrent(command: GestureCommand): Boolean =
-        runCatching { displayMetrics().toGestureCoordinateContext() }.getOrNull() ==
+        runCatching(displayMetrics).getOrNull() ==
             command.executionContext.coordinateContext
 
     fun validate(command: GestureCommand): String? {
         if (command.id.isBlank()) return "command_id_is_blank"
         val metrics = runCatching(displayMetrics).getOrNull() ?: return "display_metrics_unavailable"
-        if (runCatching { metrics.toGestureCoordinateContext() }.getOrNull() !=
+        if (metrics !=
             command.executionContext.coordinateContext
         ) return "coordinate_context_changed"
         if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return "invalid_display_size"
@@ -138,19 +121,7 @@ internal class GesturePolicyValidator(
             region.bottom >= metrics.heightPixels.toFloat()
         ) return "validation_region_outside_display"
 
-        val strokes = buildList {
-            add(
-                GestureStrokeSpec(
-                    commands = command.gesture.commands,
-                    durationMs = command.gesture.durationMs,
-                    startDelayMs = command.gesture.startDelayMs,
-                    continuationOfPrevious = false,
-                    willContinue = command.gesture.willContinue
-                )
-            )
-            addAll(command.gesture.additionalStrokes)
-        }
-        if (strokes.isEmpty()) return "gesture_has_no_strokes"
+        val strokes = command.gesture.strokes()
 
         if (command.kind == GestureKind.EDGE_BACK) {
             val stroke = strokes.singleOrNull() ?: return "edge_back_requires_single_stroke"
@@ -271,7 +242,6 @@ internal class GesturePolicyValidator(
             return "movement_gesture_path_segment_length_invalid"
         }
         val durations = movement.map { it.durationMs.toDouble() }
-        if (durations.any { it <= 0.0 }) return "movement_gesture_segment_duration_invalid"
         val normalizedSpeeds = lengths.indices.map { lengths[it] / durations[it] }
         if (normalizedSpeeds.any { !it.isFinite() || it <= 0.0 }) {
             return "movement_gesture_speed_profile_invalid"
@@ -420,6 +390,5 @@ internal class GesturePolicyValidator(
         const val CUBIC_LENGTH_SAMPLE_STEPS = 8
         const val MIN_MOVEMENT_PATH_LENGTH_PX = 1.0
         const val MIN_STROKE_DURATION_MS = 1L
-        const val MAX_DISTANCE_PROFILE_DEVIATION = 0.035
     }
 }

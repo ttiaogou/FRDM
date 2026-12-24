@@ -22,19 +22,8 @@ internal class GestureCommand(
     val validationRegion: GestureCoordinateRegion,
     /** Exact runtime/window/display snapshot shared by the request, preview and platform dispatch. */
     val executionContext: GestureExecutionContext,
-    val description: String = "",
-    /** Descriptive only: not injectable through AccessibilityService.dispatchGesture(). */
-    internal val touchProfile: GestureTouchProfile = GestureTouchProfile(),
-    internal val platformCapabilities: GesturePlatformCapabilityReport =
-        GesturePlatformCapabilityReport.ACCESSIBILITY_SERVICE,
-    /** Kinematic metadata describes release velocity; post-release fling remains target-app owned. */
-    internal val releaseVelocityPxPerSecond: Float = 0f,
-    /** Advisory fling prediction only; the host app controls post-UP scrolling. */
-    internal val inertiaEstimate: GestureInertiaEstimate? = null
+    val description: String = ""
 ) {
-    init {
-        require(releaseVelocityPxPerSecond.isFinite() && releaseVelocityPxPerSecond >= 0f)
-    }
 
     val gesture: GestureSpec = gesture.toImmutableSnapshot()
 
@@ -74,11 +63,8 @@ internal fun GestureSpec.trajectoryBounds(): ScreenRect {
     )
 }
 
-/** Only SHOWN permits physical dispatch. Other results describe the actual visualization outcome. */
-internal enum class GestureVisualizationResult { SHOWN, UNAVAILABLE, CANCELLED, TIMEOUT, FAILED }
-
 internal interface GestureVisualizationPort {
-    fun show(command: GestureCommand): GestureVisualizationResult
+    fun show(command: GestureCommand)
 
     fun onCompleted(command: GestureCommand)
 

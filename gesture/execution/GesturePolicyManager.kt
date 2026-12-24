@@ -8,7 +8,6 @@ import com.freedom.core.accessibility.gesture.GestureMotionProfile
 import com.freedom.core.accessibility.gesture.GestureDirectionProfile
 import com.freedom.core.accessibility.gesture.GestureDynamicsSettings
 import com.freedom.core.accessibility.gesture.GesturePauseProfile
-import com.freedom.core.accessibility.gesture.GestureTouchProfile
 import com.freedom.core.accessibility.gesture.GestureSwipeRandomizationProfile
 import com.freedom.core.accessibility.gesture.GestureTrajectoryKind
 import com.freedom.core.accessibility.gesture.GestureVelocityCurve
@@ -34,14 +33,6 @@ internal fun interface GesturePolicySettingsProvider {
     fun loadDynamicsSettings(): GestureDynamicsSettings = GestureDynamicsSettings()
 }
 
-internal object DefaultGesturePolicySettingsProvider : GesturePolicySettingsProvider {
-    override fun loadCurvedSwipeSettings() =
-        CurvedSwipePolicySettings(
-            curveOffsetRatio = 0.012f,
-            microPerturbationFrequencyHz = 10f
-        )
-}
-
 internal enum class GestureAlgorithmId {
     SAFE_UNIFORM_TAP,
     VERTICAL_CUBIC_BEZIER,
@@ -57,12 +48,10 @@ internal data class GesturePolicyDecision(
     val algorithmId: GestureAlgorithmId,
     val curvedSwipeSettings: CurvedSwipePolicySettings? = null,
     val trajectory: GestureTrajectoryKind? = null,
-    val velocityCurve: GestureVelocityCurve? = null,
     val direction: GestureDirectionProfile? = null,
     val motion: GestureMotionProfile? = null,
     val pause: GesturePauseProfile = GesturePauseProfile(),
     val swipeRandomization: GestureSwipeRandomizationProfile = GestureSwipeRandomizationProfile(),
-    val touch: GestureTouchProfile = GestureTouchProfile(),
     val sampleCount: Int = 120,
     val tremorFrequencyHz: Float = 10f,
     val tremorAmplitudePx: Float = 1.2f,
@@ -74,7 +63,7 @@ internal data class GesturePolicyDecision(
 
 /**
  * Chooses the compatible path family and motion profile independently for each request. Low-level
- * parameters never enter Business GestureIntent. All invalid settings fail closed.
+ * parameters never enter Business GestureIntent. Selected parameters are validated by their consumers.
  */
 internal class GesturePolicyManager(
     private val settingsProvider: GesturePolicySettingsProvider,
@@ -83,7 +72,7 @@ internal class GesturePolicyManager(
     fun select(request: GestureIntentRequest): GesturePolicyDecision? =
         when (val intent = request.intent) {
             is GestureIntent.Tap,
-            is GestureIntent.DoubleTap -> selectTap()
+            is GestureIntent.DoubleTap -> GesturePolicyDecision(GestureAlgorithmId.SAFE_UNIFORM_TAP)
             is GestureIntent.VerticalSwipe -> selectMotion(
                 GestureAlgorithmId.VERTICAL_CUBIC_BEZIER,
                 baseAngle = if (intent.direction == VerticalSwipeDirection.UP) -90f else 90f,
@@ -99,31 +88,13 @@ internal class GesturePolicyManager(
                     GestureIntentAxis.FREE_ANGLE -> GestureAxis.FREE_ANGLE
                 }
             )
-            is GestureIntent.HorizontalPagingSwipe -> selectHorizontalPaging()
+            is GestureIntent.HorizontalPagingSwipe -> GesturePolicyDecision(GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL)
             GestureIntent.EdgeBack -> GesturePolicyDecision(GestureAlgorithmId.EDGE_BACK)
             is GestureIntent.CalibrationSwipe -> selectMotion(
                 GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER,
                 baseAngle = -90f, axis = GestureAxis.VERTICAL
             )
         }
-
-    private fun selectHorizontalPaging(): GesturePolicyDecision? {
-        val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.isValid()) return null
-        return GesturePolicyDecision(
-            algorithmId = GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL,
-            touch = settings.touch,
-        )
-    }
-
-    private fun selectTap(): GesturePolicyDecision? {
-        val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.isValid()) return null
-        return GesturePolicyDecision(
-            algorithmId = GestureAlgorithmId.SAFE_UNIFORM_TAP,
-            touch = settings.touch,
-        )
-    }
 
     private fun selectCurvedSwipe(): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadCurvedSwipeSettings).getOrNull() ?: return null
@@ -146,7 +117,6 @@ internal class GesturePolicyManager(
         curveSettings: CurvedSwipePolicySettings? = null
     ): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.isValid()) return null
 
         val calibration = algorithm == GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER
         val allCandidates = settings.trajectoryCandidates.distinct()
@@ -180,11 +150,7 @@ internal class GesturePolicyManager(
         val direction = settings.direction.copy(
             axis = axis,
             // Preserve the semantic direction (UP/DOWN or the requested angle); policy offsets may rotate it.
-            baseAngleDegrees = baseAngle,
-            curveAmplitudePx = curveSettings?.let {
-                // Ratio is converted to physical pixels only after the viewport is available in Compiler.
-                settings.direction.curveAmplitudePx
-            } ?: settings.direction.curveAmplitudePx
+            baseAngleDegrees = baseAngle
         )
         val motion = GestureMotionProfile(
             mode = motionMode,
@@ -199,13 +165,11 @@ internal class GesturePolicyManager(
             algorithmId = algorithm,
             curvedSwipeSettings = curveSettings,
             trajectory = trajectory,
-            velocityCurve = velocity,
             direction = direction,
             motion = motion,
             pause = if (calibration) GesturePauseProfile() else settings.pause,
             swipeRandomization = if (calibration) GestureSwipeRandomizationProfile.DETERMINISTIC
             else settings.swipeRandomization,
-            touch = settings.touch,
             sampleCount = if (trajectory.isTremor() && curveSettings != null) {
                 curveSettings.microPerturbationPathSteps.coerceIn(24, 256)
             } else if (curveSettings != null) {
@@ -227,59 +191,6 @@ internal class GesturePolicyManager(
             GestureTrajectoryKind.RANDOM_PHASE_2D_TREMOR -> true
             else -> false
         }
-
-    private fun GestureDynamicsSettings.isValid(): Boolean =
-        trajectoryCandidates.isNotEmpty() &&
-            velocityCurveCandidates.isNotEmpty() &&
-            motionModeCandidates.distinct().size == motionModeCandidates.size &&
-            sampleCount in 24..256 &&
-            tremorFrequencyHz.isFinite() &&
-            tremorFrequencyHz in 0f..20f &&
-            tremorAmplitudePx.isFinite() &&
-            tremorAmplitudePx in 0f..12f &&
-            quadraticTremorFrequencyHz.isFinite() &&
-            quadraticTremorFrequencyHz in 0f..20f &&
-            quadraticTremorAmplitudePx.isFinite() &&
-            quadraticTremorAmplitudePx in 0f..12f &&
-            randomPhaseTremorFrequencyHz.isFinite() &&
-            randomPhaseTremorFrequencyHz in 0f..20f &&
-            randomPhaseTremorAmplitudePx.isFinite() &&
-            randomPhaseTremorAmplitudePx in 0f..12f &&
-            maximumVelocityPxPerSecond.isFinite() &&
-            maximumVelocityPxPerSecond in 1f..20_000f &&
-            initialVelocityPxPerSecond.isFinite() &&
-            initialVelocityPxPerSecond >= 0f &&
-            releaseVelocityPxPerSecond.isFinite() &&
-            releaseVelocityPxPerSecond >= 0f &&
-            accelerationPxPerSecondSquared.isFinite() &&
-            accelerationPxPerSecondSquared in 1f..100_000f &&
-            decelerationPxPerSecondSquared.isFinite() &&
-            decelerationPxPerSecondSquared in 1f..100_000f &&
-            direction.isValid() &&
-            pause.isValid() &&
-            swipeRandomization.isValid() &&
-            touch.isValid()
-
-    private fun GestureDirectionProfile.isValid(): Boolean =
-        (baseAngleDegrees?.isFinite() ?: true) &&
-            directionOffsetDegrees.isFinite() &&
-            kotlin.math.abs(directionOffsetDegrees) <= 90f &&
-            pathRotationDegrees.isFinite() &&
-            kotlin.math.abs(pathRotationDegrees) <= 90f &&
-            horizontalBias.isFinite() &&
-            kotlin.math.abs(horizontalBias) <= 0.25f &&
-            verticalBias.isFinite() &&
-            kotlin.math.abs(verticalBias) <= 0.25f &&
-            curveAmplitudePx.isFinite() &&
-            curveAmplitudePx in 0f..180f
-
-    private fun GesturePauseProfile.isValid(): Boolean =
-        probability.isFinite() &&
-            probability in 0f..1f &&
-            progress.isFinite() &&
-            progress in 0.05f..0.95f &&
-            durationMs in 1L..5_000L &&
-            (durationDistribution?.isValid() != false)
 
     private fun CurvedSwipePolicySettings.isValid(): Boolean =
         maxCurveOffsetRatio.isFinite() &&

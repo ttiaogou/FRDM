@@ -13,12 +13,11 @@ import kotlin.random.Random
 
 /** Owns only a bounded physical command queue and its terminal receipts. */
 internal class GestureEngine(
-    private val metrics: () -> DisplayMetricsSnapshot,
+    private val metrics: () -> GestureCoordinateContext,
     private val platform: GestureExecutionPort,
     private val visualizer: GestureVisualizationPort,
     settings: GesturePolicySettingsProvider,
-    random: Random = Random.Default,
-    private val service: android.accessibilityservice.AccessibilityService
+    random: Random = Random.Default
 ) : GestureApi {
     private class Entry(
         val request: GestureIntentRequest,
@@ -122,10 +121,16 @@ internal class GestureEngine(
             if (closed || active != null || pending.isEmpty()) return
             pending.removeFirst().also { active = it }
         }
-        val validated = validator.validateRequest(entry.request) as? GestureRequestValidationResult.Accepted
+        val validated = when (val validation = validator.validateRequest(entry.request)) {
+            is GestureRequestValidationResult.Accepted -> validation
+            is GestureRequestValidationResult.Rejected -> {
+                finish(entry, GestureStatus.NOT_DISPATCHED, validation.reason)
+                return
+            }
+        }
         val decision = runCatching { policies.select(entry.request) }.getOrNull()
-        if (validated == null || decision == null) {
-            finish(entry, GestureStatus.NOT_DISPATCHED, "invalid_request_or_policy")
+        if (decision == null) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, "invalid_policy")
             return
         }
         val command = when (val compiled = compiler.compile(validated.request, decision)) {
@@ -135,29 +140,15 @@ internal class GestureEngine(
                 return
             }
         }
-        when (val validation = validator.validateAndApprove(command)) {
-            is GestureCommandValidationResult.Approved -> Unit
-            is GestureCommandValidationResult.Rejected -> {
-                finish(entry, GestureStatus.NOT_DISPATCHED, validation.reason)
-                return
-            }
+        val failure = validator.validate(command)
+        if (failure != null) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, failure)
+            return
         }
         entry.command = command
         if (!current(entry)) {
             finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
             return
-        }
-        val visualization = runCatching { visualizer.show(command) }.getOrDefault(GestureVisualizationResult.FAILED)
-        if (visualization != GestureVisualizationResult.SHOWN) {
-            val reason = when (visualization) {
-                GestureVisualizationResult.CANCELLED -> "visualization_cancelled"
-                GestureVisualizationResult.UNAVAILABLE -> "visualization_unavailable"
-                GestureVisualizationResult.TIMEOUT -> "visualization_timeout"
-                GestureVisualizationResult.FAILED -> "visualization_failed"
-                GestureVisualizationResult.SHOWN -> error("Shown visualization is not a rejection")
-            }
-            runCatching { visualizer.onFailed(command, reason) }
-            RuntimeLog.fault("手势", entry.request.description, reason)
         }
         dispatch(entry, command)
     }
@@ -232,7 +223,7 @@ internal class GestureEngine(
                     }
 
                 },
-                command.id, guard
+                guard
             ) {
                 synchronized(lock) { entry.attempted = true }
                 val intent = entry.request.intent
@@ -263,6 +254,7 @@ internal class GestureEngine(
                         )
                     }
                 }
+                runCatching { visualizer.show(command) }
             }
             GestureSubmission.DEFERRED_NOT_READY -> finish(entry, GestureStatus.NOT_DISPATCHED,
                 if (synchronized(lock) { entry.attempted }) "platform_dispatch_refused" else "platform_not_dispatched")

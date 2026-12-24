@@ -1,6 +1,6 @@
 package com.freedom.application.gesture
 
-import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.api.GestureSpec
 import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.ScreenRect
@@ -8,9 +8,9 @@ import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureCoordinateRegion
 import com.freedom.core.accessibility.gesture.GestureGeometryPolicy
 import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureKind
 import com.freedom.core.accessibility.gesture.GestureDynamicsPolicy
-import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GesturePoint
@@ -43,7 +43,7 @@ private class GestureCommandCompilationRejected(
  * 它把已验证的请求及策略转换为一份不可变命令快照；不负责平台派发，也不持有执行状态。
  */
 internal class GestureCommandCompiler(
-    private val displayMetrics: () -> DisplayMetricsSnapshot,
+    private val displayMetrics: () -> GestureCoordinateContext,
     private val random: Random
 ) {
     fun compile(
@@ -61,11 +61,11 @@ internal class GestureCommandCompiler(
             !metrics.density.isFinite() ||
             metrics.density <= 0f
         ) return GestureCommandCompilationResult.Rejected("display_metrics_invalid")
-        if (metrics.toGestureCoordinateContext() != request.executionContext.coordinateContext) {
+        if (metrics != request.executionContext.coordinateContext) {
             return GestureCommandCompilationResult.Rejected("coordinate_context_changed_before_compile")
         }
         val command = try {
-            compileCommand(validatedRequest, policyDecision, metrics)
+            compileCommand(request, policyDecision, metrics)
         } catch (rejected: GestureCommandCompilationRejected) {
             return GestureCommandCompilationResult.Rejected(rejected.reason)
         } catch (failure: Exception) {
@@ -114,12 +114,10 @@ internal class GestureCommandCompiler(
         }
 
     private fun compileCommand(
-        validatedRequest: ValidatedGestureRequest,
+        request: GestureIntentRequest,
         policyDecision: GesturePolicyDecision,
-        metrics: DisplayMetricsSnapshot
+        metrics: GestureCoordinateContext
     ): GestureCommand? {
-        val request = validatedRequest.request
-
         val displayBounds = ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels)
         // AccessibilityService 无法读取目标应用完整的 WindowInsets；在屏幕边缘保留保守的 24dp 安全带，
         // 避免点击或滑动落入常见的系统边缘手势区域。
@@ -142,8 +140,7 @@ internal class GestureCommandCompiler(
                     ),
                     validationRegion = GestureCoordinateRegion(end.x, start.y, start.x, start.y),
                     executionContext = request.executionContext,
-                    description = request.description,
-                    touchProfile = policyDecision.touch
+                    description = request.description
                 )
             }
             is GestureIntent.Tap -> {
@@ -158,8 +155,7 @@ internal class GestureCommandCompiler(
                     ),
                     validationRegion = tap.validationRegion,
                     executionContext = request.executionContext,
-                    description = request.description,
-                    touchProfile = policyDecision.touch
+                    description = request.description
                 )
             }
             is GestureIntent.DoubleTap -> {
@@ -181,8 +177,7 @@ internal class GestureCommandCompiler(
                     ),
                     validationRegion = tap.validationRegion,
                     executionContext = request.executionContext,
-                    description = request.description,
-                    touchProfile = policyDecision.touch
+                    description = request.description
                 )
             }
             is GestureIntent.VerticalSwipe -> {
@@ -229,7 +224,7 @@ internal class GestureCommandCompiler(
                 val viewport = intersect(intent.viewport, systemGestureSafeBounds, pagingBounds) ?: return null
                 compileHorizontalPagingSwipe(
                     request.id, request.description, viewport, intent.direction,
-                    policyDecision, request.executionContext
+                    request.executionContext
                 )
             }
             is GestureIntent.CalibrationSwipe -> {
@@ -255,7 +250,6 @@ internal class GestureCommandCompiler(
         description: String,
         viewport: ScreenRect,
         direction: HorizontalPagingDirection,
-        policyDecision: GesturePolicyDecision,
         executionContext: com.freedom.core.accessibility.gesture.GestureExecutionContext
     ): GestureCommand? {
         val region = GestureGeometryPolicy.validationRegion(viewport) ?: return null
@@ -296,8 +290,7 @@ internal class GestureCommandCompiler(
             ),
             validationRegion = region,
             executionContext = executionContext,
-            description = description,
-            touchProfile = policyDecision.touch
+            description = description
         )
     }
 
@@ -418,10 +411,7 @@ internal class GestureCommandCompiler(
             ),
             validationRegion = validationRegion,
             executionContext = executionContext,
-            description = description,
-            touchProfile = policyDecision.touch,
-            releaseVelocityPxPerSecond = plan.motion.releaseVelocityPxPerSecond,
-            inertiaEstimate = plan.inertiaEstimate
+            description = description
         )
     }
 

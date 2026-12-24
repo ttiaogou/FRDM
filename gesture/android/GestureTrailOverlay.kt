@@ -19,70 +19,73 @@ import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GesturePoint
 import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureKind
-import com.freedom.core.accessibility.gesture.GestureVisualizationResult
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.TimeUnit
+import com.freedom.core.accessibility.gesture.GestureVisualizationPort
+import com.freedom.runtimelog.RuntimeLog
 
 /**
  * Non-interactive visualization for the exact coordinate path submitted to dispatchGesture().
  * The visual window is an ACCESSIBILITY_OVERLAY and does not require SYSTEM_ALERT_WINDOW.
  */
-internal class GestureTrailOverlay {
+internal class GestureTrailOverlay(
+    private val serviceContext: Context
+) : GestureVisualizationPort {
     private val SWIPE_HOLD_AFTER_COMPLETE_MS = 650L
     private val CANCEL_HOLD_MS = 420L
-    private val MAIN_THREAD_WAIT_MS = 1_000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var closed = false
     private var windowManager: WindowManager? = null
     private var trailView: TrailView? = null
     private var attached = false
-    private val removeRunnable = Runnable { removeOnMainThread() }
+    private val clearDrawingRunnable = Runnable { isolate("clear_drawing") { trailView?.clearDrawing() } }
 
-    fun showGesture(
-        context: Context,
-        command: GestureCommand
-    ): GestureVisualizationResult =
-        runOnMainSync {
-            val renderedStrokes = commandStrokes(command)
-                ?: return@runOnMainSync GestureVisualizationResult.UNAVAILABLE
-            val view = ensureAttached(context)
-                ?: return@runOnMainSync GestureVisualizationResult.UNAVAILABLE
-            mainHandler.removeCallbacks(removeRunnable)
-            view.showCommand(command, renderedStrokes)
-            GestureVisualizationResult.SHOWN
+    override fun show(command: GestureCommand) {
+        runOnMain {
+            val reason = runCatching {
+                val renderedStrokes = commandStrokes(command)
+                    ?: return@runCatching "visualization_path_unavailable"
+                val view = ensureAttached(serviceContext)
+                    ?: return@runCatching "visualization_overlay_unavailable"
+                mainHandler.removeCallbacks(clearDrawingRunnable)
+                view.showCommand(command, renderedStrokes)
+                null
+            }.getOrElse { "visualization_failed: ${it.javaClass.simpleName}" }
+            if (reason != null) {
+                reportFault(command.description, reason)
+            }
         }
+    }
 
-    fun completeGesture(commandId: String) {
+    override fun onCompleted(command: GestureCommand) {
         runOnMain {
             val view = trailView ?: return@runOnMain
-            if (!view.finishCommand(commandId)) return@runOnMain
-            mainHandler.removeCallbacks(removeRunnable)
-            mainHandler.postDelayed(removeRunnable, SWIPE_HOLD_AFTER_COMPLETE_MS)
+            if (!view.finishCommand(command.id)) return@runOnMain
+            mainHandler.removeCallbacks(clearDrawingRunnable)
+            mainHandler.postDelayed(clearDrawingRunnable, SWIPE_HOLD_AFTER_COMPLETE_MS)
         }
     }
 
-    fun cancelGesture(commandId: String) {
+    override fun onCancelled(command: GestureCommand) {
         runOnMain {
             val view = trailView ?: return@runOnMain
-            if (!view.cancelCommand(commandId)) return@runOnMain
-            mainHandler.removeCallbacks(removeRunnable)
-            mainHandler.postDelayed(removeRunnable, CANCEL_HOLD_MS)
+            if (!view.cancelCommand(command.id)) return@runOnMain
+            mainHandler.removeCallbacks(clearDrawingRunnable)
+            mainHandler.postDelayed(clearDrawingRunnable, CANCEL_HOLD_MS)
         }
     }
 
-    fun rejectGesture(
-        commandId: String,
+    override fun onRejected(
+        command: GestureCommand,
         reason: String
     ) {
-        showCommandResult(commandId, "未执行：${reason.take(36)}", CANCEL_HOLD_MS)
+        showCommandResult(command.id, "未执行：${reason.take(36)}", CANCEL_HOLD_MS)
     }
 
-    fun failGesture(
-        commandId: String,
+    override fun onFailed(
+        command: GestureCommand,
         reason: String
     ) {
-        showCommandResult(commandId, "执行失败：${reason.take(36)}", CANCEL_HOLD_MS)
+        showCommandResult(command.id, "执行失败：${reason.take(36)}", CANCEL_HOLD_MS)
     }
 
     private fun showCommandResult(
@@ -93,16 +96,15 @@ internal class GestureTrailOverlay {
         runOnMain {
             val view = trailView ?: return@runOnMain
             if (!view.showCommandResult(commandId, label)) return@runOnMain
-            mainHandler.removeCallbacks(removeRunnable)
-            mainHandler.postDelayed(removeRunnable, holdMs)
+            mainHandler.removeCallbacks(clearDrawingRunnable)
+            mainHandler.postDelayed(clearDrawingRunnable, holdMs)
         }
     }
 
-    fun clear() {
-        runOnMain {
-            mainHandler.removeCallbacks(removeRunnable)
-            removeOnMainThread()
-        }
+    override fun clear() {
+        closed = true
+        mainHandler.removeCallbacksAndMessages(null)
+        post("clear") { removeOnMainThread() }
     }
 
     private fun commandStrokes(command: GestureCommand): List<RenderedStroke>? {
@@ -124,7 +126,7 @@ internal class GestureTrailOverlay {
                 endPoint = commands.lastOrNull()?.let(::endPointOf)
             )
         }
-        return rendered.takeIf { it.isNotEmpty() }
+        return rendered
     }
 
     private fun endPointOf(command: GesturePathCommand): GesturePoint =
@@ -196,40 +198,23 @@ internal class GestureTrailOverlay {
     }
 
     private fun runOnMain(action: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post { action() }
+        if (!closed) post("update") { if (!closed) action() }
     }
 
-    private fun runOnMainSync(
-        action: () -> GestureVisualizationResult
-    ): GestureVisualizationResult {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return runCatching(action).getOrDefault(GestureVisualizationResult.FAILED)
+    private fun post(operation: String, action: () -> Unit) {
+        if (!mainHandler.post { isolate(operation, action) }) {
+            reportFault(operation, "visualization_post_rejected")
         }
-        val latch = CountDownLatch(1)
-        val cancelled = AtomicBoolean(false)
-        var result = GestureVisualizationResult.UNAVAILABLE
-        val task = Runnable {
-            try {
-                if (!cancelled.get()) result = runCatching(action).getOrDefault(GestureVisualizationResult.FAILED)
-            } finally {
-                latch.countDown()
-            }
+    }
+
+    private fun isolate(operation: String, action: () -> Unit) {
+        runCatching(action).onFailure {
+            reportFault(operation, "visualization_failed: ${it.javaClass.simpleName}")
         }
-        if (!mainHandler.post(task)) return GestureVisualizationResult.UNAVAILABLE
-        val waitFailure = try {
-            if (latch.await(MAIN_THREAD_WAIT_MS, TimeUnit.MILLISECONDS)) null
-            else GestureVisualizationResult.TIMEOUT
-        } catch (_: InterruptedException) {
-            GestureVisualizationResult.CANCELLED
-        } catch (_: Throwable) {
-            GestureVisualizationResult.FAILED
-        }
-        if (waitFailure != null) {
-            cancelled.set(true)
-            mainHandler.removeCallbacks(task)
-            return waitFailure
-        }
-        return result
+    }
+
+    private fun reportFault(operation: String, reason: String) {
+        runCatching { RuntimeLog.fault("轨迹可视化", operation, reason) }
     }
 
     private data class RenderedStroke(
@@ -341,8 +326,7 @@ internal class GestureTrailOverlay {
 
         fun finishCommand(id: String): Boolean {
             if (commandId != id || mode != Mode.COMMAND) return false
-            commandAnimator?.cancel()
-            commandAnimator = null
+            stopAnimation()
             commandElapsedMs = commandTotalDurationMs
             statusLabel = statusLabel.replace("执行中", "已完成")
             invalidate()
@@ -351,8 +335,7 @@ internal class GestureTrailOverlay {
 
         fun cancelCommand(id: String): Boolean {
             if (commandId != id || mode != Mode.COMMAND) return false
-            commandAnimator?.cancel()
-            commandAnimator = null
+            stopAnimation()
             statusLabel = statusLabel.replace("执行中", "已中断")
             invalidate()
             return true
@@ -363,15 +346,21 @@ internal class GestureTrailOverlay {
             label: String
         ): Boolean {
             if (commandId != id || mode != Mode.COMMAND) return false
-            commandAnimator?.cancel()
-            commandAnimator = null
+            stopAnimation()
             statusLabel = label
             invalidate()
             return true
         }
 
-        fun setStatus(label: String) {
-            statusLabel = label
+        fun clearDrawing() {
+            stopAnimation()
+            mode = Mode.NONE
+            commandId = null
+            renderedStrokes = emptyList()
+            commandElapsedMs = 0L
+            commandTotalDurationMs = 1L
+            statusLabel = ""
+            progressPath.reset()
             invalidate()
         }
 
@@ -382,14 +371,12 @@ internal class GestureTrailOverlay {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
+            if (mode == Mode.NONE) return
             val screenLocation = IntArray(2)
             getLocationOnScreen(screenLocation)
             canvas.save()
             canvas.translate(-screenLocation[0].toFloat(), -screenLocation[1].toFloat())
-            when (mode) {
-                Mode.NONE -> Unit
-                Mode.COMMAND -> drawCommand(canvas)
-            }
+            drawCommand(canvas)
             if (statusLabel.isNotBlank()) drawStatus(canvas, statusLabel)
             canvas.restore()
         }

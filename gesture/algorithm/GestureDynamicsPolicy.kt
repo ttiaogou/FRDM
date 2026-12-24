@@ -14,44 +14,10 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-internal data class ResolvedGestureMotion(
-    val durationMs: Long,
-    val pathLengthPx: Float,
-    val initialVelocityPxPerSecond: Float,
-    val maximumVelocityPxPerSecond: Float,
-    val releaseVelocityPxPerSecond: Float,
-    val accelerationPxPerSecondSquared: Float,
-    val decelerationPxPerSecondSquared: Float
-)
-
-/**
- * Advisory estimate of a host application's inertial continuation after pointer release.
- * It is not a dispatched second gesture: the target app and Android own the actual fling.
- */
-internal data class GestureInertiaEstimate(
-    val releaseVelocityPxPerSecond: Float,
-    val estimatedDecelerationPxPerSecondSquared: Float,
-    val estimatedDurationMs: Long,
-    val estimatedDistancePx: Float
-)
-
 internal data class GestureDynamicsPlan(
     val strokes: List<GestureStrokeSpec>,
-    val start: GesturePoint,
-    val control1: GesturePoint,
-    val control2: GesturePoint,
-    val end: GesturePoint,
-    val safeBounds: ScreenRect,
-    val motion: ResolvedGestureMotion,
-    val trajectory: GestureTrajectoryKind,
-    val velocityCurve: GestureVelocityCurve,
-    val directionAngleDegrees: Float,
-    val pauseApplied: Boolean,
-    val pauseDurationMs: Long,
-    val inertiaEstimate: GestureInertiaEstimate?
-) {
-    val totalDurationMs: Long get() = strokes.sumOf { it.durationMs }
-}
+    val safeBounds: ScreenRect
+)
 
 /** Platform-neutral trajectory and kinematic planner. Only the Android adapter creates Path objects. */
 internal object GestureDynamicsPolicy {
@@ -234,21 +200,7 @@ internal object GestureDynamicsPolicy {
         ) ?: return reject("stroke_compilation_failed:${strokeCompilationFailure ?: "unknown_reason"}")
         return GestureDynamicsPlan(
             strokes = strokes,
-            start = start,
-            control1 = controls.first,
-            control2 = controls.second,
-            end = end,
-            safeBounds = safe,
-            motion = resolved.summary,
-            trajectory = trajectory,
-            velocityCurve = effectiveMotion.velocityCurve,
-            directionAngleDegrees = angleDegrees,
-            pauseApplied = shouldPause,
-            pauseDurationMs = resolvedPause?.durationMs ?: 0L,
-            inertiaEstimate = estimatePostReleaseInertia(
-                resolved.summary.releaseVelocityPxPerSecond,
-                resolved.summary.decelerationPxPerSecondSquared
-            )
+            safeBounds = safe
         )
     }
 
@@ -281,33 +233,6 @@ internal object GestureDynamicsPolicy {
             if (candidate.isInside(bounds)) return candidate
         }
         return null
-    }
-
-    /**
-     * Estimates a constant-deceleration fling using v²/(2a). This does not cause any Android
-     * motion after UP; it is useful only for policy diagnostics and expected-scroll calculations.
-     */
-    fun estimatePostReleaseInertia(
-        releaseVelocityPxPerSecond: Float,
-        decelerationPxPerSecondSquared: Float
-    ): GestureInertiaEstimate? {
-        if (!releaseVelocityPxPerSecond.isFinite() ||
-            releaseVelocityPxPerSecond < 0f ||
-            !decelerationPxPerSecondSquared.isFinite() ||
-            decelerationPxPerSecondSquared <= 0f
-        ) return null
-        if (releaseVelocityPxPerSecond == 0f) return null
-        val velocity = releaseVelocityPxPerSecond.toDouble()
-        val deceleration = decelerationPxPerSecondSquared.toDouble()
-        val durationMs = (velocity / deceleration * 1_000.0).toLong().coerceAtLeast(1L)
-        val distancePx = (velocity * velocity / (2.0 * deceleration)).toFloat()
-        if (!distancePx.isFinite()) return null
-        return GestureInertiaEstimate(
-            releaseVelocityPxPerSecond = releaseVelocityPxPerSecond,
-            estimatedDecelerationPxPerSecondSquared = decelerationPxPerSecondSquared,
-            estimatedDurationMs = durationMs,
-            estimatedDistancePx = distancePx
-        )
     }
 
     private fun resolveControlPoints(
@@ -421,7 +346,7 @@ internal object GestureDynamicsPolicy {
     }
 
     private data class MotionResolution(
-        val summary: ResolvedGestureMotion,
+        val durationMs: Long,
         val progressAt: (Double) -> Double
     )
 
@@ -435,20 +360,11 @@ internal object GestureDynamicsPolicy {
         return when (profile.mode) {
             GestureMotionMode.DURATION_DRIVEN -> {
                 val derivativeMax = (0..2_000).maxOf { velocityDerivative(profile.velocityCurve, it / 2_000.0) }
-                val secondDerivativeMax = (0..2_000).maxOf { abs(velocitySecondDerivative(profile.velocityCurve, it / 2_000.0)) }
-                val initial = distance * velocityDerivative(profile.velocityCurve, 0.0) / seconds
-                val release = distance * velocityDerivative(profile.velocityCurve, 1.0) / seconds
                 val peak = distance * derivativeMax / seconds
-                val acceleration = distance * secondDerivativeMax / (seconds * seconds)
-                if (!listOf(initial, release, peak, acceleration).all { it.isFinite() } ||
+                if (!peak.isFinite() ||
                     peak > profile.maximumVelocityPxPerSecond + 0.5f
                 ) return null
-                MotionResolution(
-                    ResolvedGestureMotion(
-                        durationMs, distance, initial.toFloat(), peak.toFloat(),
-                        release.toFloat(), acceleration.toFloat(), acceleration.toFloat()
-                    )
-                ) { time -> easingProgress(profile.velocityCurve, time.coerceIn(0.0, 1.0)) }
+                MotionResolution(durationMs) { time -> easingProgress(profile.velocityCurve, time.coerceIn(0.0, 1.0)) }
             }
             GestureMotionMode.KINEMATIC_LIMITED -> {
                 val v0 = profile.initialVelocityPxPerSecond.toDouble()
@@ -494,11 +410,7 @@ internal object GestureDynamicsPolicy {
                 val decelerationDistance = (peak + vf) * 0.5 * tDecel
                 val actualDistance = accelerationDistance + cruiseDistance + decelerationDistance
                 if (!actualDistance.isFinite() || abs(actualDistance - distance) > max(2.0, distance * 0.005)) return null
-                val summary = ResolvedGestureMotion(
-                    durationMs, distance, v0.toFloat(), peak.toFloat(), vf.toFloat(),
-                    accel.toFloat(), decel.toFloat()
-                )
-                MotionResolution(summary) { normalizedTime ->
+                MotionResolution(durationMs) { normalizedTime ->
                     val time = normalizedTime.coerceIn(0.0, 1.0) * seconds
                     val travelled = when {
                         time <= tAccel -> v0 * time + 0.5 * accel * time * time
@@ -532,7 +444,7 @@ internal object GestureDynamicsPolicy {
         if (!total.isFinite() || total <= MIN_PATH_LENGTH_PX) {
             return reject("path_length_invalid:total=$total")
         }
-        val duration = motion.summary.durationMs
+        val duration = motion.durationMs
         val splitTimes = FIVE_PHASE_TIME_BOUNDARIES.toMutableList()
         val pauseTime = pause?.let { findTimeForProgress(motion, it.progress.toDouble()) }
         if (pauseTime != null && pauseTime in 0.05..0.95) splitTimes += pauseTime
@@ -723,16 +635,6 @@ internal object GestureDynamicsPolicy {
             GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI / 2.0 * sin(PI * t)
             GestureVelocityCurve.CUBIC_EASE_OUT -> 3.0 * (1.0 - t) * (1.0 - t)
             GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 * t else 4.0 * (1.0 - t)
-        }
-
-    private fun velocitySecondDerivative(
-        curve: GestureVelocityCurve,
-        t: Double
-    ): Double =
-        when (curve) {
-            GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI * PI / 2.0 * cos(PI * t)
-            GestureVelocityCurve.CUBIC_EASE_OUT -> -6.0 * (1.0 - t)
-            GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 else -4.0
         }
 
     private fun normalizeDegrees(angle: Float): Float {

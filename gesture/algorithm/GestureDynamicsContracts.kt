@@ -29,21 +29,6 @@ internal enum class GestureAxis { HORIZONTAL, VERTICAL, FREE_ANGLE }
 
 internal enum class GestureCurveBend { POSITIVE_NORMAL, NEGATIVE_NORMAL, RANDOM }
 
-internal enum class GestureToolType { FINGER, STYLUS, MOUSE, UNKNOWN }
-
-internal data class GesturePlatformCapabilityReport(
-    val pressureInjectionSupported: Boolean = false,
-    val contactAreaInjectionSupported: Boolean = false,
-    val toolTypeInjectionSupported: Boolean = false,
-    val pointerLifecycleSupported: Boolean = true,
-    val continuedStrokeSupported: Boolean = true,
-    val postReleaseInertiaControllable: Boolean = false
-) {
-    companion object {
-        val ACCESSIBILITY_SERVICE = GesturePlatformCapabilityReport()
-    }
-}
-
 internal data class GestureDirectionProfile(
     val axis: GestureAxis = GestureAxis.VERTICAL,
     val baseAngleDegrees: Float? = null,
@@ -138,22 +123,6 @@ internal data class GestureSwipeRandomizationProfile(
     }
 }
 
-/** These are descriptive metadata only; AccessibilityService cannot inject them into MotionEvent. */
-internal data class GestureTouchProfile(
-    val pressure: Float = 1f,
-    val contactWidthPx: Float = 8f,
-    val contactHeightPx: Float = 8f,
-    val toolType: GestureToolType = GestureToolType.FINGER
-) {
-    fun isValid(): Boolean =
-        pressure.isFinite() &&
-            pressure in 0f..1f &&
-            contactWidthPx.isFinite() &&
-            contactWidthPx in 0f..256f &&
-            contactHeightPx.isFinite() &&
-            contactHeightPx in 0f..256f
-}
-
 internal data class GestureDynamicsSettings(
     val trajectoryCandidates: List<GestureTrajectoryKind> = GestureTrajectoryKind.entries,
     val velocityCurveCandidates: List<GestureVelocityCurve> = GestureVelocityCurve.entries,
@@ -168,7 +137,6 @@ internal data class GestureDynamicsSettings(
     val decelerationPxPerSecondSquared: Float = 5_000f,
     val pause: GesturePauseProfile = GesturePauseProfile(),
     val swipeRandomization: GestureSwipeRandomizationProfile = GestureSwipeRandomizationProfile(),
-    val touch: GestureTouchProfile = GestureTouchProfile(),
     val sampleCount: Int = 120,
     val tremorFrequencyHz: Float = 10f,
     val tremorAmplitudePx: Float = 1.2f,

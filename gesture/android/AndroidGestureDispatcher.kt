@@ -11,7 +11,6 @@ import com.freedom.gesture.api.GestureDispatchGuard
 import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GestureResultListener
 import com.freedom.core.accessibility.api.GestureSpec
-import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.GestureSubmission
 
 /** Only physical Android dispatch and continuation management. */
@@ -29,15 +28,15 @@ internal class AndroidGestureDispatcher(
     override fun dispatchGesture(
         spec: GestureSpec,
         listener: GestureResultListener,
-        commandId: String?,
         guard: GestureDispatchGuard,
         onPlatformDispatch: () -> Unit
     ): GestureSubmission {
         var dispatchTimestampReported = false
         var firstDispatchRefused = false
         fun evidence(reason: String) {
-            runCatching { RuntimeLog.fault("手势", "原生派发", "DISPATCH_REJECT; requestId=$commandId; $reason") }
+            runCatching { RuntimeLog.fault("手势", "原生派发", "DISPATCH_REJECT; $reason") }
         }
+
 
         fun reportPlatformDispatch() {
             if (!dispatchTimestampReported) {
@@ -46,19 +45,7 @@ internal class AndroidGestureDispatcher(
             }
         }
 
-        val strokes = buildList {
-            add(
-                GestureStrokeSpec(
-                    commands = spec.commands,
-                    durationMs = spec.durationMs,
-                    startDelayMs = spec.startDelayMs,
-                    continuationOfPrevious = false,
-                    willContinue = spec.willContinue
-                )
-            )
-            addAll(spec.additionalStrokes)
-        }
-        if (strokes.isEmpty()) { evidence("native_strokes_empty"); return GestureSubmission.DEFERRED_NOT_READY }
+        val strokes = spec.strokes()
 
         // Convert every path before beginning platform dispatch. A malformed later segment must
         // never leave a finger-down prefix with no valid continuation or release geometry.

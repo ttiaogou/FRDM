@@ -4,9 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.view.Surface
 import android.view.WindowManager
 import com.freedom.adapters.accessibility.android.AndroidGestureDispatcher
-import com.freedom.adapters.accessibility.android.AndroidGestureVisualizer
+import com.freedom.adapters.accessibility.android.GestureTrailOverlay
 import com.freedom.application.gesture.*
-import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
 import com.freedom.core.accessibility.gesture.*
 import java.util.WeakHashMap
 
@@ -47,15 +46,10 @@ object AndroidGestureSystem {
             override fun loadDynamicsSettings() = settings
         }
         val engine = GestureEngine(
-            metrics = {
-                displaySnapshot(service).let {
-                    DisplayMetricsSnapshot(it.widthPixels, it.heightPixels, it.density, it.displayId, it.rotationDegrees)
-                }
-            },
+            metrics = { displaySnapshot(service) },
             platform = AndroidGestureDispatcher(service),
-            visualizer = AndroidGestureVisualizer(service),
-            settings = provider,
-            service = service
+            visualizer = GestureTrailOverlay(service),
+            settings = provider
         )
         bound[service] = true
         return object : GestureApi by engine {

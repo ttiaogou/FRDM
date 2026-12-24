@@ -1,6 +1,5 @@
 package com.freedom.core.accessibility.gesture
 
-import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
 import com.freedom.core.accessibility.api.ScreenRect
 
 /** Physical gesture requests; no business context. */
@@ -89,15 +88,6 @@ data class GestureCoordinateContext(
         require(rotationDegrees in setOf(0, 90, 180, 270)) { "rotationDegrees must be a right angle" }
     }
 }
-
-internal fun DisplayMetricsSnapshot.toGestureCoordinateContext(): GestureCoordinateContext =
-    GestureCoordinateContext(
-        displayId = displayId,
-        widthPixels = widthPixels,
-        heightPixels = heightPixels,
-        density = density,
-        rotationDegrees = rotationDegrees
-    )
 
 data class GestureExecutionContext(
     val coordinateContext: GestureCoordinateContext
