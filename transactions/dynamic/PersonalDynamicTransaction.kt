@@ -28,16 +28,26 @@ import kotlin.random.Random
 /** Native content coordinates of the personal feed, without reconstructed regions. */
 internal class PersonalFeed(val regions: List<Rect>) {
     companion object {
+        private fun lists(tree: PageTree): Sequence<Entry> =
+            tree.find("pagertabcontent").orEmpty().asSequence()
+                .filter { it.kind == "ViewPager" && it.node.isVisibleToUser }
+                .flatMap { pager ->
+                    tree.walk(pager) { it.kind != "RecyclerView" }
+                        .filter { it.kind == "RecyclerView" && it.node.isVisibleToUser && it.node.isEnabled }
+                }
+
+        fun ended(surface: ProfileSurface): Boolean = try {
+            val node = lists(surface.tree).take(2).toList().singleOrNull()?.node
+            node != null && node.bounds.valid() && node.actionList.none {
+                it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ||
+                    it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+            }
+        } catch (_: NodeUnavailable) { false }
+
         fun read(surface: ProfileSurface): PersonalFeed? {
             val tree = surface.tree
-            val pagers = tree.find("pagertabcontent") ?: return null
             return try {
-                val regions = pagers.asSequence()
-                    .filter { it.kind == "ViewPager" && it.node.isVisibleToUser }
-                    .flatMap { pager ->
-                        tree.walk(pager) { it.kind != "RecyclerView" }
-                            .filter { it.kind == "RecyclerView" && it.node.isVisibleToUser && it.node.isEnabled }
-                    }
+                val regions = lists(tree)
                     .flatMap { list ->
                         tree.walk(list) { it === list }.drop(1)
                             .filter { it.kind == "FrameLayout" && it.node.isVisibleToUser && it.node.isEnabled }
@@ -207,7 +217,7 @@ internal class PersonalDynamicTransaction(
             time.resume(clock())
             val total = checkNotNull(readingDurationMs)
             val elapsed = time.elapsed(clock())
-            if (elapsed >= total) {
+            if (elapsed >= total || PersonalFeed.ended(it)) {
                 time.pause(clock())
                 if (interrupted()) throw InterruptedException()
                 RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_READING_COMPLETED")
