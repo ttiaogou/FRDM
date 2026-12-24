@@ -4,7 +4,9 @@ import android.animation.ValueAnimator
 import android.accessibilityservice.AccessibilityService
 import android.os.Build
 import android.view.SurfaceControl
-import android.view.SurfaceControlViewHost
+import android.media.ImageReader
+import android.hardware.HardwareBuffer
+import android.graphics.PorterDuff
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -38,8 +40,8 @@ internal class GestureTrailOverlay {
     private var windowManager: WindowManager? = null
     private var trailView: TrailView? = null
     private var attached = false
-    private var surfaceHost: SurfaceControlViewHost? = null
-    private var surfacePackage: SurfaceControlViewHost.SurfacePackage? = null
+    private var probeControl: SurfaceControl? = null
+    private var probeReader: ImageReader? = null
     private val clearDrawingRunnable = Runnable { isolate("clear_drawing") { trailView?.clearDrawing() } }
 
     fun showGesture(context: Context, command: GestureCommand) {
@@ -183,29 +185,72 @@ internal class GestureTrailOverlay {
     @android.annotation.TargetApi(34)
     @Suppress("DEPRECATION")
     private fun ensureSurfaceAttached(context: Context): TrailView? {
-        if (surfaceHost != null) return trailView
+        if (probeControl != null) return trailView
         val service = context as? AccessibilityService ?: return null
         val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
         val display = manager.defaultDisplay
         val metrics = android.util.DisplayMetrics()
         display.getRealMetrics(metrics)
         val view = TrailView(context)
-        val host = SurfaceControlViewHost(context, display, null as android.os.IBinder?)
-        var pkg: SurfaceControlViewHost.SurfacePackage? = null
+        view.layout(0, 0, metrics.widthPixels, metrics.heightPixels)
+        val control = SurfaceControl.Builder()
+            .setName("FRDM pure drawing probe")
+            .setBufferSize(160, 160)
+            .setFormat(PixelFormat.RGBA_8888)
+            .setOpaque(false)
+            .build()
         try {
-            host.setView(view, metrics.widthPixels, metrics.heightPixels)
-            host.setTouchableRegion(android.graphics.Region())
-            val acquiredPackage = host.surfacePackage ?: error("surface_package_unavailable")
-            pkg = acquiredPackage
-            service.attachAccessibilityOverlayToDisplay(display.displayId, acquiredPackage.surfaceControl)
-            surfaceHost = host
-            surfacePackage = acquiredPackage
+            reportExperimentWindows(service, "before_surface_attach")
+            val reader = ImageReader.newInstance(
+                160, 160, PixelFormat.RGBA_8888, 2,
+                HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_COMPOSER_OVERLAY
+            )
+            probeReader = reader
+            probeControl = control
             trailView = view
+            reader.setOnImageAvailableListener({ source ->
+                isolate("probe_frame") {
+                    val image = source.acquireNextImage() ?: return@isolate
+                    if (closed || probeControl !== control) {
+                        image.close()
+                        return@isolate
+                    }
+                    try {
+                        val buffer = image.hardwareBuffer ?: error("probe_buffer_unavailable")
+                        image.fence.use { fence ->
+                            SurfaceControl.Transaction().use { transaction ->
+                                transaction.setBuffer(control, buffer, fence) { releaseFence ->
+                                    releaseFence.use {
+                                        try { image.setFence(it) } finally { image.close() }
+                                    }
+                                }.show(control).apply()
+                            }
+                        }
+                        reportExperimentWindows(service, "probe_buffer_submitted")
+                    } catch (failure: Exception) {
+                        image.close()
+                        throw failure
+                    }
+                }
+            }, mainHandler)
+            service.attachAccessibilityOverlayToDisplay(display.displayId, control)
             reportExperimentWindows(service, "surface_attach_requested")
+            val canvas = reader.surface.lockCanvas(null)
+            try {
+                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.CYAN
+                    style = Paint.Style.STROKE
+                    strokeWidth = 5f
+                }
+                canvas.drawCircle(80f, 80f, 30f, paint)
+            } finally {
+                reader.surface.unlockCanvasAndPost(canvas)
+            }
             return view
         } catch (failure: Exception) {
-            runCatching { pkg?.release() }
-            runCatching { host.release() }
+            removeOnMainThread()
+            runCatching { control.release() }
             throw failure
         }
     }
@@ -226,20 +271,21 @@ internal class GestureTrailOverlay {
     }
 
     private fun removeOnMainThread() {
-        if (Build.VERSION.SDK_INT >= 34 && surfaceHost != null) {
+        if (Build.VERSION.SDK_INT >= 34 && probeControl != null) {
             trailView?.stopAnimation()
-            val pkg = surfacePackage
-            val host = surfaceHost
-            if (pkg != null) {
-                runCatching {
-                    SurfaceControl.Transaction().use { it.reparent(pkg.surfaceControl, null).apply() }
-                }
-                runCatching { pkg.release() }
-            }
-            runCatching { host?.release() }
-            surfacePackage = null
-            surfaceHost = null
+            val control = probeControl
+            probeControl = null
             trailView = null
+            if (control != null) {
+                runCatching {
+                    SurfaceControl.Transaction().use {
+                        it.setBuffer(control, null).reparent(control, null).apply()
+                    }
+                }
+                runCatching { control.release() }
+            }
+            runCatching { probeReader?.close() }
+            probeReader = null
             return
         }
         val view = trailView
