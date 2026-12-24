@@ -12,6 +12,7 @@ import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.profile.ProfileVisitTransaction
 import com.freedom.transactions.page.PageTree
+import com.freedom.transactions.page.unexpectedRecovery
 import com.freedom.transactions.page.Entry
 import com.freedom.transactions.page.bounds
 import com.freedom.transactions.page.intersection
@@ -69,7 +70,7 @@ class PrivateMessagesBusiness(
                         val entry = privateList(tree) ?: run {
                             if (admitted && !recoveryAttempted && nativeActive(page)) {
                                 recoveryAttempted = true
-                                gesture.edgeBack(service, page, "private-list-unexpected-recovery")
+                                gesture.unexpectedRecovery(service, page, "private-list-unexpected-recovery")
                                 return@use true
                             }
                             return@use null
@@ -591,7 +592,7 @@ class PrivateMessagesBusiness(
                 if (target == null) {
                     try {
                         if (failure == MessageOutcome.RETRYABLE && nativeActive(admittedPage))
-                            gesture.edgeBack(service, admittedPage, "private-conversation-unexpected-recovery")
+                            gesture.unexpectedRecovery(service, admittedPage, "private-conversation-unexpected-recovery")
                     } finally { admittedPage.recycle() }
                     return null
                 }

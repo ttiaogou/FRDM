@@ -5,6 +5,7 @@ import com.freedom.runtimelog.RuntimeLog
 
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.selectedMainTab
+import com.freedom.transactions.page.unexpectedRecovery
 import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
@@ -67,7 +68,7 @@ class NearbyBrowseBusiness(
                     // 附近任务阻断时最多恢复两次，每次重新确认原主页。
                     if (recoveryAttempts < 2 && nativeActive(root) && !Thread.currentThread().isInterrupted) {
                         recoveryAttempts++
-                        if (gesture.edgeBack(service, root, description = "nearby-unexpected-recovery") != GestureStatus.COMPLETED)
+                        if (gesture.unexpectedRecovery(service, root, description = "nearby-unexpected-recovery") != GestureStatus.COMPLETED)
                             recoveryAttempts = 2
                         continue
                     }
