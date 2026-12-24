@@ -46,6 +46,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private val wechatMessage = WechatMessageTransaction()
+    private var wechatPage: WechatMessageTransaction.Page? = null
 
     private val nativeChange = Object()
     private var changeMarker = 0L
@@ -60,6 +61,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (running == value) return true
         running = value
         boundary = changeMarker
+        wechatPage = null
         if (!value) executingThread?.interrupt()
         nativeChange.notifyAll()
         true
@@ -133,7 +135,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         businessThread = Executors.newSingleThreadExecutor().also { worker ->
             worker.execute {
                 while (true) {
-                    synchronized(nativeChange) {
+                    val page = synchronized(nativeChange) {
                         while (connected && (!running || !targetWindow || changeMarker == boundary)) {
                             try {
                                 nativeChange.wait()
@@ -144,8 +146,13 @@ class FreedomAccessibilityService : AccessibilityService() {
                         if (!connected) return@execute
                         boundary = changeMarker
                         executingThread = Thread.currentThread()
+                        wechatPage.also { wechatPage = null }
                     }
                     try {
+                        if (page != null && running && !Thread.currentThread().isInterrupted) {
+                            val lines = wechatMessage.read(this, ocr, page) { running && targetWindow }
+                            if (lines != null) RuntimeLog.normal("微信消息事务", "OCR完成", "行数=${lines.size}")
+                        }
                         if (running && targetWindow && !Thread.currentThread().isInterrupted) privateMessages?.execute()
                         if (running && targetWindow && !Thread.currentThread().isInterrupted) receivedGreetings?.execute()
                         if (running && targetWindow && !Thread.currentThread().isInterrupted) nearbyBrowse?.execute()
@@ -181,11 +188,12 @@ class FreedomAccessibilityService : AccessibilityService() {
         // Event metadata only filters unrelated content; the active root remains authoritative.
         if (!windowChanged && eventPackage != null && eventPackage !in supportedPackages) return
         val root = rootInActiveWindow
+        var page: WechatMessageTransaction.Page? = null
         val belongsToTarget = try {
             val activePackage = root?.packageName?.toString()
             if (running && activePackage == "com.tencent.mm" && root != null) {
                 wechatMessage.recognize(event, activePackage, root.windowId)?.let {
-                    RuntimeLog.normal("微信消息事务", "页面识别", it.toShortString())
+                    page = WechatMessageTransaction.Page(root.windowId, it)
                 }
             }
             activePackage in supportedPackages
@@ -197,6 +205,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         synchronized(nativeChange) {
             if (!connected) return
             targetWindow = belongsToTarget
+            if (windowChanged || !belongsToTarget) wechatPage = null
+            if (running && page != null) wechatPage = page
             if (running && (belongsToTarget || changed)) {
                 changeMarker++
                 nativeChange.notifyAll()
@@ -214,6 +224,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             connected = false
             running = false
             targetWindow = false
+            wechatPage = null
             executingThread?.interrupt()
             nativeChange.notifyAll()
         }
