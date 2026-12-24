@@ -26,20 +26,8 @@ internal data class ResolvedGestureMotion(
 
 internal data class GestureDynamicsPlan(
     val strokes: List<GestureStrokeSpec>,
-    val start: GesturePoint,
-    val control1: GesturePoint,
-    val control2: GesturePoint,
-    val end: GesturePoint,
-    val safeBounds: ScreenRect,
-    val motion: ResolvedGestureMotion,
-    val trajectory: GestureTrajectoryKind,
-    val velocityCurve: GestureVelocityCurve,
-    val directionAngleDegrees: Float,
-    val pauseApplied: Boolean,
-    val pauseDurationMs: Long
-) {
-    val totalDurationMs: Long get() = strokes.sumOf { it.durationMs }
-}
+    val safeBounds: ScreenRect
+)
 
 /** Platform-neutral trajectory and kinematic planner. Only the Android adapter creates Path objects. */
 internal object GestureDynamicsPolicy {
@@ -222,17 +210,7 @@ internal object GestureDynamicsPolicy {
         ) ?: return reject("stroke_compilation_failed:${strokeCompilationFailure ?: "unknown_reason"}")
         return GestureDynamicsPlan(
             strokes = strokes,
-            start = start,
-            control1 = controls.first,
-            control2 = controls.second,
-            end = end,
-            safeBounds = safe,
-            motion = resolved.summary,
-            trajectory = trajectory,
-            velocityCurve = effectiveMotion.velocityCurve,
-            directionAngleDegrees = angleDegrees,
-            pauseApplied = shouldPause,
-            pauseDurationMs = resolvedPause?.durationMs ?: 0L
+            safeBounds = safe
         )
     }
 
