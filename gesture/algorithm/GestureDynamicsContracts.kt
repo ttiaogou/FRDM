@@ -72,7 +72,6 @@ internal data class GestureSwipeRandomizationProfile(
     val curveAmplitudeVariationRatio: Float = 0.20f,
     val durationVariationRatio: Float = 0.08f,
     val initialVelocityVariationRatio: Float = 0.10f,
-    val maximumVelocityVariationRatio: Float = 0.10f,
     val releaseVelocityVariationRatio: Float = 0.10f,
     val accelerationVariationRatio: Float = 0.10f,
     val decelerationVariationRatio: Float = 0.10f
@@ -93,8 +92,6 @@ internal data class GestureSwipeRandomizationProfile(
             durationVariationRatio in 0f..0.20f &&
             initialVelocityVariationRatio.isFinite() &&
             initialVelocityVariationRatio in 0f..0.30f &&
-            maximumVelocityVariationRatio.isFinite() &&
-            maximumVelocityVariationRatio in 0f..0.30f &&
             releaseVelocityVariationRatio.isFinite() &&
             releaseVelocityVariationRatio in 0f..0.30f &&
             accelerationVariationRatio.isFinite() &&
@@ -115,7 +112,6 @@ internal data class GestureSwipeRandomizationProfile(
             curveAmplitudeVariationRatio = 0f,
             durationVariationRatio = 0f,
             initialVelocityVariationRatio = 0f,
-            maximumVelocityVariationRatio = 0f,
             releaseVelocityVariationRatio = 0f,
             accelerationVariationRatio = 0f,
             decelerationVariationRatio = 0f
