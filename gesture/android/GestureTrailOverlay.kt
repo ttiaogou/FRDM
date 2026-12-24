@@ -30,13 +30,14 @@ internal class GestureTrailOverlay {
     private val CANCEL_HOLD_MS = 420L
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var closed = false
     private var windowManager: WindowManager? = null
     private var trailView: TrailView? = null
     private var attached = false
-    private val removeRunnable = Runnable { removeOnMainThread() }
+    private val removeRunnable = Runnable { isolate("remove") { removeOnMainThread() } }
 
     fun showGesture(context: Context, command: GestureCommand) {
-        mainHandler.post {
+        runOnMain {
             val reason = runCatching {
                 val renderedStrokes = commandStrokes(command)
                     ?: return@runCatching "visualization_path_unavailable"
@@ -47,7 +48,7 @@ internal class GestureTrailOverlay {
                 null
             }.getOrElse { "visualization_failed: ${it.javaClass.simpleName}" }
             if (reason != null) {
-                runCatching { RuntimeLog.fault("轨迹可视化", command.description, reason) }
+                reportFault(command.description, reason)
             }
         }
     }
@@ -98,10 +99,9 @@ internal class GestureTrailOverlay {
     }
 
     fun clear() {
-        runOnMain {
-            mainHandler.removeCallbacks(removeRunnable)
-            removeOnMainThread()
-        }
+        closed = true
+        mainHandler.removeCallbacksAndMessages(null)
+        post("clear") { removeOnMainThread() }
     }
 
     private fun commandStrokes(command: GestureCommand): List<RenderedStroke>? {
@@ -195,7 +195,23 @@ internal class GestureTrailOverlay {
     }
 
     private fun runOnMain(action: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post { action() }
+        if (!closed) post("update") { if (!closed) action() }
+    }
+
+    private fun post(operation: String, action: () -> Unit) {
+        if (!mainHandler.post { isolate(operation, action) }) {
+            reportFault(operation, "visualization_post_rejected")
+        }
+    }
+
+    private fun isolate(operation: String, action: () -> Unit) {
+        runCatching(action).onFailure {
+            reportFault(operation, "visualization_failed: ${it.javaClass.simpleName}")
+        }
+    }
+
+    private fun reportFault(operation: String, reason: String) {
+        runCatching { RuntimeLog.fault("轨迹可视化", operation, reason) }
     }
 
     private data class RenderedStroke(
