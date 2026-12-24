@@ -22,15 +22,8 @@ internal class GestureCommand(
     val validationRegion: GestureCoordinateRegion,
     /** Exact runtime/window/display snapshot shared by the request, preview and platform dispatch. */
     val executionContext: GestureExecutionContext,
-    val description: String = "",
-    /** Kinematic metadata describes release velocity; post-release fling remains target-app owned. */
-    internal val releaseVelocityPxPerSecond: Float = 0f,
-    /** Advisory fling prediction only; the host app controls post-UP scrolling. */
-    internal val inertiaEstimate: GestureInertiaEstimate? = null
+    val description: String = ""
 ) {
-    init {
-        require(releaseVelocityPxPerSecond.isFinite() && releaseVelocityPxPerSecond >= 0f)
-    }
 
     val gesture: GestureSpec = gesture.toImmutableSnapshot()
 

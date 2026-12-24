@@ -414,9 +414,7 @@ internal class GestureCommandCompiler(
             ),
             validationRegion = validationRegion,
             executionContext = executionContext,
-            description = description,
-            releaseVelocityPxPerSecond = plan.motion.releaseVelocityPxPerSecond,
-            inertiaEstimate = plan.inertiaEstimate
+            description = description
         )
     }
 

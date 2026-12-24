@@ -24,17 +24,6 @@ internal data class ResolvedGestureMotion(
     val decelerationPxPerSecondSquared: Float
 )
 
-/**
- * Advisory estimate of a host application's inertial continuation after pointer release.
- * It is not a dispatched second gesture: the target app and Android own the actual fling.
- */
-internal data class GestureInertiaEstimate(
-    val releaseVelocityPxPerSecond: Float,
-    val estimatedDecelerationPxPerSecondSquared: Float,
-    val estimatedDurationMs: Long,
-    val estimatedDistancePx: Float
-)
-
 internal data class GestureDynamicsPlan(
     val strokes: List<GestureStrokeSpec>,
     val start: GesturePoint,
@@ -47,8 +36,7 @@ internal data class GestureDynamicsPlan(
     val velocityCurve: GestureVelocityCurve,
     val directionAngleDegrees: Float,
     val pauseApplied: Boolean,
-    val pauseDurationMs: Long,
-    val inertiaEstimate: GestureInertiaEstimate?
+    val pauseDurationMs: Long
 ) {
     val totalDurationMs: Long get() = strokes.sumOf { it.durationMs }
 }
@@ -244,11 +232,7 @@ internal object GestureDynamicsPolicy {
             velocityCurve = effectiveMotion.velocityCurve,
             directionAngleDegrees = angleDegrees,
             pauseApplied = shouldPause,
-            pauseDurationMs = resolvedPause?.durationMs ?: 0L,
-            inertiaEstimate = estimatePostReleaseInertia(
-                resolved.summary.releaseVelocityPxPerSecond,
-                resolved.summary.decelerationPxPerSecondSquared
-            )
+            pauseDurationMs = resolvedPause?.durationMs ?: 0L
         )
     }
 
@@ -281,33 +265,6 @@ internal object GestureDynamicsPolicy {
             if (candidate.isInside(bounds)) return candidate
         }
         return null
-    }
-
-    /**
-     * Estimates a constant-deceleration fling using v²/(2a). This does not cause any Android
-     * motion after UP; it is useful only for policy diagnostics and expected-scroll calculations.
-     */
-    fun estimatePostReleaseInertia(
-        releaseVelocityPxPerSecond: Float,
-        decelerationPxPerSecondSquared: Float
-    ): GestureInertiaEstimate? {
-        if (!releaseVelocityPxPerSecond.isFinite() ||
-            releaseVelocityPxPerSecond < 0f ||
-            !decelerationPxPerSecondSquared.isFinite() ||
-            decelerationPxPerSecondSquared <= 0f
-        ) return null
-        if (releaseVelocityPxPerSecond == 0f) return null
-        val velocity = releaseVelocityPxPerSecond.toDouble()
-        val deceleration = decelerationPxPerSecondSquared.toDouble()
-        val durationMs = (velocity / deceleration * 1_000.0).toLong().coerceAtLeast(1L)
-        val distancePx = (velocity * velocity / (2.0 * deceleration)).toFloat()
-        if (!distancePx.isFinite()) return null
-        return GestureInertiaEstimate(
-            releaseVelocityPxPerSecond = releaseVelocityPxPerSecond,
-            estimatedDecelerationPxPerSecondSquared = decelerationPxPerSecondSquared,
-            estimatedDurationMs = durationMs,
-            estimatedDistancePx = distancePx
-        )
     }
 
     private fun resolveControlPoints(
