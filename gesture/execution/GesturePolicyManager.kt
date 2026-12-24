@@ -232,54 +232,7 @@ internal class GesturePolicyManager(
         trajectoryCandidates.isNotEmpty() &&
             velocityCurveCandidates.isNotEmpty() &&
             motionModeCandidates.distinct().size == motionModeCandidates.size &&
-            sampleCount in 24..256 &&
-            tremorFrequencyHz.isFinite() &&
-            tremorFrequencyHz in 0f..20f &&
-            tremorAmplitudePx.isFinite() &&
-            tremorAmplitudePx in 0f..12f &&
-            quadraticTremorFrequencyHz.isFinite() &&
-            quadraticTremorFrequencyHz in 0f..20f &&
-            quadraticTremorAmplitudePx.isFinite() &&
-            quadraticTremorAmplitudePx in 0f..12f &&
-            randomPhaseTremorFrequencyHz.isFinite() &&
-            randomPhaseTremorFrequencyHz in 0f..20f &&
-            randomPhaseTremorAmplitudePx.isFinite() &&
-            randomPhaseTremorAmplitudePx in 0f..12f &&
-            maximumVelocityPxPerSecond.isFinite() &&
-            maximumVelocityPxPerSecond in 1f..20_000f &&
-            initialVelocityPxPerSecond.isFinite() &&
-            initialVelocityPxPerSecond >= 0f &&
-            releaseVelocityPxPerSecond.isFinite() &&
-            releaseVelocityPxPerSecond >= 0f &&
-            accelerationPxPerSecondSquared.isFinite() &&
-            accelerationPxPerSecondSquared in 1f..100_000f &&
-            decelerationPxPerSecondSquared.isFinite() &&
-            decelerationPxPerSecondSquared in 1f..100_000f &&
-            direction.isValid() &&
-            pause.isValid() &&
-            swipeRandomization.isValid() &&
             touch.isValid()
-
-    private fun GestureDirectionProfile.isValid(): Boolean =
-        (baseAngleDegrees?.isFinite() ?: true) &&
-            directionOffsetDegrees.isFinite() &&
-            kotlin.math.abs(directionOffsetDegrees) <= 90f &&
-            pathRotationDegrees.isFinite() &&
-            kotlin.math.abs(pathRotationDegrees) <= 90f &&
-            horizontalBias.isFinite() &&
-            kotlin.math.abs(horizontalBias) <= 0.25f &&
-            verticalBias.isFinite() &&
-            kotlin.math.abs(verticalBias) <= 0.25f &&
-            curveAmplitudePx.isFinite() &&
-            curveAmplitudePx in 0f..180f
-
-    private fun GesturePauseProfile.isValid(): Boolean =
-        probability.isFinite() &&
-            probability in 0f..1f &&
-            progress.isFinite() &&
-            progress in 0.05f..0.95f &&
-            durationMs in 1L..5_000L &&
-            (durationDistribution?.isValid() != false)
 
     private fun CurvedSwipePolicySettings.isValid(): Boolean =
         maxCurveOffsetRatio.isFinite() &&
