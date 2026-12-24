@@ -45,17 +45,11 @@ internal class ProfileSurface(val tree: PageTree) : AutoCloseable {
     }
 }
 
-private fun ProfileSurface.hasProfileTabs(): Boolean = profileTabsConfirmed() == true
-
-private fun ProfileSurface.profileTabsConfirmed(): Boolean? = tabTitles?.any { title ->
+private fun ProfileSurface.hasProfileTabs(): Boolean = tabTitles?.any { title ->
     val label = title.label()
     title.tabParent() != null &&
         (label.startsWith("动态") || label in setOf("关于他", "关于她", "关于TA"))
-}
-
-/** 复用资料正向身份；读取未知与未匹配分开交付。 */
-fun profileEntryConfirmed(page: AccessibilityNodeInfo): Boolean? =
-    PageTree.read(page)?.let(::ProfileSurface)?.use { it.profileTabsConfirmed() }
+} == true
 
 internal class IdRead(
     val value: String?,

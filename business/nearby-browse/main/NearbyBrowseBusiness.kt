@@ -5,7 +5,6 @@ import com.freedom.runtimelog.RuntimeLog
 
 import com.freedom.gesture.api.*
 import com.freedom.transactions.page.selectedMainTab
-import com.freedom.transactions.page.nativeActive
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -16,7 +15,6 @@ import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.transactions.profile.ProfileVisitTransaction
-import com.freedom.transactions.profile.profileEntryConfirmed
 import java.util.UUID
 import kotlin.random.Random
 
@@ -106,25 +104,6 @@ class NearbyBrowseBusiness(
                     stopRound()
                     return false
                 }
-                // 附近拥有点击后的入口确认，未成立时不交付资料事务。
-                val entry = service.rootInActiveWindow ?: run {
-                    stopRound("SOURCE_NOT_CONFIRMED", "FAULT")
-                    return false
-                }
-                try {
-                    if (!nativeActive(entry) || Thread.currentThread().isInterrupted) {
-                        stopRound()
-                        return false
-                    }
-                    if (NearbyPage.selectedCategory(entry) == "附近") return true
-                    val profile = profileEntryConfirmed(entry)
-                    if (profile != true) {
-                        if (entryStatus == GestureStatus.COMPLETED && profile == false &&
-                            selectedMainTab(entry) == null) return recoverEntry(entry)
-                        stopRound("NEARBY_ENTRY_UNCONFIRMED", "FAULT")
-                        return false
-                    }
-                } finally { entry.recycle() }
                 val visit = child.browsePersonalDynamics(10)
                 if (Thread.currentThread().isInterrupted) {
                     stopRound()
@@ -189,35 +168,6 @@ class NearbyBrowseBusiness(
             val submitted = gesture.submitDirect(service, page, request)
             return submitted == GestureStatus.COMPLETED
         }
-    }
-
-    // 单次入口阻断在当前调用内闭环，不跨业务执行保存计数。
-    private fun recoverEntry(entry: AccessibilityNodeInfo): Boolean {
-        var current = entry
-        try {
-            repeat(2) {
-                if (Thread.currentThread().isInterrupted || !nativeActive(current) ||
-                    selectedMainTab(current) != null) {
-                    stopRound()
-                    return false
-                }
-                gesture.edgeBack(service, current, description = "nearby-unexpected-recovery")
-                if (current !== entry) current.recycle()
-                current = entry
-                val fresh = service.rootInActiveWindow ?: run {
-                    stopRound("NEARBY_RECOVERY_ROOT_UNAVAILABLE", "FAULT")
-                    return false
-                }
-                current = fresh
-                if (Thread.currentThread().isInterrupted) {
-                    stopRound()
-                    return false
-                }
-                if (NearbyPage.selectedCategory(current) == "附近") return true
-            }
-            stopRound("NEARBY_RECOVERY_UNCONFIRMED", "FAULT")
-            return false
-        } finally { if (current !== entry) current.recycle() }
     }
 
     private fun finish(page: AccessibilityNodeInfo, target: Rect) {
