@@ -13,7 +13,7 @@ import kotlin.random.Random
 
 /** Owns only a bounded physical command queue and its terminal receipts. */
 internal class GestureEngine(
-    private val metrics: () -> DisplayMetricsSnapshot,
+    private val metrics: () -> GestureCoordinateContext,
     private val platform: GestureExecutionPort,
     private val visualizer: GestureVisualizationPort,
     settings: GesturePolicySettingsProvider,

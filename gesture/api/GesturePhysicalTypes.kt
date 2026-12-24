@@ -1,15 +1,5 @@
 package com.freedom.core.accessibility.api
 
-internal data class DisplayMetricsSnapshot(
-    val widthPixels: Int,
-    val heightPixels: Int,
-    val density: Float,
-    /** Android display identity used by the coordinate snapshot; the current adapter targets the default display. */
-    val displayId: Int = 0,
-    /** Display rotation in clockwise degrees: 0, 90, 180 or 270. */
-    val rotationDegrees: Int = 0
-)
-
 data class ScreenRect(
     val left: Int,
     val top: Int,

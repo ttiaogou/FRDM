@@ -1,6 +1,6 @@
 package com.freedom.application.gesture
 
-import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.api.GestureSpec
 import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.ScreenRect
@@ -10,7 +10,6 @@ import com.freedom.core.accessibility.gesture.GestureGeometryPolicy
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureKind
 import com.freedom.core.accessibility.gesture.GestureDynamicsPolicy
-import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GesturePoint
@@ -43,7 +42,7 @@ private class GestureCommandCompilationRejected(
  * 它把已验证的请求及策略转换为一份不可变命令快照；不负责平台派发，也不持有执行状态。
  */
 internal class GestureCommandCompiler(
-    private val displayMetrics: () -> DisplayMetricsSnapshot,
+    private val displayMetrics: () -> GestureCoordinateContext,
     private val random: Random
 ) {
     fun compile(
@@ -61,7 +60,7 @@ internal class GestureCommandCompiler(
             !metrics.density.isFinite() ||
             metrics.density <= 0f
         ) return GestureCommandCompilationResult.Rejected("display_metrics_invalid")
-        if (metrics.toGestureCoordinateContext() != request.executionContext.coordinateContext) {
+        if (metrics != request.executionContext.coordinateContext) {
             return GestureCommandCompilationResult.Rejected("coordinate_context_changed_before_compile")
         }
         val command = try {
@@ -116,7 +115,7 @@ internal class GestureCommandCompiler(
     private fun compileCommand(
         validatedRequest: ValidatedGestureRequest,
         policyDecision: GesturePolicyDecision,
-        metrics: DisplayMetricsSnapshot
+        metrics: GestureCoordinateContext
     ): GestureCommand? {
         val request = validatedRequest.request
 

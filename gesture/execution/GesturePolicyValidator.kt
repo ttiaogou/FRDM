@@ -1,6 +1,6 @@
 package com.freedom.application.gesture
 
-import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.GesturePoint
@@ -8,13 +8,12 @@ import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureKind
-import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
 import kotlin.math.abs
 import kotlin.math.hypot
 
 /** Final geometry, safe-region and Android continuation validation shared by compiler and executor. */
 internal class GesturePolicyValidator(
-    private val displayMetrics: () -> DisplayMetricsSnapshot
+    private val displayMetrics: () -> GestureCoordinateContext
 ) {
     /**
      * Validates untrusted business input before the compiler is allowed to inspect its geometry.
@@ -103,13 +102,13 @@ internal class GesturePolicyValidator(
     }
 
     fun coordinatesCurrent(command: GestureCommand): Boolean =
-        runCatching { displayMetrics().toGestureCoordinateContext() }.getOrNull() ==
+        runCatching(displayMetrics).getOrNull() ==
             command.executionContext.coordinateContext
 
     fun validate(command: GestureCommand): String? {
         if (command.id.isBlank()) return "command_id_is_blank"
         val metrics = runCatching(displayMetrics).getOrNull() ?: return "display_metrics_unavailable"
-        if (runCatching { metrics.toGestureCoordinateContext() }.getOrNull() !=
+        if (metrics !=
             command.executionContext.coordinateContext
         ) return "coordinate_context_changed"
         if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return "invalid_display_size"
