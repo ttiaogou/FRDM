@@ -14,16 +14,6 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-internal data class ResolvedGestureMotion(
-    val durationMs: Long,
-    val pathLengthPx: Float,
-    val initialVelocityPxPerSecond: Float,
-    val maximumVelocityPxPerSecond: Float,
-    val releaseVelocityPxPerSecond: Float,
-    val accelerationPxPerSecondSquared: Float,
-    val decelerationPxPerSecondSquared: Float
-)
-
 internal data class GestureDynamicsPlan(
     val strokes: List<GestureStrokeSpec>,
     val safeBounds: ScreenRect
@@ -356,7 +346,7 @@ internal object GestureDynamicsPolicy {
     }
 
     private data class MotionResolution(
-        val summary: ResolvedGestureMotion,
+        val durationMs: Long,
         val progressAt: (Double) -> Double
     )
 
@@ -370,20 +360,11 @@ internal object GestureDynamicsPolicy {
         return when (profile.mode) {
             GestureMotionMode.DURATION_DRIVEN -> {
                 val derivativeMax = (0..2_000).maxOf { velocityDerivative(profile.velocityCurve, it / 2_000.0) }
-                val secondDerivativeMax = (0..2_000).maxOf { abs(velocitySecondDerivative(profile.velocityCurve, it / 2_000.0)) }
-                val initial = distance * velocityDerivative(profile.velocityCurve, 0.0) / seconds
-                val release = distance * velocityDerivative(profile.velocityCurve, 1.0) / seconds
                 val peak = distance * derivativeMax / seconds
-                val acceleration = distance * secondDerivativeMax / (seconds * seconds)
-                if (!listOf(initial, release, peak, acceleration).all { it.isFinite() } ||
+                if (!peak.isFinite() ||
                     peak > profile.maximumVelocityPxPerSecond + 0.5f
                 ) return null
-                MotionResolution(
-                    ResolvedGestureMotion(
-                        durationMs, distance, initial.toFloat(), peak.toFloat(),
-                        release.toFloat(), acceleration.toFloat(), acceleration.toFloat()
-                    )
-                ) { time -> easingProgress(profile.velocityCurve, time.coerceIn(0.0, 1.0)) }
+                MotionResolution(durationMs) { time -> easingProgress(profile.velocityCurve, time.coerceIn(0.0, 1.0)) }
             }
             GestureMotionMode.KINEMATIC_LIMITED -> {
                 val v0 = profile.initialVelocityPxPerSecond.toDouble()
@@ -429,11 +410,7 @@ internal object GestureDynamicsPolicy {
                 val decelerationDistance = (peak + vf) * 0.5 * tDecel
                 val actualDistance = accelerationDistance + cruiseDistance + decelerationDistance
                 if (!actualDistance.isFinite() || abs(actualDistance - distance) > max(2.0, distance * 0.005)) return null
-                val summary = ResolvedGestureMotion(
-                    durationMs, distance, v0.toFloat(), peak.toFloat(), vf.toFloat(),
-                    accel.toFloat(), decel.toFloat()
-                )
-                MotionResolution(summary) { normalizedTime ->
+                MotionResolution(durationMs) { normalizedTime ->
                     val time = normalizedTime.coerceIn(0.0, 1.0) * seconds
                     val travelled = when {
                         time <= tAccel -> v0 * time + 0.5 * accel * time * time
@@ -467,7 +444,7 @@ internal object GestureDynamicsPolicy {
         if (!total.isFinite() || total <= MIN_PATH_LENGTH_PX) {
             return reject("path_length_invalid:total=$total")
         }
-        val duration = motion.summary.durationMs
+        val duration = motion.durationMs
         val splitTimes = FIVE_PHASE_TIME_BOUNDARIES.toMutableList()
         val pauseTime = pause?.let { findTimeForProgress(motion, it.progress.toDouble()) }
         if (pauseTime != null && pauseTime in 0.05..0.95) splitTimes += pauseTime
@@ -658,16 +635,6 @@ internal object GestureDynamicsPolicy {
             GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI / 2.0 * sin(PI * t)
             GestureVelocityCurve.CUBIC_EASE_OUT -> 3.0 * (1.0 - t) * (1.0 - t)
             GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 * t else 4.0 * (1.0 - t)
-        }
-
-    private fun velocitySecondDerivative(
-        curve: GestureVelocityCurve,
-        t: Double
-    ): Double =
-        when (curve) {
-            GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI * PI / 2.0 * cos(PI * t)
-            GestureVelocityCurve.CUBIC_EASE_OUT -> -6.0 * (1.0 - t)
-            GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 else -4.0
         }
 
     private fun normalizeDegrees(angle: Float): Float {
