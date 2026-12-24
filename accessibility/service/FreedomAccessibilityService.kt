@@ -47,6 +47,7 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     private val wechatMessage = WechatMessageTransaction()
     private var wechatPage: WechatMessageTransaction.Page? = null
+    @Volatile private var activePackage: String? = null
 
     private val nativeChange = Object()
     private var changeMarker = 0L
@@ -149,14 +150,17 @@ class FreedomAccessibilityService : AccessibilityService() {
                         wechatPage.also { wechatPage = null }
                     }
                     try {
-                        if (page != null && running && !Thread.currentThread().isInterrupted) {
-                            val messages = wechatMessage.read(this, ocr, page) { running && targetWindow }
+                        if (page != null && running && activePackage == "com.tencent.mm" && !Thread.currentThread().isInterrupted) {
+                            val observed = boundary
+                            val messages = wechatMessage.read(this, ocr, page) {
+                                running && activePackage == "com.tencent.mm" && currentChange() == observed
+                            }
                             if (messages != null) RuntimeLog.normal("微信消息事务", "消息解析完成", "条数=${messages.size}")
                         }
-                        if (running && targetWindow && !Thread.currentThread().isInterrupted) privateMessages?.execute()
-                        if (running && targetWindow && !Thread.currentThread().isInterrupted) receivedGreetings?.execute()
-                        if (running && targetWindow && !Thread.currentThread().isInterrupted) nearbyBrowse?.execute()
-                        if (running && targetWindow && !Thread.currentThread().isInterrupted) dynamicBrowsing?.execute()
+                        if (running && activePackage == "com.immomo.momo" && !Thread.currentThread().isInterrupted) privateMessages?.execute()
+                        if (running && activePackage == "com.immomo.momo" && !Thread.currentThread().isInterrupted) receivedGreetings?.execute()
+                        if (running && activePackage == "com.immomo.momo" && !Thread.currentThread().isInterrupted) nearbyBrowse?.execute()
+                        if (running && activePackage == "com.immomo.momo" && !Thread.currentThread().isInterrupted) dynamicBrowsing?.execute()
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                     } catch (failure: RuntimeException) {
@@ -189,8 +193,9 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (!windowChanged && eventPackage != null && eventPackage !in supportedPackages) return
         val root = rootInActiveWindow
         var page: WechatMessageTransaction.Page? = null
+        val packageName = root?.packageName?.toString()
         val belongsToTarget = try {
-            val activePackage = root?.packageName?.toString()
+            val activePackage = packageName
             if (running && activePackage == "com.tencent.mm" && root != null) {
                 wechatMessage.recognize(event, activePackage, root.windowId)?.let {
                     page = WechatMessageTransaction.Page(root.windowId, it)
@@ -205,8 +210,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         synchronized(nativeChange) {
             if (!connected) return
             targetWindow = belongsToTarget
-            if (windowChanged || !belongsToTarget) wechatPage = null
-            if (running && page != null) wechatPage = page
+            activePackage = packageName
+            wechatPage = if (running) page else null
             if (running && (belongsToTarget || changed)) {
                 changeMarker++
                 nativeChange.notifyAll()
@@ -224,6 +229,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             connected = false
             running = false
             targetWindow = false
+            activePackage = null
             wechatPage = null
             executingThread?.interrupt()
             nativeChange.notifyAll()

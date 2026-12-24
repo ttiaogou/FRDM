@@ -32,7 +32,8 @@ class WechatMessageTransaction {
         fun valid() = current() && !Thread.currentThread().isInterrupted && windowBounds(service, page) == window
         return captureNative<List<WechatMessageParser.Message>?>(service, page.windowId, window, ::valid, { 2000L },
             { _, _ -> null }, { null }, { _ -> null }) { bitmap, source, _ ->
-            if (!source.contains(page.bounds) || !valid()) return@captureNative null
+            if (bitmap.width != source.width() || bitmap.height != source.height() ||
+                !source.contains(page.bounds) || !valid()) return@captureNative null
             val pixels = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@captureNative null
             try {
                 val crop = Bitmap.createBitmap(pixels, page.bounds.left - source.left,
