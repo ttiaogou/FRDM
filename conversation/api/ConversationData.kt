@@ -271,7 +271,7 @@ class ConversationData internal constructor(
             previous = row
             row.qualifiedText()?.takeIf { row.direction != Direction.UNKNOWN }?.let { body ->
                 val text = body.take(2000).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
-                ContextMessage(row.direction, text, row.stableMessageId, precedingText, row.timeLabel).also { precedingText = text }
+                ContextMessage(row.direction, text, row.stableMessageId, precedingText).also { precedingText = text }
             } ?: run { precedingText = null; null }
         }
         val background = allContext.indices.filterNot { allContext[it].stableMessageId in targetIds }

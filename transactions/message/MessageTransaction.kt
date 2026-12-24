@@ -65,8 +65,7 @@ internal fun bindObservation(
                 ContentQuality.UNEXPOSED -> Quality.UNRESOLVED
             },
             row.rawText, row.textProjection, at, null,
-            ProjectionCoverage.valueOf(row.projectionStatus.name), row.projectionConfidence,
-            row.timeLabel
+            ProjectionCoverage.valueOf(row.projectionStatus.name), row.projectionConfidence
         )
     }
 }
@@ -331,7 +330,7 @@ internal class MessageTransactionImpl(
                             if (it.direction ==
                                 Direction.INCOMING
                             ) AiRole.USER else AiRole.ASSISTANT,
-                            it.text, it.precedingText, it.timeLabel
+                            it.text, it.precedingText
                         )
                     }, replyTargetIndices
                 )
