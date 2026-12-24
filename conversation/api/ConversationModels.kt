@@ -92,9 +92,9 @@ data class VisitCheckpoint(
             taskId == other.taskId
 }
 
-enum class Direction { INCOMING, OUTGOING, UNKNOWN }
+enum class Direction { INCOMING, OUTGOING, UNKNOWN, TIME }
 
-enum class Kind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, CARD, DYNAMIC, INTERACTIVE, SYSTEM, UNKNOWN }
+enum class Kind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, CARD, DYNAMIC, INTERACTIVE, SYSTEM, UNKNOWN, TIME }
 
 enum class Quality { VERIFIED, PARTIAL, UNRESOLVED, NOT_TEXT }
 

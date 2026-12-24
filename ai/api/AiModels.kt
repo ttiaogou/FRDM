@@ -205,7 +205,7 @@ class AiSettings(
     val fallbackReply: String = ""
 )
 
-enum class AiRole { USER, ASSISTANT }
+enum class AiRole { USER, ASSISTANT, TIME }
 
 class AiMessage(
     val role: AiRole,

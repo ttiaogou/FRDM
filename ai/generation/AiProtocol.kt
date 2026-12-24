@@ -132,19 +132,25 @@ WAIT 或 DO_NOT_REPLY：draft 为 null。
             val task = if (strict) "结合上下文自然回应，无需逐条回复。"
                 else "针对本次待回复消息，尝试采用简单的日常交流方式回应。语义不明确时，可以简短询问；不适宜直接回应时，可以婉拒或转移话题。无需展开复杂内容。"
             var prompt = (if (strict) STRICT_BASE else SIMPLE_BASE) + "\n\n" + targetInstruction + "\n" + task
+            prompt += "\n\n当前设备时间：" + java.time.ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z")) +
+                "\n结合当前设备时间与原生时间标签理解语境；标签不代表单条消息的精确发送时间，不虚构未知时间。"
             if (instructions.isNotBlank()) prompt += "\n\n【用户人设】\n" + instructions
             prompt += "\n\n【输出协议】\n" + (if (mode == Mode.STRICT_JSON) STRICT else SIMPLE)
             if (strict && model.provider == AiProvider.DEEPSEEK)
                 prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。\n" +
                     "请严格匹配以下 JSON Schema：\n" + schema().toString()
             val messages = JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
-            if (model.provider == AiProvider.DEEPSEEK && mixed) {
+            if (safe.any { it.role == AiRole.TIME } || model.provider == AiProvider.DEEPSEEK && mixed) {
                 messages.put(
                     JSONObject().put("role", "user").put(
                         "content",
                         safe.mapIndexed { index, message ->
                             "${index + 1}. " +
-                                (if (message.role == AiRole.USER) "对方(USER)：" else "己方(ASSISTANT)：") + message.text
+                                (when (message.role) {
+                                    AiRole.USER -> "对方(USER)："
+                                    AiRole.ASSISTANT -> "己方(ASSISTANT)："
+                                    AiRole.TIME -> "原生时间："
+                                }) + message.text
                         }.joinToString("\n")
                     )
                 )

@@ -7,11 +7,11 @@ import com.freedom.message.momo.MomoMessages
 import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.ocr.OcrRecognition
 
-enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
+enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN, TIME }
 
 enum class DirectionEvidence { SAME_ROOT_AVATAR, AMBIGUOUS }
 
-enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, UNKNOWN }
+enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, UNKNOWN, TIME }
 
 enum class ContentQuality { VERIFIED, UNEXPOSED, AMBIGUOUS, NOT_TEXT }
 

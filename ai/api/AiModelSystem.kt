@@ -102,7 +102,7 @@ class AiModelSystem internal constructor(
             AiMessage(message.role, text, preceding)
         }
         val blocked = validated.mapIndexed { index, message ->
-            val adjacent = validated.getOrNull(index - 1)?.text
+            val adjacent = validated.subList(0, index).lastOrNull { it.role != AiRole.TIME }?.text
             val preceding = message.precedingText ?: adjacent
             AiProtocol.blockedContextRow(message.text, preceding) ||
                 adjacent != preceding && AiProtocol.blockedContextRow(message.text, adjacent)
@@ -137,6 +137,11 @@ class AiModelSystem internal constructor(
                 else RuntimeLog.fault("AI", "请求结果", fact)
             }
             val payload = payloadFor(mode)
+            val wire = payload.getJSONArray("messages")
+            val clock = Regex("""当前设备时间：[^\n]+""").find(wire.getJSONObject(0).getString("content"))?.value.orEmpty()
+            val anchors = if (wire.length() == 2) wire.getJSONObject(1).getString("content").lineSequence()
+                .mapNotNull { Regex("""^\d+\. 原生时间：\d{2}-\d{2} \d{2}:\d{2}$""").matchEntire(it)?.value }.joinToString("; ") else ""
+            RuntimeLog.normal("AI", "时间语境核验", "attempt=$attempt; mode=$mode; rows=${safeContext.size}; targets=${safeTargets.map { it + 1 }}; $clock; anchors=$anchors")
             val response = try {
                 transport.call(snapshot, payload)
             } catch (_: InterruptedException) {
