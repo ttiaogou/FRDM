@@ -19,10 +19,7 @@ import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GesturePoint
 import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureKind
-import com.freedom.core.accessibility.gesture.GestureVisualizationResult
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.TimeUnit
+import com.freedom.runtimelog.RuntimeLog
 
 /**
  * Non-interactive visualization for the exact coordinate path submitted to dispatchGesture().
@@ -31,7 +28,6 @@ import java.util.concurrent.TimeUnit
 internal class GestureTrailOverlay {
     private val SWIPE_HOLD_AFTER_COMPLETE_MS = 650L
     private val CANCEL_HOLD_MS = 420L
-    private val MAIN_THREAD_WAIT_MS = 1_000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
@@ -39,19 +35,22 @@ internal class GestureTrailOverlay {
     private var attached = false
     private val removeRunnable = Runnable { removeOnMainThread() }
 
-    fun showGesture(
-        context: Context,
-        command: GestureCommand
-    ): GestureVisualizationResult =
-        runOnMainSync {
-            val renderedStrokes = commandStrokes(command)
-                ?: return@runOnMainSync GestureVisualizationResult.UNAVAILABLE
-            val view = ensureAttached(context)
-                ?: return@runOnMainSync GestureVisualizationResult.UNAVAILABLE
-            mainHandler.removeCallbacks(removeRunnable)
-            view.showCommand(command, renderedStrokes)
-            GestureVisualizationResult.SHOWN
+    fun showGesture(context: Context, command: GestureCommand) {
+        mainHandler.post {
+            val reason = runCatching {
+                val renderedStrokes = commandStrokes(command)
+                    ?: return@runCatching "visualization_path_unavailable"
+                val view = ensureAttached(context)
+                    ?: return@runCatching "visualization_overlay_unavailable"
+                mainHandler.removeCallbacks(removeRunnable)
+                view.showCommand(command, renderedStrokes)
+                null
+            }.getOrElse { "visualization_failed: ${it.javaClass.simpleName}" }
+            if (reason != null) {
+                runCatching { RuntimeLog.fault("轨迹可视化", command.description, reason) }
+            }
         }
+    }
 
     fun completeGesture(commandId: String) {
         runOnMain {
@@ -197,39 +196,6 @@ internal class GestureTrailOverlay {
 
     private fun runOnMain(action: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post { action() }
-    }
-
-    private fun runOnMainSync(
-        action: () -> GestureVisualizationResult
-    ): GestureVisualizationResult {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return runCatching(action).getOrDefault(GestureVisualizationResult.FAILED)
-        }
-        val latch = CountDownLatch(1)
-        val cancelled = AtomicBoolean(false)
-        var result = GestureVisualizationResult.UNAVAILABLE
-        val task = Runnable {
-            try {
-                if (!cancelled.get()) result = runCatching(action).getOrDefault(GestureVisualizationResult.FAILED)
-            } finally {
-                latch.countDown()
-            }
-        }
-        if (!mainHandler.post(task)) return GestureVisualizationResult.UNAVAILABLE
-        val waitFailure = try {
-            if (latch.await(MAIN_THREAD_WAIT_MS, TimeUnit.MILLISECONDS)) null
-            else GestureVisualizationResult.TIMEOUT
-        } catch (_: InterruptedException) {
-            GestureVisualizationResult.CANCELLED
-        } catch (_: Throwable) {
-            GestureVisualizationResult.FAILED
-        }
-        if (waitFailure != null) {
-            cancelled.set(true)
-            mainHandler.removeCallbacks(task)
-            return waitFailure
-        }
-        return result
     }
 
     private data class RenderedStroke(
