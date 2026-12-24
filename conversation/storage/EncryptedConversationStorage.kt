@@ -326,7 +326,7 @@ internal object ConversationCodec {
                     PrivateReplyLedger(scope, count, image == "COMPLETED", interception == "COMPLETED", attempt)
                 } else PrivateReplyLedger(scope, count, d.readBoolean(), d.readBoolean(), d.nullable())
             }
-            if (version == 26) repeat(d.count(MAX_TASKS)) {
+            if (version >= 26) repeat(d.count(MAX_TASKS)) {
                 val scope = d.scope()
                 val taskId = d.readUTF()
                 val visitId = d.readUTF()

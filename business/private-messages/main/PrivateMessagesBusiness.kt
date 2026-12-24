@@ -479,8 +479,8 @@ class PrivateMessagesBusiness(
                                 VisitCheckpoint(id, "com.immomo.momo", UUID.randomUUID().toString(), lookupKey(name), checkNotNull(rowKey))
                             )
                             selected?.let { data.bindVisit(it, contact) }
-                        } catch (_: RuntimeException) {
-                            RuntimeLog.fault("私聊", "业务结果", "IDENTITY_BINDING_UNCONFIRMED")
+                        } catch (failure: RuntimeException) {
+                            RuntimeLog.fault("私聊", "业务结果", "IDENTITY_BINDING_UNCONFIRMED; type=${failure.javaClass.simpleName}; code=${(failure as? ConversationDataException)?.code?.name ?: "UNAVAILABLE"}")
                             return@profileWork MessageOutcome.RETRYABLE
                         }
                         matchedVisit = visit
