@@ -193,13 +193,8 @@ internal class GestureTrailOverlay {
         val host = SurfaceControlViewHost(context, display, null as android.os.IBinder?)
         var pkg: SurfaceControlViewHost.SurfacePackage? = null
         try {
-            val params = WindowManager.LayoutParams(
-                metrics.widthPixels, metrics.heightPixels,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                PixelFormat.TRANSLUCENT
-            )
-            host.setView(view, params)
+            host.setView(view, metrics.widthPixels, metrics.heightPixels)
+            host.setTouchableRegion(android.graphics.Region())
             val acquiredPackage = host.surfacePackage ?: error("surface_package_unavailable")
             pkg = acquiredPackage
             service.attachAccessibilityOverlayToDisplay(display.displayId, acquiredPackage.surfaceControl)
