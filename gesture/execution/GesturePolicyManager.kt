@@ -109,7 +109,7 @@ internal class GesturePolicyManager(
 
     private fun selectHorizontalPaging(): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.isValid()) return null
+        if (!settings.touch.isValid()) return null
         return GesturePolicyDecision(
             algorithmId = GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL,
             touch = settings.touch,
@@ -118,7 +118,7 @@ internal class GesturePolicyManager(
 
     private fun selectTap(): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
-        if (!settings.isValid()) return null
+        if (!settings.touch.isValid()) return null
         return GesturePolicyDecision(
             algorithmId = GestureAlgorithmId.SAFE_UNIFORM_TAP,
             touch = settings.touch,
