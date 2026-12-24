@@ -10,7 +10,6 @@ import android.graphics.Rect
 import com.freedom.transactions.page.valid
 import com.freedom.transactions.page.intersection
 import com.freedom.transactions.page.kind
-import com.freedom.transactions.page.id
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.transactions.page.MOMO
 import com.freedom.transactions.page.selectedMainTab
@@ -154,18 +153,6 @@ internal class PersonalDynamicTransaction(
         return ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.CANCELLED, "INTERRUPTED")
     }
 
-    @Suppress("DEPRECATION")
-    private fun listEnded(page: AccessibilityNodeInfo): Boolean {
-        val nodes = page.findAccessibilityNodeInfosByText("已加载全部") +
-            page.findAccessibilityNodeInfosByText("双向关注后可查看更多动态")
-        return try {
-            nodes.any {
-                it.isVisibleToUser && ((it.id("loading_more_text") && it.text?.toString()?.trim() == "已加载全部") ||
-                    it.text?.toString()?.trim() == "双向关注后可查看更多动态")
-            }
-        } finally { nodes.forEach { if (it !== page) it.recycle() } }
-    }
-
     private inline fun advance(done: (ProfileVisitTransaction.VisitResult) -> Nothing): Boolean {
         if (interrupted()) return false
         val entering = readingDurationMs == null
@@ -220,7 +207,7 @@ internal class PersonalDynamicTransaction(
             time.resume(clock())
             val total = checkNotNull(readingDurationMs)
             val elapsed = time.elapsed(clock())
-            if (elapsed >= total || listEnded(page)) {
+            if (elapsed >= total) {
                 time.pause(clock())
                 if (interrupted()) throw InterruptedException()
                 RuntimeLog.normal("个人动态", "事务结果", "PERSONAL_DYNAMIC_READING_COMPLETED")
