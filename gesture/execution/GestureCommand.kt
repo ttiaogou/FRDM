@@ -74,7 +74,7 @@ internal fun GestureSpec.trajectoryBounds(): ScreenRect {
     )
 }
 
-/** Only SHOWN permits physical dispatch. Other results describe the actual visualization outcome. */
+/** Visualization outcomes only; none authorizes or rejects physical dispatch. */
 internal enum class GestureVisualizationResult { SHOWN, UNAVAILABLE, CANCELLED, TIMEOUT, FAILED }
 
 internal interface GestureVisualizationPort {
