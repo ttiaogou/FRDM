@@ -1,6 +1,10 @@
 package com.freedom.adapters.accessibility.android
 
 import android.animation.ValueAnimator
+import android.accessibilityservice.AccessibilityService
+import android.os.Build
+import android.view.SurfaceControl
+import android.view.SurfaceControlViewHost
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -34,6 +38,8 @@ internal class GestureTrailOverlay {
     private var windowManager: WindowManager? = null
     private var trailView: TrailView? = null
     private var attached = false
+    private var surfaceHost: SurfaceControlViewHost? = null
+    private var surfacePackage: SurfaceControlViewHost.SurfacePackage? = null
     private val clearDrawingRunnable = Runnable { isolate("clear_drawing") { trailView?.clearDrawing() } }
 
     fun showGesture(context: Context, command: GestureCommand) {
@@ -134,6 +140,7 @@ internal class GestureTrailOverlay {
         }
 
     private fun ensureAttached(context: Context): TrailView? {
+        if (Build.VERSION.SDK_INT >= 34) return ensureSurfaceAttached(context)
         if (attached && trailView?.isAttachedToWindow == true) return trailView
         if (attached) removeOnMainThread()
         val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
@@ -173,7 +180,72 @@ internal class GestureTrailOverlay {
         }
     }
 
+    @android.annotation.TargetApi(34)
+    @Suppress("DEPRECATION")
+    private fun ensureSurfaceAttached(context: Context): TrailView? {
+        if (surfaceHost != null) return trailView
+        val service = context as? AccessibilityService ?: return null
+        val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
+        val display = manager.defaultDisplay
+        val metrics = android.util.DisplayMetrics()
+        display.getRealMetrics(metrics)
+        val view = TrailView(context)
+        val host = SurfaceControlViewHost(context, display, null)
+        var pkg: SurfaceControlViewHost.SurfacePackage? = null
+        try {
+            val params = WindowManager.LayoutParams(
+                metrics.widthPixels, metrics.heightPixels,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+            )
+            host.setView(view, params)
+            pkg = host.surfacePackage ?: error("surface_package_unavailable")
+            service.attachAccessibilityOverlayToDisplay(display.displayId, pkg.surfaceControl)
+            surfaceHost = host
+            surfacePackage = pkg
+            trailView = view
+            reportExperimentWindows(service, "surface_attach_requested")
+            return view
+        } catch (failure: Exception) {
+            runCatching { pkg?.release() }
+            runCatching { host.release() }
+            throw failure
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun reportExperimentWindows(service: AccessibilityService, stage: String) {
+        runCatching {
+            val windows = service.windows
+            try {
+                val facts = windows.joinToString(";") { w ->
+                    "id=${w.id},type=${w.type},active=${w.isActive},focused=${w.isFocused}"
+                }
+                RuntimeLog.normal("SurfaceControl实验", stage, facts)
+            } finally {
+                windows.forEach { it.recycle() }
+            }
+        }
+    }
+
     private fun removeOnMainThread() {
+        if (Build.VERSION.SDK_INT >= 34 && surfaceHost != null) {
+            trailView?.stopAnimation()
+            val pkg = surfacePackage
+            val host = surfaceHost
+            if (pkg != null) {
+                runCatching {
+                    SurfaceControl.Transaction().use { it.reparent(pkg.surfaceControl, null).apply() }
+                }
+                runCatching { pkg.release() }
+            }
+            runCatching { host?.release() }
+            surfacePackage = null
+            surfaceHost = null
+            trailView = null
+            return
+        }
         val view = trailView
         val manager = windowManager
         val wasAttached = attached
