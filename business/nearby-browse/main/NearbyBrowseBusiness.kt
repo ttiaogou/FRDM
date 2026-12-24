@@ -67,7 +67,8 @@ class NearbyBrowseBusiness(
                     // 附近任务阻断时最多恢复两次，每次重新确认原主页。
                     if (recoveryAttempts < 2 && nativeActive(root) && !Thread.currentThread().isInterrupted) {
                         recoveryAttempts++
-                        gesture.edgeBack(service, root, description = "nearby-unexpected-recovery")
+                        if (gesture.edgeBack(service, root, description = "nearby-unexpected-recovery") != GestureStatus.COMPLETED)
+                            recoveryAttempts = 2
                         continue
                     }
                     stopRound("SOURCE_NOT_CONFIRMED", "FAULT")
@@ -95,6 +96,7 @@ class NearbyBrowseBusiness(
                 owned?.recycle()
             }
         }
+        if (Thread.currentThread().isInterrupted) stopRound()
     }
 
     private fun drive(page: AccessibilityNodeInfo): Boolean {
@@ -165,7 +167,6 @@ class NearbyBrowseBusiness(
                 RuntimeLog.normal("附近", "资料查阅结束",
                     "status=${visit.status}; reason=${visit.reason}; childReturnResult=$returned")
                 // 交回附近主循环，复用原主页感知与阻断出口。
-                if (!returned) return true
                 return true
             }
 
