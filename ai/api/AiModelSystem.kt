@@ -57,7 +57,7 @@ class AiModelSystem internal constructor(
                                     require(it.length <= 8192 && it.none { c -> Character.isISOControl(c) }) { "INVALID_KEY" }
                                 }.trim()
                     }
-                    previous.copy(model = next, key = key)
+                    StoredSettings(next, key, previous.personalization, previous.fallbackReply, previous.filterKeywords)
                 }.publicSettings()
         }
 
@@ -65,19 +65,21 @@ class AiModelSystem internal constructor(
         synchronized(lock) {
             repository
                 .update { previous ->
-                    previous.copy(personalization = value)
+                    StoredSettings(previous.model, previous.key, value, previous.fallbackReply, previous.filterKeywords)
                 }.publicSettings()
         }
 
     override fun saveFallbackReply(value: String): AiSettings =
         synchronized(lock) {
             repository.update { previous ->
-                previous.copy(fallbackReply = value)
+                StoredSettings(previous.model, previous.key, previous.personalization, value, previous.filterKeywords)
             }.publicSettings()
         }
 
     override fun saveFilterKeywords(value: String): AiSettings = synchronized(lock) {
-        repository.update { it.copy(filterKeywords = value) }.publicSettings()
+        repository.update { previous ->
+            StoredSettings(previous.model, previous.key, previous.personalization, previous.fallbackReply, value)
+        }.publicSettings()
     }
 
     private fun ready(value: StoredSettings) =
