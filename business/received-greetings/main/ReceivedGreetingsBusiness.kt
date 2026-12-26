@@ -261,11 +261,13 @@ class ReceivedGreetingsBusiness(
                         return@profileWork MessageOutcome.RETRYABLE
                     }
                     contact = captured
-                    val dynamics = profile.browsePersonalDynamics()
-                    if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
-                        return@profileWork MessageOutcome.CANCELLED
-                    if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
-                        return@profileWork MessageOutcome.RETRYABLE
+                    if (configuration()?.readPersonalDynamics == true) {
+                        val dynamics = profile.browsePersonalDynamics()
+                        if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
+                            return@profileWork MessageOutcome.CANCELLED
+                        if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
+                            return@profileWork MessageOutcome.RETRYABLE
+                    }
                     null
                 }
             } catch (_: InterruptedException) {
