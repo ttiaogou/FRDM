@@ -16,6 +16,7 @@ interface AiConfiguration {
     fun saveModel(model: ModelSettings, keyChange: KeyChange = KeyChange.Keep): AiSettings
     fun savePersonalization(value: Personalization): AiSettings
     fun saveFallbackReply(value: String): AiSettings
+    fun saveFilterKeywords(value: String): AiSettings
 }
 
 /** Independent AI boundary. Configuration calls and generation run on the caller's worker. */
@@ -56,9 +57,7 @@ class AiModelSystem internal constructor(
                                     require(it.length <= 8192 && it.none { c -> Character.isISOControl(c) }) { "INVALID_KEY" }
                                 }.trim()
                     }
-                    StoredSettings(
-                        next, key, previous.personalization, previous.fallbackReply
-                    )
+                    previous.copy(model = next, key = key)
                 }.publicSettings()
         }
 
@@ -66,18 +65,20 @@ class AiModelSystem internal constructor(
         synchronized(lock) {
             repository
                 .update { previous ->
-                    StoredSettings(
-                        previous.model, previous.key, value, previous.fallbackReply
-                    )
+                    previous.copy(personalization = value)
                 }.publicSettings()
         }
 
     override fun saveFallbackReply(value: String): AiSettings =
         synchronized(lock) {
             repository.update { previous ->
-                StoredSettings(previous.model, previous.key, previous.personalization, value)
+                previous.copy(fallbackReply = value)
             }.publicSettings()
         }
+
+    override fun saveFilterKeywords(value: String): AiSettings = synchronized(lock) {
+        repository.update { it.copy(filterKeywords = value) }.publicSettings()
+    }
 
     private fun ready(value: StoredSettings) =
         value.key.isNotBlank() &&
