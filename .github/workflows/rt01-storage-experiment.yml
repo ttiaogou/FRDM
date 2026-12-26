@@ -1,15 +1,15 @@
-name: RT01 Storage Experiment
+name: RT01 Storage Performance Experiment
 on:
   push:
     branches:
-      - experiment/rt01-05-04-r1-02-sqlite-sqlcipher-20261226
+      - experiment/rt01-05-04-r1-03-performance-20261226
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   experiment:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -62,12 +62,12 @@ jobs:
           target: google_apis
           disable-animations: true
           working-directory: experiments/rt01-05-04-r1-02
-          script: bash smoke.sh
+          script: bash smoke.sh && bash perf.sh
       - name: Upload actual experiment evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rt01-storage-experiment
+          name: rt01-storage-performance
           path: experiments/rt01-05-04-r1-02/evidence/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 14

@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:allowBackup="false" android:label="RT01 Storage Experiment" />
     <instrumentation android:name="com.freedom.rt01experiment.Smoke" android:targetPackage="${applicationId}" />
+    <instrumentation android:name="com.freedom.rt01experiment.Benchmark" android:targetPackage="${applicationId}" />
 </manifest>
