@@ -90,8 +90,6 @@ internal object GestureDynamicsPolicy {
         val effectiveMotion = if (!randomization.enabled) motion else motion.copy(
             initialVelocityPxPerSecond = motion.initialVelocityPxPerSecond *
                 sampleScale(randomization.initialVelocityVariationRatio, random),
-            maximumVelocityPxPerSecond = motion.maximumVelocityPxPerSecond *
-                sampleScale(randomization.maximumVelocityVariationRatio, random),
             releaseVelocityPxPerSecond = motion.releaseVelocityPxPerSecond *
                 sampleScale(randomization.releaseVelocityVariationRatio, random),
             accelerationPxPerSecondSquared = motion.accelerationPxPerSecondSquared *
@@ -163,8 +161,35 @@ internal object GestureDynamicsPolicy {
             effectiveDirection.curveAmplitudePx * bendSign
         ) ?: return reject("control_point_resolution_failed")
 
+        // Bound duration before sampling time-dependent trajectories.
+        // Bezier control polygon plus tremor variation A*(2+2*pi*f*T).
+        val feasibleDurationMs = if (randomization.enabled &&
+            effectiveMotion.mode == GestureMotionMode.DURATION_DRIVEN) {
+            fun length(a: GesturePoint, b: GesturePoint) =
+                hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble())
+            val polygonLength = length(start, controls.first) +
+                (if (trajectory == GestureTrajectoryKind.QUADRATIC_BEZIER_2D_TREMOR)
+                    length(controls.first, end)
+                else length(controls.first, controls.second) + length(controls.second, end))
+            val (frequency, amplitude) = when (trajectory) {
+                GestureTrajectoryKind.NORMAL_DIRECTION_TREMOR -> tremorFrequencyHz to tremorAmplitudePx
+                GestureTrajectoryKind.QUADRATIC_BEZIER_2D_TREMOR -> quadraticTremorFrequencyHz to quadraticTremorAmplitudePx
+                GestureTrajectoryKind.RANDOM_PHASE_2D_TREMOR -> randomPhaseTremorFrequencyHz to randomPhaseTremorAmplitudePx
+                else -> 0f to 0f
+            }
+            val availableSpeed = effectiveMotion.maximumVelocityPxPerSecond /
+                maximumProgressDerivative(effectiveMotion.velocityCurve) - 2.0 * PI * frequency * amplitude
+            val upperDuration = (durationMs * (1f + randomization.durationVariationRatio))
+                .toLong().coerceAtLeast(MIN_DURATION_MS)
+            if (availableSpeed > 0.0) {
+                val requiredDuration = ceil(1000.0 * (polygonLength + 2.0 * amplitude) / availableSpeed)
+                    .toLong()
+                max(effectiveDurationMs, min(requiredDuration, upperDuration))
+            } else effectiveDurationMs
+        } else effectiveDurationMs
+
         val pathPoints = sampleTrajectory(
-            start, end, controls.first, controls.second, trajectory, random, effectiveDurationMs, sampleCount,
+            start, end, controls.first, controls.second, trajectory, random, feasibleDurationMs, sampleCount,
             tremorFrequencyHz, tremorAmplitudePx, quadraticTremorFrequencyHz,
             quadraticTremorAmplitudePx, randomPhaseTremorFrequencyHz,
             randomPhaseTremorAmplitudePx, nx, ny
@@ -177,8 +202,9 @@ internal object GestureDynamicsPolicy {
             return reject("path_length_invalid:total=$totalLength")
         }
 
-        val resolved = resolveMotion(totalLength, effectiveDurationMs, effectiveMotion)
-            ?: return reject("motion_resolution_failed:mode=${effectiveMotion.mode};velocityCurve=${effectiveMotion.velocityCurve}")
+        var motionFailure: String? = null
+        val resolved = resolveMotion(totalLength, feasibleDurationMs, effectiveMotion) { reason -> motionFailure = reason }
+            ?: return reject(motionFailure ?: "motion_resolution_failed:mode=${effectiveMotion.mode};velocityCurve=${effectiveMotion.velocityCurve}")
         val shouldPause = pause.enabled && pause.probability > 0f && random.nextFloat() < pause.probability
         val resolvedPause = if (shouldPause) {
             val durationDistribution = pause.durationDistribution
@@ -353,17 +379,22 @@ internal object GestureDynamicsPolicy {
     private fun resolveMotion(
         distance: Float,
         durationMs: Long,
-        profile: GestureMotionProfile
+        profile: GestureMotionProfile,
+        onRejected: (String) -> Unit
     ): MotionResolution? {
         val seconds = durationMs / 1000.0
         if (seconds <= 0.0) return null
         return when (profile.mode) {
             GestureMotionMode.DURATION_DRIVEN -> {
-                val derivativeMax = (0..2_000).maxOf { velocityDerivative(profile.velocityCurve, it / 2_000.0) }
+                val derivativeMax = maximumProgressDerivative(profile.velocityCurve)
                 val peak = distance * derivativeMax / seconds
-                if (!peak.isFinite() ||
-                    peak > profile.maximumVelocityPxPerSecond + 0.5f
-                ) return null
+                if (!peak.isFinite() || peak > profile.maximumVelocityPxPerSecond + 0.5f) {
+                    val reason = if (!peak.isFinite()) "motion_peak_velocity_non_finite" else "motion_peak_velocity_exceeded"
+                    onRejected("$reason:mode=${profile.mode};velocityCurve=${profile.velocityCurve};" +
+                        "pathLengthPx=$distance;durationMs=$durationMs;requiredPeakVelocity=$peak;" +
+                        "maximumVelocity=${profile.maximumVelocityPxPerSecond};tolerancePxPerSecond=0.5")
+                    return null
+                }
                 MotionResolution(durationMs) { time -> easingProgress(profile.velocityCurve, time.coerceIn(0.0, 1.0)) }
             }
             GestureMotionMode.KINEMATIC_LIMITED -> {
@@ -615,6 +646,12 @@ internal object GestureDynamicsPolicy {
         )
     }
 
+    private fun maximumProgressDerivative(curve: GestureVelocityCurve): Double = when (curve) {
+        GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI / 2.0
+        GestureVelocityCurve.CUBIC_EASE_OUT -> 3.0
+        GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> 2.0
+    }
+
     private fun easingProgress(
         curve: GestureVelocityCurve,
         t: Double
@@ -625,16 +662,6 @@ internal object GestureDynamicsPolicy {
             GestureVelocityCurve.QUADRATIC_EASE_IN_OUT ->
                 if (t < 0.5) 2.0 * t * t
                 else 1.0 - (2.0 - 2.0 * t).let { it * it } / 2.0
-        }
-
-    private fun velocityDerivative(
-        curve: GestureVelocityCurve,
-        t: Double
-    ): Double =
-        when (curve) {
-            GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI / 2.0 * sin(PI * t)
-            GestureVelocityCurve.CUBIC_EASE_OUT -> 3.0 * (1.0 - t) * (1.0 - t)
-            GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 * t else 4.0 * (1.0 - t)
         }
 
     private fun normalizeDegrees(angle: Float): Float {
