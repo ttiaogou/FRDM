@@ -19,6 +19,7 @@ import com.freedom.accessibility.service.FreedomAccessibilityService
 import com.freedom.business.privatemessages.PrivateReplyConfiguration
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.business.receivedgreetings.GreetingSetting
+import com.freedom.FreedomApplication
 import com.freedom.R
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.dialogActions
@@ -308,6 +309,9 @@ class HomePage(
                 addReadingCheck("私聊个人动态阅读", { privateReplyConfiguration.read()?.readPersonalDynamics }, privateReplyConfiguration::saveReadPersonalDynamics)
                 addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
                 addReadingCheck("招呼个人动态阅读", { greetingConfiguration.read()?.readPersonalDynamics }, greetingConfiguration::saveReadPersonalDynamics)
+                addView(label(context, "聊天内容过滤 · 点击编辑", 13f, UiColors.panelMuted).apply {
+                    setOnClickListener { editFilterKeywords() }
+                }, LayoutParams(-1, context.dp(44)))
             }
             private val firstDot = View(context)
             private val secondDot = View(context)
@@ -592,6 +596,30 @@ class HomePage(
                     android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             )
         }
+    }
+
+    private fun editFilterKeywords() {
+        val ai = (context.applicationContext as FreedomApplication).aiModel
+        val current = runCatching { ai.settings().filterKeywords }.getOrElse {
+            Toast.makeText(context, "配置不可读取", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val content = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
+        content.addView(label(context, "聊天内容过滤", 19f, UiColors.forest, true), LayoutParams(-1, context.dp(44)))
+        val input = editField("每行一个关键词，留空不进行过滤", 16f, false).apply {
+            setSingleLine(false)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            gravity = Gravity.TOP or Gravity.START
+            setText(current)
+        }
+        content.addView(input, LayoutParams(-1, context.dp(160)))
+        val error = label(context, "", 12f, UiColors.error)
+        content.addView(error, LayoutParams(-1, -2))
+        content.addView(dialogActions(context, "取消", "保存", onLeft = { windowDialog?.dismiss() }, onRight = {
+            if (runCatching { ai.saveFilterKeywords(input.text.toString()) }.isSuccess) windowDialog?.dismiss()
+            else error.text = "配置保存失败"
+        }), LayoutParams(-1, context.dp(48)))
+        windowDialog = showUiDialog(context, content)
     }
 
     private fun editValue(field: Field) {

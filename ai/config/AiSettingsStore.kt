@@ -18,9 +18,10 @@ internal class StoredSettings(
     val model: ModelSettings = ModelSettings(),
     val key: String = "",
     val personalization: Personalization = Personalization(),
-    val fallbackReply: String = ""
+    val fallbackReply: String = "",
+    val filterKeywords: String = ""
 ) {
-    fun publicSettings() = AiSettings(model, key.length, personalization, fallbackReply)
+    fun publicSettings() = AiSettings(model, key.length, personalization, fallbackReply, filterKeywords)
 }
 
 /** Decode authenticated settings; legacy explicitly disabled keys must be re-entered. */
@@ -53,7 +54,8 @@ internal fun decodeStoredSettings(j: JSONObject): StoredSettings {
             }
         }, PersonalizationMode.valueOf(j.optString("personalizationMode", "PRESET")),
             j.optString("customDescription", "")),
-        j.optString("fallbackReply", "")
+        j.optString("fallbackReply", ""),
+        j.optString("filterKeywords", "")
     )
 }
 
@@ -131,6 +133,7 @@ internal class AiSettingsStore(
             .put("personalizationMode", value.personalization.mode.name)
             .put("customDescription", value.personalization.customDescription)
             .put("fallbackReply", value.fallbackReply)
+            .put("filterKeywords", value.filterKeywords)
             .toString()
             .toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -162,7 +165,8 @@ internal class AiSettingsStore(
                 actual.personalization.ids == value.personalization.ids &&
                 actual.personalization.mode == value.personalization.mode &&
                 actual.personalization.customDescription == value.personalization.customDescription &&
-                actual.fallbackReply == value.fallbackReply
+                actual.fallbackReply == value.fallbackReply &&
+                actual.filterKeywords == value.filterKeywords
         ) { "CONFIG_VERIFY_FAILED" }
         return actual
     }
