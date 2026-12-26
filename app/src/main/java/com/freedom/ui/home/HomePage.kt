@@ -24,6 +24,7 @@ import com.freedom.R
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.dialogActions
 import com.freedom.ui.components.fitNumericText
+import com.freedom.ui.components.filledAction
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
@@ -63,7 +64,7 @@ class HomePage(
     private val followUpLabels = mutableMapOf<Boolean, TextView>()
     private val greetingConfiguration = GreetingConfiguration(context)
     private var greetingSettings = greetingConfiguration.read()
-    private var roundCard = false
+    private var cardPage = 0
     private val valueLabels = mutableMapOf<Field, TextView>()
     private lateinit var targetLabel: TextView
     private val pageInset = context.dp(20)
@@ -303,19 +304,18 @@ class HomePage(
                 addMetric(Field.DISTANCE, "km（0为不限）")
                 addAgeRange()
             }
+            private val keywordPage = filterKeywordsPage()
             private val greetingPage = vertical(context).apply {
-                addView(label(context, "任务设置", 15f, android.R.color.white, true), marginParams(0, context.dp(4), 0, context.dp(4)))
+                addView(label(context, "消息回复人数", 15f, android.R.color.white, true), marginParams(0, context.dp(4), 0, context.dp(4)))
                 addMetric(Field.PRIVATE_USERS, "人（0为不限）")
                 addReadingCheck("私聊个人动态阅读", { privateReplyConfiguration.read()?.readPersonalDynamics }, privateReplyConfiguration::saveReadPersonalDynamics)
                 addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
                 addReadingCheck("招呼个人动态阅读", { greetingConfiguration.read()?.readPersonalDynamics }, greetingConfiguration::saveReadPersonalDynamics)
-                addView(label(context, "聊天内容过滤 · 点击编辑", 13f, UiColors.panelMuted).apply {
-                    setOnClickListener { editFilterKeywords() }
-                }, LayoutParams(-1, context.dp(44)))
             }
-            private val firstDot = View(context)
-            private val secondDot = View(context)
-            private var offset = if (roundCard) 1f else 0f
+            private val pages = listOf(filterPage, keywordPage, greetingPage)
+            private val pageTitles = listOf("筛选条件", "聊天内容过滤", "消息回复人数")
+            private val dots = pages.map { View(context) }
+            private var offset = cardPage.toFloat()
             private var animation: ValueAnimator? = null
             private var downX = 0f
             private var downY = 0f
@@ -330,50 +330,60 @@ class HomePage(
                 addView(horizontal(context).apply {
                     gravity = Gravity.END or Gravity.CENTER_VERTICAL
                     setPadding(0, 0, metricInset, 0)
-                    addView(dotControl(firstDot, false), LayoutParams(context.dp(20), context.dp(44)))
-                    addView(dotControl(secondDot, true), LayoutParams(context.dp(20), context.dp(44)))
+                    dots.forEachIndexed { index, dot ->
+                        addView(dotControl(dot, index), LayoutParams(context.dp(20), context.dp(44)))
+                    }
                 }, LayoutParams(-1, context.dp(44)))
-                viewport.addView(filterPage, FrameLayout.LayoutParams(-1, -2))
-                viewport.addView(greetingPage, FrameLayout.LayoutParams(-1, -2))
+                pages.forEach { viewport.addView(it, FrameLayout.LayoutParams(-1, -2)) }
                 addView(viewport, LayoutParams(-1, -2))
                 viewport.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> render(offset) }
                 updateIndicator()
                 render(offset)
             }
 
-            private fun dotControl(dot: View, page: Boolean): View =
+            private fun dotControl(dot: View, page: Int): View =
                 FrameLayout(context).apply {
-                    contentDescription = if (page) "招呼设置" else "筛选条件"
+                    contentDescription = pageTitles[page]
                     addView(dot, FrameLayout.LayoutParams(context.dp(8), context.dp(8), Gravity.END or Gravity.CENTER_VERTICAL))
                     setOnClickListener { settle(page) }
                 }
 
             private fun updateIndicator() {
-                firstDot.background = context.roundedBackground(
-                    context.color(if (roundCard) UiColors.panelMuted else UiColors.lime), 4f
-                )
-                secondDot.background = context.roundedBackground(
-                    context.color(if (roundCard) UiColors.lime else UiColors.panelMuted), 4f
-                )
-                (firstDot.parent as View).isSelected = !roundCard
-                (secondDot.parent as View).isSelected = roundCard
+                dots.forEachIndexed { index, dot ->
+                    dot.background = context.roundedBackground(
+                        context.color(if (index == cardPage) UiColors.lime else UiColors.panelMuted), 4f
+                    )
+                    (dot.parent as View).isSelected = index == cardPage
+                }
             }
 
             private fun render(position: Float) {
-                offset = position.coerceIn(0f, 1f)
+                offset = position.coerceIn(0f, pages.lastIndex.toFloat())
                 val width = viewport.width.toFloat()
-                filterPage.translationX = -offset * width
-                greetingPage.translationX = (1f - offset) * width
-                filterPage.visibility = if (offset == 1f) View.INVISIBLE else View.VISIBLE
-                greetingPage.visibility = if (offset == 0f) View.INVISIBLE else View.VISIBLE
+                pages.forEachIndexed { index, page ->
+                    page.translationX = (index - offset) * width
+                    page.visibility = if (kotlin.math.abs(index - offset) < 1f) View.VISIBLE else View.INVISIBLE
+                    page.importantForAccessibility = if (index == cardPage) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                        else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
             }
 
-            private fun settle(page: Boolean) {
-                roundCard = page
+            private fun settle(page: Int) {
+                if (cardPage == 1 && page != 1) {
+                    keywordPage.findFocus()?.let { focused ->
+                        val ime = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                        ime?.hideSoftInputFromWindow(focused.windowToken, 0)
+                        focused.clearFocus()
+                    }
+                }
+                cardPage = page
                 updateIndicator()
                 animation?.cancel()
-                val target = if (page) 1f else 0f
-                if (offset == target) return
+                val target = page.toFloat()
+                if (offset == target) {
+                    render(target)
+                    return
+                }
                 animation = ValueAnimator.ofFloat(offset, target).apply {
                     duration = 220L
                     interpolator = android.view.animation.DecelerateInterpolator()
@@ -414,15 +424,15 @@ class HomePage(
                     MotionEvent.ACTION_MOVE -> {
                         if (!horizontalDrag && !beginDrag(event)) return true
                         if (animation?.isRunning == true) return true
-                        val origin = if (roundCard) 1f else 0f
+                        val origin = cardPage.toFloat()
                         if (viewport.width > 0) render(origin - (event.x - downX) / viewport.width)
                         return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         if (horizontalDrag) {
                             val page = if (event.actionMasked == MotionEvent.ACTION_UP)
-                                greetingCardPage(roundCard, event.x - downX, event.y - downY, context.dp(48).toFloat())
-                            else roundCard
+                                homeCardPage(cardPage, event.x - downX, event.y - downY, context.dp(48).toFloat())
+                            else cardPage
                             horizontalDrag = false
                             parent.requestDisallowInterceptTouchEvent(false)
                             settle(page)
@@ -435,7 +445,7 @@ class HomePage(
 
             override fun onDetachedFromWindow() {
                 animation?.cancel()
-                render(if (roundCard) 1f else 0f)
+                render(cardPage.toFloat())
                 horizontalDrag = false
                 super.onDetachedFromWindow()
             }
@@ -598,28 +608,44 @@ class HomePage(
         }
     }
 
-    private fun editFilterKeywords() {
+    private fun filterKeywordsPage(): View = vertical(context).apply {
         val ai = (context.applicationContext as FreedomApplication).aiModel
-        val current = runCatching { ai.settings().filterKeywords }.getOrElse {
-            Toast.makeText(context, "配置不可读取", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val content = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
-        content.addView(label(context, "聊天内容过滤", 19f, UiColors.forest, true), LayoutParams(-1, context.dp(44)))
-        val input = editField("每行一个关键词，留空不进行过滤", 16f, false).apply {
+        val current = runCatching { ai.settings().filterKeywords }.getOrNull()
+        addView(label(context, "聊天内容过滤", 15f, android.R.color.white, true),
+            marginParams(0, context.dp(4), 0, context.dp(4)))
+        addView(label(context, "每行一个关键词，留空不进行过滤", 11f, UiColors.panelMuted),
+            marginParams(0, 0, 0, context.dp(6)))
+        val input = editField("输入关键词", 14f, false).apply {
             setSingleLine(false)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
             gravity = Gravity.TOP or Gravity.START
-            setText(current)
+            setTextColor(context.color(android.R.color.white))
+            setHintTextColor(context.color(UiColors.panelMuted))
+            background = context.roundedBackground(context.color(UiColors.ageInput), 8f, context.color(UiColors.ageStroke))
+            isVerticalScrollBarEnabled = true
+            isEnabled = current != null
+            setText(current.orEmpty())
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> view.parent.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.parent.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
         }
-        content.addView(input, LayoutParams(-1, context.dp(160)))
-        val error = label(context, "", 12f, UiColors.error)
-        content.addView(error, LayoutParams(-1, -2))
-        content.addView(dialogActions(context, "取消", "保存", onLeft = { windowDialog?.dismiss() }, onRight = {
-            if (runCatching { ai.saveFilterKeywords(input.text.toString()) }.isSuccess) windowDialog?.dismiss()
-            else error.text = "配置保存失败"
-        }), LayoutParams(-1, context.dp(48)))
-        windowDialog = showUiDialog(context, content)
+        addView(input, LayoutParams(-1, context.dp(144)))
+        val save = filledAction(context, "保存关键词", true) {
+            if (runCatching { ai.saveFilterKeywords(input.text.toString()) }.isSuccess) {
+                Toast.makeText(context, "配置已更新", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "配置保存失败", Toast.LENGTH_SHORT).show()
+            }
+        }.apply { isEnabled = current != null }
+        addView(save, marginParams(0, context.dp(8), 0, 0))
+        if (current == null) {
+            addView(label(context, "配置不可读取", 12f, UiColors.panelError), LayoutParams(-1, -2))
+        }
     }
 
     private fun editValue(field: Field) {
@@ -705,7 +731,7 @@ class HomePage(
     }
 }
 
-internal fun greetingCardPage(current: Boolean, dx: Float, dy: Float, threshold: Float): Boolean {
+internal fun homeCardPage(current: Int, dx: Float, dy: Float, threshold: Float): Int {
     if (kotlin.math.abs(dx) < threshold || kotlin.math.abs(dx) <= kotlin.math.abs(dy)) return current
-    return dx < 0
+    return (current + if (dx < 0) 1 else -1).coerceIn(0, 2)
 }
