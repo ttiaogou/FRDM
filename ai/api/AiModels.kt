@@ -202,7 +202,8 @@ class AiSettings(
     val model: ModelSettings,
     val keyLength: Int,
     val personalization: Personalization,
-    val fallbackReply: String = ""
+    val fallbackReply: String = "",
+    val filterKeywords: String = ""
 )
 
 enum class AiRole { USER, ASSISTANT, TIME }
