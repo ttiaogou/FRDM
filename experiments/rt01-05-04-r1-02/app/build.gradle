@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+    id 'org.jetbrains.kotlin.android' version '2.0.21'
+}
+android {
+    namespace 'com.freedom.rt01experiment'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'com.freedom.rt01experiment'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    flavorDimensions 'engine'
+    productFlavors {
+        nativeSqlite { dimension 'engine'; applicationIdSuffix '.frameworkdb' }
+        cipher { dimension 'engine'; applicationIdSuffix '.cipher' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+dependencies {
+    cipherImplementation 'net.zetetic:sqlcipher-android:4.22.0'
+    cipherImplementation 'androidx.sqlite:sqlite:2.7.0'
+}
+tasks.register('recordResolvedArtifacts') {
+    doLast {
+        ['nativeSqliteDebugRuntimeClasspath', 'cipherDebugRuntimeClasspath'].each { name ->
+            configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.each { a ->
+                println("RESOLVED " + name + " " + a.moduleVersion.id + " " + a.file.absolutePath)
+            }
+        }
+    }
+}

@@ -1,0 +1,71 @@
+name: RT01 Storage Experiment
+on:
+  push:
+    branches:
+      - experiment/rt01-05-04-r1-02-sqlite-sqlcipher-20261226
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/rt01-05-04-r1-02
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Resolve and assemble isolated APKs
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          echo "commit=$GITHUB_SHA" | tee evidence/commit.txt
+          gradle --version | tee evidence/gradle.txt
+          gradle --no-daemon --console=plain :app:dependencies --configuration nativeSqliteDebugRuntimeClasspath | tee evidence/native-dependencies.txt
+          gradle --no-daemon --console=plain :app:assembleNativeSqliteDebug 2>&1 | tee evidence/native-build.txt
+          cp app/build/outputs/apk/nativeSqlite/debug/*.apk evidence/native.apk
+          gradle --no-daemon --console=plain :app:dependencies --configuration cipherDebugRuntimeClasspath 2>&1 | tee evidence/cipher-dependencies.txt
+          gradle --no-daemon --console=plain :app:recordResolvedArtifacts 2>&1 | tee evidence/resolved.txt
+          gradle --no-daemon --console=plain :app:assembleCipherDebug 2>&1 | tee evidence/cipher-build.txt
+          cp app/build/outputs/apk/cipher/debug/*.apk evidence/cipher.apk
+      - name: Inspect APKs and AAR
+        run: |
+          set -euo pipefail
+          python3 inspect.py evidence | tee evidence/static.txt
+          for apk in evidence/*.apk; do
+            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk" | tee "evidence/$(basename "$apk").zipalign.txt"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk" | tee "evidence/$(basename "$apk").signature.txt"
+          done
+      - name: Enable KVM permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android API 35 native loading and transaction smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: experiments/rt01-05-04-r1-02
+          script: bash smoke.sh
+      - name: Upload actual experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rt01-storage-experiment
+          path: experiments/rt01-05-04-r1-02/evidence/
+          if-no-files-found: warn
+          retention-days: 7
