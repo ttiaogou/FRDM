@@ -125,7 +125,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             },
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
             createMessage = { target ->
-                createMessageTransaction(this, gestures, input, ai, data, ocr, target)
+                createMessageTransaction(this, gestures, input, ai, data, ocr, target) { ai.settings().filterKeywords }
             }, followUps = data, currentChange = ::currentChange,
             awaitChange = { after, timeout -> awaitChange(after, timeout, true) })
         receivedGreetings = ReceivedGreetingsBusiness(this, gestures, data, greetings::read,
@@ -136,7 +136,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             },
             createConversation = { entry -> createConversationTransaction(this, gestures, entry) },
             createMessage = { target ->
-                createMessageTransaction(this, gestures, input, ai, data, ocr, target)
+                createMessageTransaction(this, gestures, input, ai, data, ocr, target) { ai.settings().filterKeywords }
             }, currentChange = ::currentChange,
             awaitChange = { after, timeout -> awaitChange(after, timeout, true) })
         nearbyBrowse = NearbyBrowseBusiness(this, gestures,
