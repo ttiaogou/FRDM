@@ -126,7 +126,7 @@ interface ProfileVisitTransaction {
         val contactId: String? = null
     )
     fun captureIdentity(): Result
-    fun browsePersonalDynamics(threshold: Int?): VisitResult
+    fun browsePersonalDynamics(): VisitResult
     /** Status describes the physical return action; the caller owns destination recognition. */
     fun returnFromProfile(page: AccessibilityNodeInfo): Status
 }
@@ -229,8 +229,7 @@ internal class ProfileTransaction(
                 identity
     }
 
-    override fun browsePersonalDynamics(threshold: Int?): ProfileVisitTransaction.VisitResult = withRoots {
-        if (threshold == null) return@withRoots ProfileVisitTransaction.VisitResult(ProfileVisitTransaction.Status.COMPLETED)
+    override fun browsePersonalDynamics(): ProfileVisitTransaction.VisitResult = withRoots {
         fun readLabel(root: AccessibilityNodeInfo): String? {
             val titles = root.findAccessibilityNodeInfosByViewId("$MOMO:id/tv_tab_title")
             try {
@@ -263,8 +262,8 @@ internal class ProfileTransaction(
             label = fresh.second
         }
         val count = dynamicCount(label)
-                report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE"), "threshold" to threshold.toString()))
-                if (count != null && count > threshold) {
+                report("PROFILE_DYNAMIC_COUNT", "NORMAL", attributes = mapOf("count" to (count?.toString() ?: "UNAVAILABLE")))
+                if (count != null && count > 0) {
                     roots.remove(page)
                     page.recycle()
                     return@withRoots PersonalDynamicTransaction(

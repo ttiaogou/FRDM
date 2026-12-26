@@ -123,7 +123,7 @@ class NearbyBrowseBusiness(
                     stopRound()
                     return false
                 }
-                val visit = child.browsePersonalDynamics(10)
+                val visit = child.browsePersonalDynamics()
                 if (Thread.currentThread().isInterrupted) {
                     stopRound()
                     return false

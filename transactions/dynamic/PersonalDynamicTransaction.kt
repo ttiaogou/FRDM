@@ -90,7 +90,7 @@ internal class ListActiveTime {
 
 /** Personal dynamic count is a business-specific time basis, not a public algorithm input. */
 internal fun personalListReadingTime(count: Int): Long {
-    return (10_000.0 + 8_000.0 * ln(count / 10.0)).roundToLong()
+    return (10_000.0 + 8_000.0 * ln(count / 10.0)).roundToLong().coerceAtLeast(10_000L)
 }
 
 /** A profile-owned visit; never a registered main business. */
