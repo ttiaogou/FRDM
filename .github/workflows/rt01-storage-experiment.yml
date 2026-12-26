@@ -35,8 +35,10 @@ jobs:
           gradle --no-daemon --console=plain :app:dependencies --configuration nativeSqliteDebugRuntimeClasspath | tee evidence/native-dependencies.txt
           gradle --no-daemon --console=plain :app:assembleNativeSqliteDebug 2>&1 | tee evidence/native-build.txt
           cp app/build/outputs/apk/nativeSqlite/debug/*.apk evidence/native.apk
+          python3 inspect.py evidence native | tee evidence/native-static.txt
           gradle --no-daemon --console=plain :app:dependencies --configuration cipherDebugRuntimeClasspath 2>&1 | tee evidence/cipher-dependencies.txt
           gradle --no-daemon --console=plain :app:recordResolvedArtifacts 2>&1 | tee evidence/resolved.txt
+          python3 inspect.py evidence aar | tee evidence/aar-static.txt
           gradle --no-daemon --console=plain :app:assembleCipherDebug 2>&1 | tee evidence/cipher-build.txt
           cp app/build/outputs/apk/cipher/debug/*.apk evidence/cipher.apk
       - name: Inspect APKs and AAR

@@ -24,16 +24,23 @@ def inspect(path, prefix):
             if abi in ("arm64-v8a","x86_64"): assert aligned, i.filename
     return abis
 native=base/"native.apk"; cipher=base/"cipher.apk"
+if len(sys.argv)>2 and sys.argv[2]=="native":
+    assert not inspect(native,"lib")
+    with zipfile.ZipFile(native) as z:
+        assert not any(n.startswith("lib/") and n.endswith(".so") for n in z.namelist())
+    sys.exit(0)
+if len(sys.argv)>2 and sys.argv[2]=="aar":
+    aars=[pathlib.Path(l.split(" ",3)[3]) for l in (base/"resolved.txt").read_text().splitlines() if l.startswith("RESOLVED cipherDebugRuntimeClasspath net.zetetic:sqlcipher-android:")]
+    assert len(aars)==1 and aars[0].suffix==".aar", aars
+    assert inspect(aars[0],"jni")==set(expected)
+    with zipfile.ZipFile(aars[0]) as z:
+        for name in z.namelist():
+            if name.endswith("aar-metadata.properties"):
+                print("AAR_METADATA "+z.read(name).decode())
+    sys.exit(0)
 assert not inspect(native,"lib")
 with zipfile.ZipFile(native) as z:
     assert not any(i.startswith("lib/") and i.endswith(".so") for i in z.namelist())
 assert inspect(cipher,"lib")==set(expected)
-aars=[pathlib.Path(l.split(" ",3)[3]) for l in (base/"resolved.txt").read_text().splitlines() if l.startswith("RESOLVED cipherDebugRuntimeClasspath net.zetetic:sqlcipher-android:")]
-assert len(aars)==1 and aars[0].suffix==".aar", aars
-assert inspect(aars[0],"jni")==set(expected)
-with zipfile.ZipFile(aars[0]) as z:
-    for name in z.namelist():
-        if name.endswith("aar-metadata.properties"):
-            print("AAR_METADATA "+z.read(name).decode())
 print(f"APK_DELTA_BYTES={cipher.stat().st_size-native.stat().st_size}")
 print("RT01_STATIC_OK")

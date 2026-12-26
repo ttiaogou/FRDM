@@ -25,8 +25,8 @@ android {
     kotlinOptions { jvmTarget = '17' }
 }
 dependencies {
-    cipherImplementation 'net.zetetic:sqlcipher-android:4.22.0'
-    cipherImplementation 'androidx.sqlite:sqlite:2.7.0'
+    cipherImplementation 'net.zetetic:sqlcipher-android:4.6.1'
+    cipherImplementation 'androidx.sqlite:sqlite:2.2.0'
 }
 tasks.register('recordResolvedArtifacts') {
     doLast {
