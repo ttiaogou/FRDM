@@ -7,7 +7,7 @@ import android.content.SharedPreferences
 class PrivateReplyConfiguration(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("private-reply-follow-ups", Context.MODE_PRIVATE)
 
-    data class Settings(val image: Int, val interception: Int, val resources: Set<String>, val replyUsers: Int = 0) {
+    data class Settings(val image: Int, val interception: Int, val resources: Set<String>, val replyUsers: Int = 0, val readPersonalDynamics: Boolean = true) {
         fun validationError(): String? = when {
             image < 0 || interception < 0 || replyUsers < 0 -> "请输入大于或等于 0 的数字"
             image > 0 && interception > 0 && image > interception ->
@@ -24,7 +24,7 @@ class PrivateReplyConfiguration(context: Context) {
         fun number(key: String): Int = if (!all.containsKey(key)) 0 else all[key] as Int
         val resources = if (!all.containsKey(RESOURCES)) emptySet() else
             (all[RESOURCES] as Set<*>).map { it as String }.toSet()
-        Settings(number(IMAGE), number(INTERCEPTION), resources, number(REPLY_USERS)).takeIf { it.validationError() == null }
+        Settings(number(IMAGE), number(INTERCEPTION), resources, number(REPLY_USERS), if (all.containsKey(READ_PERSONAL_DYNAMICS)) all[READ_PERSONAL_DYNAMICS] as Boolean else true).takeIf { it.validationError() == null }
     } catch (_: RuntimeException) {
         null
     }
@@ -47,6 +47,11 @@ class PrivateReplyConfiguration(context: Context) {
         preferences.edit().putInt(REPLY_USERS, value).commit()
     }
 
+    fun saveReadPersonalDynamics(value: Boolean): Boolean = synchronized(lock) {
+        if (readUnlocked() == null) return@synchronized false
+        preferences.edit().putBoolean(READ_PERSONAL_DYNAMICS, value).commit()
+    }
+
     /** Called by the explicit resource worker after verified MediaStore publication. */
     fun addResources(published: Set<String>): Boolean = synchronized(lock) {
         val current = readUnlocked() ?: return@synchronized false
@@ -64,6 +69,7 @@ class PrivateReplyConfiguration(context: Context) {
 
     private companion object {
         val lock = Any()
+        const val READ_PERSONAL_DYNAMICS = "read_personal_dynamics"
         const val REPLY_USERS = "reply_users"
         const val IMAGE = "image_send_threshold"
         const val INTERCEPTION = "message_interception_threshold"
