@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import com.freedom.conversation.api.*
+import com.freedom.runtimelog.RuntimeLog
 import java.io.*
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -41,69 +42,129 @@ internal class EncryptedConversationStorage(
 
     private fun exists() = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
 
-    override fun load(): State {
-        val plain = readPlain() ?: return State()
+    override fun load(): State = load(null)
+
+    private fun load(timing: StorageSaveTiming?): State {
+        val plain = readPlain(timing, "old") ?: return State()
         return try {
-            ConversationCodec.decode(plain)
+            timing.timed("old_decode_validate") { ConversationCodec.decode(plain) }
         } finally {
-            plain.fill(0)
+            timing.timed("old_plain_wipe") { plain.fill(0) }
         }
     }
 
-    private fun readPlain(): ByteArray? {
-        if (!exists()) return null
-        val encoded = file.openRead().use { input ->
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                check(out.size() + n <= MAX_BYTES + 29)
-                out.write(buffer, 0, n)
+    private fun readPlain(timing: StorageSaveTiming?, prefix: String): ByteArray? {
+        if (!timing.timed("${prefix}_exists") { exists() }) return null
+        val encoded = timing.timed("${prefix}_read") {
+            file.openRead().use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    check(out.size() + n <= MAX_BYTES + 29)
+                    out.write(buffer, 0, n)
+                }
+                out.toByteArray()
             }
-            out.toByteArray()
         }
-        check(encoded.size >= 29 && encoded[0] == 1.toByte())
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
-        cipher.updateAAD(aad)
-        return cipher.doFinal(encoded.copyOfRange(13, encoded.size))
+        timing?.capacity("${prefix}_cipher_bytes", encoded.size)
+        val cipher = timing.timed("${prefix}_cipher_setup") {
+            check(encoded.size >= 29 && encoded[0] == 1.toByte())
+            Cipher.getInstance("AES/GCM/NoPadding")
+        }
+        val secret = timing.timed("${prefix}_key") { key(false) }
+        timing.timed("${prefix}_cipher_init") {
+            cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
+            cipher.updateAAD(aad)
+        }
+        return timing.timed("${prefix}_decrypt") {
+            cipher.doFinal(encoded.copyOfRange(13, encoded.size))
+        }.also { timing?.capacity("${prefix}_plain_bytes", it.size) }
     }
 
     override fun save(state: State) {
-        val existing = exists()
-        if (existing) load() // Never overwrite unreadable ciphertext with a new empty store.
-        val plain = ConversationCodec.encode(state)
+        val timing = StorageSaveTiming()
+        var success = false
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key(!existing))
-            check(cipher.iv.size == 12)
-            cipher.updateAAD(aad)
-            val encoded = byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
-            val output = file.startWrite()
+            val existing = timing.measure("exists") { exists() }
+            timing.capacity("existing", if (existing) 1 else 0)
+            if (existing) load(timing) // Never overwrite unreadable ciphertext with a new empty store.
+            val plain = timing.measure("encode_validate") { ConversationCodec.encode(state) }
             try {
-                output.write(encoded);
-                output.fd.sync();
-                file.finishWrite(output)
-            } catch (
-                e: Exception
-            ) {
-                file.failWrite(output);
-                throw e
-            }
-            // The original encoded bytes have already passed codec validation.
-            // Authenticate and compare actual persisted plaintext; no redundant re-encoding.
-            val actual = checkNotNull(readPlain())
-            try {
-                check(plain.contentEquals(actual)) { "CONVERSATION_READBACK_FAILED" }
+                timing.capacity("new_plain_bytes", plain.size)
+                val cipher = timing.measure("new_cipher_setup") { Cipher.getInstance("AES/GCM/NoPadding") }
+                val secret = timing.measure("new_key") { key(!existing) }
+                timing.measure("new_cipher_init") {
+                    cipher.init(Cipher.ENCRYPT_MODE, secret)
+                    check(cipher.iv.size == 12)
+                    cipher.updateAAD(aad)
+                }
+                val encoded = timing.measure("encrypt") { byteArrayOf(1) + cipher.iv + cipher.doFinal(plain) }
+                timing.capacity("new_cipher_bytes", encoded.size)
+                val output = timing.measure("start_write") { file.startWrite() }
+                try {
+                    timing.measure("write") { output.write(encoded); }
+                    timing.measure("fd_sync") { output.fd.sync(); }
+                    timing.measure("finish_write") { file.finishWrite(output) }
+                } catch (
+                    e: Exception
+                ) {
+                    timing.measure("fail_write") { file.failWrite(output); }
+                    throw e
+                }
+                // The original encoded bytes have already passed codec validation.
+                // Authenticate and compare actual persisted plaintext; no redundant re-encoding.
+                val readback = readPlain(timing, "readback")
+                val actual = timing.measure("readback_required") { checkNotNull(readback) }
+                try {
+                    timing.measure("compare") { check(plain.contentEquals(actual)) { "CONVERSATION_READBACK_FAILED" } }
+                } finally {
+                    timing.measure("readback_plain_wipe") { actual.fill(0) }
+                }
             } finally {
-                actual.fill(0)
+                timing.measure("new_plain_wipe") { plain.fill(0) }
             }
+            success = true
         } finally {
-            plain.fill(0)
+            timing.report(success)
         }
     }
 }
+
+/** Local to one actual save. No storage probe, business identifiers or payload contents. */
+private class StorageSaveTiming {
+    private val started = System.nanoTime()
+    private val facts = StringBuilder()
+    private var failedStage: String? = null
+
+    inline fun <T> measure(stage: String, action: () -> T): T {
+        val before = System.nanoTime()
+        try {
+            return action()
+        } catch (failure: Throwable) {
+            if (failedStage == null) failedStage = stage
+            facts.append(' ').append(stage).append("_failed=1")
+            throw failure
+        } finally {
+            facts.append(' ').append(stage).append("_us=").append((System.nanoTime() - before) / 1_000L)
+        }
+    }
+
+    fun capacity(name: String, value: Int) {
+        facts.append(' ').append(name).append('=').append(value)
+    }
+
+    fun report(success: Boolean) {
+        val totalUs = (System.nanoTime() - started) / 1_000L
+        val result = "start_ns=$started total_us=$totalUs stage=${if (success) "success" else failedStage ?: "unknown"}$facts"
+        if (success) RuntimeLog.normal("EncryptedConversationStorage", "RT01-04-R1.save", result)
+        else RuntimeLog.fault("EncryptedConversationStorage", "RT01-04-R1.save", result)
+    }
+}
+
+private inline fun <T> StorageSaveTiming?.timed(stage: String, action: () -> T): T =
+    if (this == null) action() else measure(stage, action)
 
 /** The codec is independent of Android, bounded, versioned, and rejects malformed records. */
 internal object ConversationCodec {

@@ -2,6 +2,7 @@ package com.freedom.conversation.api
 
 import android.content.Context
 import com.freedom.conversation.storage.*
+import com.freedom.runtimelog.RuntimeLog
 import java.util.UUID
 
 /** Main business consumes visit and contact-identity data, not reply task state or dispatch receipts. */
@@ -103,51 +104,74 @@ class ConversationData internal constructor(
     ) = now >= then && now - then >= RETENTION_MS
 
     private fun persist(next: State) {
+        val started = System.nanoTime()
+        var stage = "bound"
+        var boundedUs = -1L
+        var storageUs = -1L
+        var inputRows = -1
+        var boundedRows = -1
         var bounded = next
-        var excess = next.histories.sumOf { it.rows.size } - MAX_MESSAGES
-        if (excess > 0 || next.histories.size > MAX_CONVERSATIONS) {
-            // Only background history may be discarded, never pending generation targets.
-            val required = next.tasks.filter {
-                it.state == TaskState.PENDING && !it.safetyTerminal && it.segments.isEmpty()
-            }.flatMap { it.request.replyTargets }.mapTo(HashSet()) { it.messageId }
-            val histories = next.histories.toMutableList()
-            for (history in next.histories.sortedBy { it.firstRecordedAtMillis }) {
-                if (excess <= 0 && histories.size <= MAX_CONVERSATIONS) break
-                val removable = history.rows.count { it.stableMessageId !in required }
-                if (histories.size > MAX_CONVERSATIONS && removable == history.rows.size) {
-                    histories.remove(history)
-                    excess -= removable
-                } else if (excess > 0 && removable > 0) {
-                    val rows = history.rows.filter {
-                        if (excess > 0 && it.stableMessageId !in required) {
-                            excess--
-                            false
-                        } else true
-                    }
-                    if (rows.isEmpty()) histories.remove(history)
-                    else histories[histories.indexOf(history)] = history.copy(rows = rows)
-                }
-            }
-            bounded = next.copy(histories = histories)
-        }
-        if (bounded.histories.size > MAX_CONVERSATIONS ||
-            bounded.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
-            next.tasks.size > MAX_TASKS ||
-            next.visits.size > MAX_VISITS ||
-            next.privateReplies.size > MAX_IDENTITIES
-        ) {
-            fail(DataError.CAPACITY)
-        }
         try {
-            storage.save(bounded)
-        } catch (e: ConversationDataException) {
-            loaded = null
-            throw e
-        } catch (_: Exception) {
-            loaded = null // outcome may be unknown; reload actual disk on next access
-            fail(DataError.STORAGE_FAILED)
+            var excess = next.histories.sumOf { it.rows.size }.also { inputRows = it } - MAX_MESSAGES
+            if (excess > 0 || next.histories.size > MAX_CONVERSATIONS) {
+                // Only background history may be discarded, never pending generation targets.
+                val required = next.tasks.filter {
+                    it.state == TaskState.PENDING && !it.safetyTerminal && it.segments.isEmpty()
+                }.flatMap { it.request.replyTargets }.mapTo(HashSet()) { it.messageId }
+                val histories = next.histories.toMutableList()
+                for (history in next.histories.sortedBy { it.firstRecordedAtMillis }) {
+                    if (excess <= 0 && histories.size <= MAX_CONVERSATIONS) break
+                    val removable = history.rows.count { it.stableMessageId !in required }
+                    if (histories.size > MAX_CONVERSATIONS && removable == history.rows.size) {
+                        histories.remove(history)
+                        excess -= removable
+                    } else if (excess > 0 && removable > 0) {
+                        val rows = history.rows.filter {
+                            if (excess > 0 && it.stableMessageId !in required) {
+                                excess--
+                                false
+                            } else true
+                        }
+                        if (rows.isEmpty()) histories.remove(history)
+                        else histories[histories.indexOf(history)] = history.copy(rows = rows)
+                    }
+                }
+                bounded = next.copy(histories = histories)
+            }
+            if (bounded.histories.size > MAX_CONVERSATIONS ||
+                bounded.histories.sumOf { it.rows.size }.also { boundedRows = it } > MAX_MESSAGES ||
+                next.tasks.size > MAX_TASKS ||
+                next.visits.size > MAX_VISITS ||
+                next.privateReplies.size > MAX_IDENTITIES
+            ) {
+                fail(DataError.CAPACITY)
+            }
+            boundedUs = (System.nanoTime() - started) / 1_000L
+            stage = "storage"
+            val storageStarted = System.nanoTime()
+            try {
+                storage.save(bounded)
+            } catch (e: ConversationDataException) {
+                loaded = null
+                throw e
+            } catch (_: Exception) {
+                loaded = null // outcome may be unknown; reload actual disk on next access
+                fail(DataError.STORAGE_FAILED)
+            } finally {
+                storageUs = (System.nanoTime() - storageStarted) / 1_000L
+            }
+            loaded = bounded
+            stage = "success"
+        } finally {
+            val totalUs = (System.nanoTime() - started) / 1_000L
+            val result = "start_ns=$started total_us=$totalUs stage=$stage " +
+                "bound_us=${if (boundedUs < 0) totalUs else boundedUs} storage_us=$storageUs " +
+                "input_rows=$inputRows bounded_rows=$boundedRows histories=${bounded.histories.size} " +
+                "tasks=${bounded.tasks.size} visits=${bounded.visits.size} " +
+                "private_ledgers=${bounded.privateReplies.size} historical_receipts=${bounded.historicalReceipts.size}"
+            if (stage == "success") RuntimeLog.normal("ConversationData", "RT01-04-R1.persist", result)
+            else RuntimeLog.fault("ConversationData", "RT01-04-R1.persist", result)
         }
-        loaded = bounded
     }
 
     private fun state(at: Long): State {

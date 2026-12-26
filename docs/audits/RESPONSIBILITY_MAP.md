@@ -53,6 +53,7 @@ flowchart TD
  D -->|既有事实| L
  F -->|既有事实| L
  T[手势、事务、OCR 宿主] -->|既有结果| L
+ DStore[会话数据存储] -->|RT01-04-R1 测试分支耗时及容量事实| L
  A -->|初始化及导出| L
 ```
 
@@ -77,7 +78,7 @@ flowchart TD
 | :accessibility | :gesture, :private-messages, :received-greetings, :nearby-browse, :dynamic-browsing, :conversation, :transactions, :input, :ai, :ocr, :runtime-log |
 | :gesture | :runtime-log |
 | :ai | 无项目依赖 |
-| :conversation | 无项目依赖 |
+| :conversation | :runtime-log（RT01-04-R1 独立测试分支，仅保存耗时及容量事实） |
 | :reading | 无项目依赖 |
 | :ocr-plugin-api | 无项目依赖 |
 | :runtime-log | 无项目依赖 |
@@ -115,6 +116,7 @@ flowchart TD
 - 公共工具只承担自身职责；纯解析与计算消费传入参数，不采集公共页面事实，不控制业务。
 - 手势调用直接返回 GestureStatus；业务按实际结果和自身页面证据继续或结束。ActionStep、retire() 及调用方物理请求状态已在本候选退役；真实物理派发、安全、回执、取消和排空仍归 gesture。业务发送凭证及实际发送证据不属于物理请求状态。历史施工记录中的旧名称仅供追溯；本候选尚未完成构建及真机验收。
 - 状态由第4节责任者持有和更新；其他组件通过实际职责接口消费必要事实，不建立第二权威状态。
+- RT01-04-R1 独立测试分支：conversation 仅直接提交保存阶段耗时、容量和成功/失败事实，日志不参与数据裁决、不改变数据所有权。
 - 新日志只接收既有事实；原生服务、手势、四业务、公共事务、OCR 宿主按直接依赖提交。AI、输入及数据异常由已经取得实际结果的消息事务直接提交。消息事务在实际事实发生位置提交正常或故障，不按最终原因字符串重新分类，不统一追加正常任务结果。不构造额外服务注册或供应机制。
 - 业务独立退役仅删除其目录及必要装配、构建调用点，不影响其他业务。真实物理执行、安全、回执、资源释放、发送及隐私契约仍须遵守现行规范。
 
