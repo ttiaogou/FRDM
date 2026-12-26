@@ -14,5 +14,5 @@ for pair in 'native 1' 'cipher 1' 'cipher 2' 'native 2' 'native 3' 'cipher 3'; d
   read -r engine rep <<< "$pair"
   run_case "$engine" "$rep" || failed=1
 done
-python3 perf_report.py evidence | tee evidence/perf-summary.txt || failed=1
+python3 -P perf_report.py evidence | tee evidence/perf-summary.txt || failed=1
 exit "$failed"

@@ -20,6 +20,7 @@ public final class Benchmark extends Instrumentation {
     private int repeat;
     private PrintWriter samples, metrics;
     private int cycles;
+    private final StringBuilder configuration = new StringBuilder();
     private static long now() { return SystemClock.elapsedRealtimeNanos(); }
     private static void check(boolean b,String label) { if(!b) throw new AssertionError(label); }
     @Override public void onCreate(Bundle args) {
@@ -47,7 +48,7 @@ public final class Benchmark extends Instrumentation {
         File wal=new File(file.getPath()+"-wal");
         metrics.printf(java.util.Locale.ROOT,"%d,%d,%s,%s,%d,%d,%d,%d,%d,%d,%d%n",repeat,cap,phase,point,rows,file.length(),wal.length(),r.totalMemory()-r.freeMemory(),Debug.getNativeHeapAllocatedSize(),Debug.getPss(),elapsed);
     }
-    private void configure(Engine db) {
+    private void configure(Engine db,int cap) {
         db.wal();
         db.exec("PRAGMA synchronous=FULL");
         db.exec("PRAGMA foreign_keys=ON");
@@ -56,7 +57,11 @@ public final class Benchmark extends Instrumentation {
             check("wal".equalsIgnoreCase(scalar(db,"PRAGMA journal_mode")),"journal_mode");
             check(number(db,"PRAGMA synchronous")==2,"writer synchronous");
             check(number(db,"PRAGMA page_size")==4096,"db page_size");
-            check(number(db,"PRAGMA wal_autocheckpoint")==1000,"wal_autocheckpoint");
+            long before=number(db,"PRAGMA wal_autocheckpoint");
+            long assigned=number(db,"PRAGMA wal_autocheckpoint=1000");
+            long effective=number(db,"PRAGMA wal_autocheckpoint");
+            configuration.append("capacity=").append(cap).append(" checkpoint_before=").append(before).append(" checkpoint_assigned=").append(assigned).append(" checkpoint_effective=").append(effective).append('\n');
+            check(assigned==1000&&effective==1000,"writer wal_autocheckpoint="+effective);
             check(number(db,"PRAGMA foreign_keys")==1,"foreign_keys");
             db.success();
         } finally {db.end();}
@@ -146,6 +151,12 @@ public final class Benchmark extends Instrumentation {
             }
         }
         verify(db,cap);
+        db.begin();
+        try {
+            check(number(db,"PRAGMA wal_autocheckpoint")==1000,"writer checkpoint changed");
+            check(number(db,"PRAGMA synchronous")==2,"writer sync changed");
+            db.success();
+        } finally {db.end();}
         snapshot(db,file,cap,phase,"end",now()-start);
         flush();
     }
@@ -160,7 +171,7 @@ public final class Benchmark extends Instrumentation {
             t=now();
             try(Engine db=new Engine(file,key)) {
                 raw(cap,"init",0,"open",now()-t);
-                t=now(); configure(db); schema(db); raw(cap,"init",0,"configure_schema",now()-t);
+                t=now(); configure(db,cap); schema(db); raw(cap,"init",0,"configure_schema",now()-t);
                 t=now();
                 tx(db,()->{for(int i=1;i<=cap;i++) insert(db,i,(i-1)%20);});
                 raw(cap,"init",0,"seed",now()-t);
@@ -211,10 +222,10 @@ public final class Benchmark extends Instrumentation {
                         runCapacity(CAPACITIES[repeat==2?CAPACITIES.length-1-index:index]);
                 } finally { flush(); }
             }
-            out.putString("stream","RT01_PERF_OK repeat="+repeat+" api="+Build.VERSION.SDK_INT+" abi="+Build.SUPPORTED_ABIS[0]+"\n");
+            out.putString("stream",configuration+"RT01_PERF_OK repeat="+repeat+" api="+Build.VERSION.SDK_INT+" abi="+Build.SUPPORTED_ABIS[0]+"\n");
             finish(Activity.RESULT_OK,out);
         } catch(Throwable failure) {
-            out.putString("stream","RT01_PERF_FAIL\n"+android.util.Log.getStackTraceString(failure));
+            out.putString("stream",configuration+"RT01_PERF_FAIL\n"+android.util.Log.getStackTraceString(failure));
             finish(Activity.RESULT_CANCELED,out);
         }
     }
