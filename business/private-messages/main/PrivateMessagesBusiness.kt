@@ -496,7 +496,7 @@ class PrivateMessagesBusiness(
                         }
                         matchedVisit = visit
                         if (visit != null) {
-                            val dynamics = profile.browsePersonalDynamics(10)
+                            val dynamics = profile.browsePersonalDynamics()
                             if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
                                 return@profileWork MessageOutcome.CANCELLED
                             if (dynamics.status != ProfileVisitTransaction.Status.COMPLETED)
