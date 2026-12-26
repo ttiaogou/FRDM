@@ -495,7 +495,7 @@ class PrivateMessagesBusiness(
                             return@profileWork MessageOutcome.RETRYABLE
                         }
                         matchedVisit = visit
-                        if (visit != null) {
+                        if (visit != null && configuration.read()?.readPersonalDynamics == true) {
                             val dynamics = profile.browsePersonalDynamics()
                             if (dynamics.status == ProfileVisitTransaction.Status.CANCELLED)
                                 return@profileWork MessageOutcome.CANCELLED
