@@ -16,7 +16,8 @@ data class GreetingSettings(
     val maxDistanceKm: Int = 0,
     val minAge: Int = 0,
     val maxAge: Int = 0,
-    val roundLimit: Int = 0
+    val roundLimit: Int = 0,
+    val readPersonalDynamics: Boolean = true
 ) {
     init { require(GreetingSetting.entries.all { it.valid(get(it)) }) }
 
@@ -35,7 +36,9 @@ class GreetingConfiguration internal constructor(private val preferences: Shared
         context.applicationContext.getSharedPreferences("received-greetings", Context.MODE_PRIVATE)
     )
 
-    /** Absence means the existing all-zero defaults; invalid/failed reads never enable filters implicitly. */
+    private companion object { const val READ_PERSONAL_DYNAMICS = "read_personal_dynamics" }
+
+    /** Absent numeric fields default to zero; absent reading preference defaults to true. */
     fun read(): GreetingSettings? = try {
         val data = preferences.all
         fun number(field: GreetingSetting): Int {
@@ -44,9 +47,19 @@ class GreetingConfiguration internal constructor(private val preferences: Shared
             return value
         }
         GreetingSettings(number(GreetingSetting.ACTIVE), number(GreetingSetting.DISTANCE),
-            number(GreetingSetting.MIN_AGE), number(GreetingSetting.MAX_AGE), number(GreetingSetting.ROUND_LIMIT))
+            number(GreetingSetting.MIN_AGE), number(GreetingSetting.MAX_AGE), number(GreetingSetting.ROUND_LIMIT),
+            if (data.containsKey(READ_PERSONAL_DYNAMICS)) data[READ_PERSONAL_DYNAMICS] as Boolean else true)
     } catch (_: RuntimeException) {
         null
+    }
+
+    fun saveReadPersonalDynamics(value: Boolean): Boolean {
+        if (read() == null) return false
+        return try {
+            preferences.edit().putBoolean(READ_PERSONAL_DYNAMICS, value).commit()
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     /** Android applies one atomic in-memory edit and schedules its disk persistence. */

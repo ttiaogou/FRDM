@@ -306,7 +306,9 @@ class HomePage(
             private val greetingPage = vertical(context).apply {
                 addView(label(context, "任务设置", 15f, android.R.color.white, true), marginParams(0, context.dp(4), 0, context.dp(4)))
                 addMetric(Field.PRIVATE_USERS, "人（0为不限）")
+                addReadingCheck("私聊个人动态阅读", { privateReplyConfiguration.read()?.readPersonalDynamics }, privateReplyConfiguration::saveReadPersonalDynamics)
                 addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
+                addReadingCheck("招呼个人动态阅读", { greetingConfiguration.read()?.readPersonalDynamics }, greetingConfiguration::saveReadPersonalDynamics)
                 addView(label(context, "聊天内容过滤 · 点击编辑", 13f, UiColors.panelMuted).apply {
                     setOnClickListener { editFilterKeywords() }
                 }, LayoutParams(-1, context.dp(44)))
@@ -438,6 +440,27 @@ class HomePage(
                 super.onDetachedFromWindow()
             }
         }
+
+    private fun LinearLayout.addReadingCheck(title: String, read: () -> Boolean?, save: (Boolean) -> Boolean) {
+        val initial = read()
+        addView(horizontal(context).apply {
+            setPadding(metricInset, 0, metricInset, 0)
+            addView(label(context, title, 13f, UiColors.panelMuted), LayoutParams(0, context.dp(44), 1f))
+            addView(android.widget.CheckBox(context).apply {
+                contentDescription = title
+                buttonTintList = ColorStateList.valueOf(context.color(UiColors.lime))
+                isChecked = initial == true
+                isEnabled = initial != null
+                setOnClickListener {
+                    val saved = try { save(isChecked) } catch (_: RuntimeException) { false }
+                    val current = read()
+                    isChecked = current == true
+                    isEnabled = current != null
+                    if (!saved) Toast.makeText(context, "配置保存失败", Toast.LENGTH_SHORT).show()
+                }
+            }, LayoutParams(LayoutParams.WRAP_CONTENT, context.dp(44)))
+        }, LayoutParams(-1, context.dp(44)))
+    }
 
     private fun LinearLayout.addMetric(
         field: Field,
