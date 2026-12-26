@@ -96,8 +96,9 @@ fun createMessageTransaction(
     ai: AiReplyGenerator,
     data: ConversationReplies,
     ocr: OcrRecognition,
-    target: MessageTarget
-): MessageTransaction = MessageTransactionImpl(service, gestureTool, input, ai, data, ocr, target)
+    target: MessageTarget,
+    filterKeywords: () -> String
+): MessageTransaction = MessageTransactionImpl(service, gestureTool, input, ai, data, ocr, target, filterKeywords)
 
 internal class MessageTransactionImpl(
     private val service: AccessibilityService,
@@ -106,7 +107,8 @@ internal class MessageTransactionImpl(
     private val ai: AiReplyGenerator,
     private val data: ConversationReplies,
     private val ocr: OcrRecognition,
-    private val target: MessageTarget
+    private val target: MessageTarget,
+    private val filterKeywords: () -> String
 ) : MessageTransaction {
     private val scope = target.scope
 
@@ -118,6 +120,16 @@ internal class MessageTransactionImpl(
         val observation: MessageObservation?,
         val currentRange: List<MessageEvidence>?
     )
+
+    private fun keywords() = filterKeywords().lineSequence().map(String::trim)
+        .filter(String::isNotEmpty).toList()
+
+    private fun filterMessages(rows: List<MessageEvidence>, keywords: List<String>) =
+        rows.filterNot { row ->
+            row.direction == Direction.INCOMING && keywords.any { keyword ->
+                row.qualifiedText()?.contains(keyword) == true || row.rawText?.contains(keyword) == true
+            }
+        }
 
     private fun active() = !Thread.currentThread().isInterrupted
 
@@ -285,7 +297,14 @@ internal class MessageTransactionImpl(
                             RuntimeLog.fault("消息", "回复目标", "$reason; status=${initial.observation?.status}; rows=${initial.rows.size}; replyRows=${initial.currentRange.orEmpty().size}; OCR failures=${initial.observation?.rows.orEmpty().mapNotNull { it.ocrEvidence?.failure }}")
                             return@execution MessageOutcome.RETRYABLE
                         }
-                        val (created, observedContext) = data.enqueue(scope, taskId, selected, initial.rows, request.visitId)
+                        val keywords = keywords()
+                        val retained = filterMessages(selected, keywords)
+                        if (retained.isEmpty()) {
+                            RuntimeLog.normal("消息", "无需回复", "KEYWORD_FILTERED")
+                            return@execution MessageOutcome.NO_REPLY
+                        }
+                        val (created, observedContext) = data.enqueue(scope, taskId, retained,
+                            filterMessages(initial.rows, keywords), request.visitId)
                         existing = created
                         observedContext
                     } else data.taskContext(scope, taskId)
@@ -485,13 +504,14 @@ internal class MessageTransactionImpl(
                 native.rows[it].direction == MessageDirection.INCOMING
             })
             val facts = bindObservation(recognized.rows, UUID.randomUUID().toString(), System.currentTimeMillis())
-            data.recordAppended(scope, facts)
+            val retained = filterMessages(facts, keywords())
+            data.recordAppended(scope, retained)
             if (native.status == ObservationStatus.TRUNCATED || native.rows.any { it.direction == MessageDirection.UNKNOWN }) {
                 RuntimeLog.fault("消息", "新增采集", "APPEND_RANGE_INCOMPLETE")
                 return MessageResult(MessageOutcome.FAILED, facts, before)
             }
             RuntimeLog.normal("消息", "返回前新增采集", "rows=${facts.size}")
-            return MessageResult(receipt.outcome, facts, native.rowCount)
+            return MessageResult(receipt.outcome, retained, native.rowCount)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return MessageResult(MessageOutcome.CANCELLED)
