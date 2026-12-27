@@ -197,6 +197,87 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
+    private fun readVisit(db: SQLiteDatabase, visit: VisitCheckpoint): VisitCheckpoint? =
+        db.rawQuery("SELECT name_key,row_key,contact_id FROM visit_checkpoint WHERE owner=? AND platform=? AND task_id=?",
+            arrayOf(visit.owner, visit.platform, visit.taskId)).use {
+            if (!it.moveToFirst()) null else VisitCheckpoint(visit.owner, visit.platform, visit.taskId,
+                it.getString(0), it.getString(1), if (it.isNull(2)) null else it.getString(2))
+        }
+
+    override fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val old = readVisit(db, visit)
+                if (old != null) {
+                    if (old != visit) fail(DataError.CONFLICT)
+                } else {
+                    if (visit.contactId != null) fail(DataError.INVALID_EVIDENCE)
+                    db.execSQL("INSERT INTO visit_checkpoint(owner,platform,task_id,name_key,row_key) VALUES(?,?,?,?,?)",
+                        arrayOf(visit.owner, visit.platform, visit.taskId, visit.nameKey, visit.rowKey))
+                }
+                db.setTransactionSuccessful()
+                return old ?: visit
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    override fun bindVisit(visit: VisitCheckpoint, contactId: String): VisitCheckpoint {
+        requireId(contactId)
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val old = readVisit(db, visit) ?: fail(DataError.NOT_FOUND)
+                if (old.copy(contactId = visit.contactId) != visit ||
+                    old.contactId != null && old.contactId != contactId) fail(DataError.CONFLICT)
+                val next = old.copy(contactId = contactId)
+                if (old.contactId != contactId) {
+                    db.execSQL("UPDATE visit_checkpoint SET contact_id=? WHERE owner=? AND platform=? AND task_id=?",
+                        arrayOf(contactId, visit.owner, visit.platform, visit.taskId))
+                }
+                db.setTransactionSuccessful()
+                return next
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    override fun clearVisit(visit: VisitCheckpoint): Boolean {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val old = readVisit(db, visit)
+                val cleared = old == null || old == visit
+                if (old != null && cleared) {
+                    db.execSQL("DELETE FROM visit_checkpoint WHERE owner=? AND platform=? AND task_id=?",
+                        arrayOf(visit.owner, visit.platform, visit.taskId))
+                }
+                db.setTransactionSuccessful()
+                return cleared
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
     override fun pendingVisits(owner: String, platform: String): List<VisitCheckpoint> {
         listOf(owner, platform).forEach(::requireId)
         try {
