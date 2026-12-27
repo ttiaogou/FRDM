@@ -238,6 +238,67 @@ class ConversationData private constructor(private val context: Context) :
         )
     }
 
+    override fun enqueue(scope: ConversationScope, taskId: String, evidence: List<MessageEvidence>, current: List<MessageEvidence>, visitId: String): Pair<ReplyTask, List<ContextMessage>> {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val existing = replyFacts(scope, taskId)
+                if (existing != null) {
+                    val result = existing to taskContext(scope, taskId)
+                    db.setTransactionSuccessful()
+                    return result
+                }
+                val at = System.currentTimeMillis()
+                val rows = evidence.filter {
+                    it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
+                }.take(30).map { it.withLocalIdentity("local-" + java.util.UUID.randomUUID()) }
+                if (rows.isEmpty()) fail(DataError.INVALID_EVIDENCE)
+                val request = ReplyRequest(scope, taskId, rows.map {
+                    BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision)
+                }, visitId)
+                val task = ReplyTask(request, TaskState.PENDING, at, at, emptyList())
+                val selected = rows.associateBy { it.observationId to it.rowIndex }
+                val observed = current.map { selected[it.observationId to it.rowIndex] ?: it }
+                val ids = request.replyTargets.mapTo(HashSet()) { it.messageId }
+                val currentKeys = current.mapTo(HashSet()) { it.observationId to it.rowIndex }
+                val backgroundCount = (30 - ids.size - observed.count {
+                    it.stableMessageId !in ids && it.direction != Direction.UNKNOWN && it.qualifiedText() != null
+                }).coerceAtLeast(0)
+                val background = recentBackground(db, scope, Long.MAX_VALUE, backgroundCount, currentKeys)
+                ensureHistory(db, scope, at)
+                db.execSQL("INSERT INTO reply_task(platform,account_id,contact_id,conversation_id,task_id,visit_id,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId, visitId, TaskState.PENDING.name, at, at))
+                current.forEach { row ->
+                    val chosen = selected[row.observationId to row.rowIndex]
+                    if (chosen != null || row.direction == Direction.TIME) {
+                        val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, row.observationId, row.rowIndex.toString())
+                        val exists = db.rawQuery("SELECT id FROM message WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND observation_id=? AND row_index=?", args).use { it.moveToFirst() }
+                        if (!exists) insertMessage(db, scope, chosen ?: row)
+                        else if (chosen != null) {
+                            db.execSQL("""UPDATE message SET visual_identity=?,content_revision=?,stable_message_id=?,direction=?,direction_evidence=?,kind=?,quality=?,raw_text=?,text_projection=?,observed_at=?,message_at=?,projection_coverage=?,projection_confidence=?
+                                WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND observation_id=? AND row_index=?""",
+                                arrayOf(chosen.visualIdentity, chosen.contentRevision, chosen.stableMessageId, chosen.direction.name, chosen.directionEvidence, chosen.kind.name, chosen.quality.name, chosen.rawText, chosen.textProjection, chosen.observedAtMillis, chosen.messageAtMillis, chosen.projectionCoverage.name, chosen.projectionConfidence, *args))
+                        }
+                    }
+                }
+                request.replyTargets.forEachIndexed { index, target ->
+                    db.execSQL("INSERT INTO reply_target(platform,account_id,contact_id,conversation_id,task_id,target_index,message_id,revision) VALUES(?,?,?,?,?,?,?,?)",
+                        arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId, index, target.messageId, target.revision))
+                }
+                val result = task to contextOf(background, observed, ids)
+                db.setTransactionSuccessful()
+                return result
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
     override fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage> {
         try {
             val db = database
@@ -282,7 +343,7 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
-    private fun recentBackground(db: SQLiteDatabase, scope: ConversationScope, before: Long, count: Int): List<MessageEvidence> {
+    private fun recentBackground(db: SQLiteDatabase, scope: ConversationScope, before: Long, count: Int, excluded: Set<Pair<String, Int>> = emptySet()): List<MessageEvidence> {
         if (count == 0) return emptyList()
         val rows = mutableListOf<MessageEvidence>()
         var boundary = before
@@ -297,6 +358,7 @@ class ConversationData private constructor(private val context: Context) :
                     fetched++
                     boundary = it.getLong(it.getColumnIndexOrThrow("id"))
                     val row = messageOf(it)
+                    if ((row.observationId to row.rowIndex) in excluded) continue
                     val admitted = row.direction != Direction.UNKNOWN && row.qualifiedText() != null
                     val next = rows.lastOrNull()
                     rows.add(row)
