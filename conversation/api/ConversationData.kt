@@ -197,6 +197,47 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
+    override fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>) {
+        if (evidence.isEmpty()) return
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                ensureHistory(db, scope, System.currentTimeMillis())
+                evidence.forEach { insertMessage(db, scope, it) }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    private fun ensureHistory(db: SQLiteDatabase, scope: ConversationScope, at: Long) {
+        db.execSQL(
+            "INSERT OR IGNORE INTO conversation_history(platform, account_id, contact_id, conversation_id, first_recorded_at) VALUES(?,?,?,?,?)",
+            arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, at)
+        )
+    }
+
+    private fun insertMessage(db: SQLiteDatabase, scope: ConversationScope, row: MessageEvidence) {
+        db.execSQL(
+            """INSERT INTO message(platform, account_id, contact_id, conversation_id,
+                observation_id, row_index, visual_identity, content_revision, stable_message_id,
+                direction, direction_evidence, kind, quality, raw_text, text_projection,
+                observed_at, message_at, projection_coverage, projection_confidence)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId,
+                row.observationId, row.rowIndex, row.visualIdentity, row.contentRevision, row.stableMessageId,
+                row.direction.name, row.directionEvidence, row.kind.name, row.quality.name, row.rawText,
+                row.textProjection, row.observedAtMillis, row.messageAtMillis, row.projectionCoverage.name,
+                row.projectionConfidence)
+        )
+    }
+
     private fun fail(code: DataError): Nothing = throw ConversationDataException(code)
 
     private fun contextOf(
