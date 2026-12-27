@@ -278,6 +278,22 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
+    override fun privateReplyProgress(scope: ConversationScope): PrivateReplyFollowUps.Progress {
+        try {
+            return database.rawQuery("""SELECT reply_count,image_sent,interception_enabled,image_attempt
+                FROM private_reply_ledger WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?""",
+                arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId)).use {
+                if (!it.moveToFirst()) PrivateReplyFollowUps.Progress()
+                else PrivateReplyFollowUps.Progress(it.getInt(0), it.getInt(1) != 0,
+                    it.getInt(2) != 0, if (it.isNull(3)) null else it.getString(3))
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
     override fun pendingVisits(owner: String, platform: String): List<VisitCheckpoint> {
         listOf(owner, platform).forEach(::requireId)
         try {
