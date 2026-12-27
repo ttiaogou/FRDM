@@ -16,6 +16,8 @@ jobs:
         working-directory: experiments/rt01-06-08-05-r3-r2
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
