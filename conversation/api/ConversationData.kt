@@ -214,6 +214,7 @@ class ConversationData private constructor(private val context: Context) :
                     if (old != visit) fail(DataError.CONFLICT)
                 } else {
                     if (visit.contactId != null) fail(DataError.INVALID_EVIDENCE)
+                    if (db.rawQuery("SELECT COUNT(*) FROM visit_checkpoint", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) } >= MAX_VISITS) fail(DataError.CAPACITY)
                     db.execSQL("INSERT INTO visit_checkpoint(owner,platform,task_id,name_key,row_key) VALUES(?,?,?,?,?)",
                         arrayOf(visit.owner, visit.platform, visit.taskId, visit.nameKey, visit.rowKey))
                 }
@@ -440,17 +441,18 @@ class ConversationData private constructor(private val context: Context) :
                 AND s.contact_id=t.contact_id AND s.conversation_id=t.conversation_id AND s.task_id=t.task_id))
     """.trimIndent()
 
-    private fun expireTasks(db: SQLiteDatabase, scope: ConversationScope, at: Long) {
+    private fun expireTasks(db: SQLiteDatabase, scope: ConversationScope?, at: Long) {
+        val filter = if (scope == null) "" else "platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND "
+        val args = if (scope == null) emptyArray<String>() else arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId)
         db.execSQL("""DELETE FROM reply_task
-            WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND updated_at<=?
+            WHERE ${filter}updated_at<=?
             AND (state='COMPLETED' OR (state='PENDING' AND NOT EXISTS (
                 SELECT 1 FROM reply_segment s WHERE s.platform=reply_task.platform AND s.account_id=reply_task.account_id
                 AND s.contact_id=reply_task.contact_id AND s.conversation_id=reply_task.conversation_id
                 AND s.task_id=reply_task.task_id AND s.state='CONFIRMED')))
             AND NOT EXISTS (SELECT 1 FROM visit_checkpoint v WHERE reply_task.account_id=?
                 AND v.platform=reply_task.platform AND v.contact_id=reply_task.contact_id AND v.task_id=reply_task.visit_id)""",
-            arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId,
-                (at - RETENTION_MS).toString(), ConversationScope.LOCAL_PARTITION))
+            arrayOf(*args, (at - RETENTION_MS).toString(), ConversationScope.LOCAL_PARTITION))
     }
 
     private fun expireHistory(db: SQLiteDatabase, scope: ConversationScope, at: Long) {
@@ -531,6 +533,10 @@ class ConversationData private constructor(private val context: Context) :
                     return result
                 }
                 val at = System.currentTimeMillis()
+                if (db.rawQuery("SELECT COUNT(*) FROM reply_task", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) } >= MAX_TASKS) {
+                    expireTasks(db, null, at)
+                    if (db.rawQuery("SELECT COUNT(*) FROM reply_task", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) } >= MAX_TASKS) fail(DataError.CAPACITY)
+                }
                 val rows = evidence.filter {
                     it.direction == Direction.INCOMING && !it.nonReplyMedia && it.qualifiedText() != null
                 }.take(30).map { it.withLocalIdentity("local-" + java.util.UUID.randomUUID()) }
@@ -848,6 +854,8 @@ class ConversationData private constructor(private val context: Context) :
                         db.rawQuery("SELECT 1 FROM visit_checkpoint WHERE owner='private-messages' AND platform=? AND contact_id=? AND task_id=? LIMIT 1",
                             arrayOf(scope.platform, scope.contactId, visitId)).use { it.moveToFirst() }
                     if (privateVisit) {
+                        val exists = db.rawQuery("SELECT 1 FROM private_reply_ledger WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", scopeArgs).use { it.moveToFirst() }
+                        if (!exists && db.rawQuery("SELECT COUNT(*) FROM private_reply_ledger", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) } >= MAX_IDENTITIES) fail(DataError.CAPACITY)
                         db.execSQL("""INSERT INTO private_reply_ledger(platform,account_id,contact_id,conversation_id,reply_count,image_sent,interception_enabled)
                             VALUES(?,?,?,?,1,0,0)
                             ON CONFLICT(platform,account_id,contact_id,conversation_id)
