@@ -139,6 +139,42 @@ public final class Benchmark extends Instrumentation {
         check(number(db,"SELECT count(*) FROM message WHERE id=?",Long.toString(id))==0,"rollback history");
         verify(db,cap);
     }
+    private void exceptionRollback(Engine db,int cap) {
+        long id=cap+2L*cycles+1, tid=cycles+1;
+        boolean rejected=false;
+        try {
+            tx(db,()->{
+                insert(db,id,0);
+                db.exec("INSERT INTO task VALUES(?,?,'READY')",tid,id);
+                db.exec("INSERT INTO receipt VALUES(?)",tid);
+                db.exec("UPDATE ledger SET sent=sent+1 WHERE id=1");
+                // Duplicate primary key must fail after all four writes.
+                db.exec("INSERT INTO receipt VALUES(?)",tid);
+            });
+        } catch(android.database.SQLException expected) {
+            rejected=true;
+        }
+        check(rejected,"native constraint exception required");
+        check(number(db,"SELECT count(*) FROM message WHERE id=?",Long.toString(id))==0,"exception rollback message");
+        verify(db,cap);
+        // Reuse the same database instance and the same identifiers.
+        tx(db,()->{
+            insert(db,id,0);
+            db.exec("INSERT INTO task VALUES(?,?,'READY')",tid,id);
+            db.exec("INSERT INTO receipt VALUES(?)",tid);
+            db.exec("UPDATE ledger SET sent=sent+1 WHERE id=1");
+        });
+        check(number(db,"SELECT count(*) FROM task JOIN receipt ON receipt.id=task.id WHERE task.id=?",Long.toString(tid))==1,"post-exception commit");
+        check(number(db,"SELECT sent FROM ledger WHERE id=1")==cycles+1,"post-exception ledger");
+        tx(db,()->{
+            db.exec("DELETE FROM receipt WHERE id=?",tid);
+            db.exec("DELETE FROM task WHERE id=?",tid);
+            db.exec("DELETE FROM message WHERE id=?",id);
+            db.exec("UPDATE ledger SET sent=sent-1 WHERE id=1");
+        });
+        verify(db,cap);
+        configuration.append("capacity=").append(cap).append(" exception_rollback=PASS same_instance_commit=PASS\n");
+    }
     private void phase(Engine db,File file,int cap,String phase,int n) {
         snapshot(db,file,cap,phase,"start",0);
         long start=now();
@@ -182,6 +218,7 @@ public final class Benchmark extends Instrumentation {
                 phase(db,file,cap,"steady",SAMPLES);
                 if(cap==10000) phase(db,file,cap,"sustained",SUSTAINED);
                 rollback(db,cap);
+                exceptionRollback(db,cap);
                 snapshot(db,file,cap,"verify","before_close",0);
             }
             t=now();
