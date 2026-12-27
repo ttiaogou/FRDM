@@ -447,6 +447,69 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
+    override fun recordSendUnknown(scope: ConversationScope, taskId: String, index: Int, dispatchId: String) {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
+                db.rawQuery("SELECT task_id FROM reply_task WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?", args).use {
+                    if (!it.moveToFirst()) fail(DataError.NOT_FOUND)
+                }
+                val state = db.rawQuery("SELECT state FROM reply_segment WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND segment_index=?",
+                    args + index.toString()).use {
+                    if (!it.moveToFirst()) fail(DataError.INVALID_EVIDENCE)
+                    SegmentState.valueOf(it.getString(0))
+                }
+                if (state != SegmentState.CONFIRMED) {
+                    requireId(dispatchId)
+                    db.execSQL("UPDATE reply_segment SET state='SEND_UNKNOWN',dispatch_id=?,receipt_id=NULL WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND segment_index=?",
+                        arrayOf(dispatchId, *args, index))
+                    db.execSQL("UPDATE reply_task SET state='SEND_UNKNOWN',updated_at=? WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?",
+                        arrayOf(System.currentTimeMillis(), *args))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    override fun recordNotSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String) {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
+                db.rawQuery("SELECT task_id FROM reply_task WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?", args).use {
+                    if (!it.moveToFirst()) fail(DataError.NOT_FOUND)
+                }
+                db.rawQuery("SELECT state,dispatch_id FROM reply_segment WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND segment_index=?",
+                    args + index.toString()).use {
+                    if (!it.moveToFirst()) fail(DataError.INVALID_EVIDENCE)
+                    if (it.getString(0) != SegmentState.SEND_UNKNOWN.name || it.getString(1) != dispatchId)
+                        fail(DataError.CONFLICT)
+                }
+                db.execSQL("UPDATE reply_segment SET state='PREPARED',dispatch_id=NULL,receipt_id=NULL WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND segment_index=?",
+                    arrayOf(*args, index))
+                val unknown = db.rawQuery("SELECT 1 FROM reply_segment WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND state='SEND_UNKNOWN' LIMIT 1", args).use { it.moveToFirst() }
+                db.execSQL("UPDATE reply_task SET state=?,updated_at=? WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?",
+                    arrayOf(if (unknown) TaskState.SEND_UNKNOWN.name else TaskState.PENDING.name, System.currentTimeMillis(), *args))
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
     override fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage> {
         try {
             val db = database
