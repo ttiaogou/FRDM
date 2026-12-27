@@ -265,7 +265,10 @@ class ConversationData private constructor(private val context: Context) :
                     scopeArgs + arrayOf(targetRows.first().toString(), targetRows.last().toString()) + ids.toTypedArray()).use {
                     while (it.moveToNext()) current.add(messageOf(it))
                 }
-                val past = recentBackground(db, scope, targetRows.first(), 30 - ids.size)
+                val currentBackground = current.count { it.stableMessageId !in ids &&
+                    it.direction != Direction.UNKNOWN && it.qualifiedText() != null }
+                val past = recentBackground(db, scope, targetRows.first(),
+                    (30 - ids.size - currentBackground).coerceAtLeast(0))
                 val result = contextOf(past, current, ids)
                 db.setTransactionSuccessful()
                 return result
