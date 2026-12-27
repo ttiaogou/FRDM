@@ -4,6 +4,15 @@ import android.app.Instrumentation;
 import android.database.Cursor;
 import android.os.Bundle;
 import android.os.Build;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.AtomicFile;
+import java.io.FileOutputStream;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 import net.zetetic.database.sqlcipher.SQLiteDatabase;
 import java.io.File;
 import java.nio.file.Files;
@@ -34,6 +43,52 @@ public final class Smoke extends Instrumentation {
             evidence.append("api=").append(Build.VERSION.SDK_INT).append(" abi=").append(Build.SUPPORTED_ABIS[0]).append('\n');
             System.loadLibrary("sqlcipher"); evidence.append("native_load=PASS\n");
             File file = File.createTempFile("rt01-", ".db", getTargetContext().getNoBackupFilesDir());
+            // Isolated synthetic key fixture; no production storage or compatibility path.
+            String alias = "rt01.experiment." + file.getName();
+            byte[] aad = "rt01/database-key/v1".getBytes(StandardCharsets.UTF_8);
+            AtomicFile wrapped = new AtomicFile(new File(file.getPath() + ".key"));
+            KeyGenerator generator = KeyGenerator.getInstance("AES", "AndroidKeyStore");
+            generator.init(new KeyGenParameterSpec.Builder(alias,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(true).build());
+            SecretKey wrappingKey = generator.generateKey();
+            check(wrappingKey.getEncoded() == null, "wrapping key export");
+            Cipher encrypt = Cipher.getInstance("AES/GCM/NoPadding");
+            encrypt.init(Cipher.ENCRYPT_MODE, wrappingKey);
+            encrypt.updateAAD(aad);
+            byte[] iv = encrypt.getIV();
+            byte[] ciphertext = encrypt.doFinal(key);
+            check(iv.length == 12 && ciphertext.length == 48, "wrapped key size");
+            byte[] envelope = new byte[61];
+            envelope[0] = 1;
+            System.arraycopy(iv, 0, envelope, 1, 12);
+            System.arraycopy(ciphertext, 0, envelope, 13, 48);
+            FileOutputStream output = wrapped.startWrite();
+            try {
+                output.write(envelope);
+                wrapped.finishWrite(output);
+            } catch (Exception failure) {
+                wrapped.failWrite(output);
+                throw failure;
+            }
+            byte[] persisted = wrapped.readFully();
+            check(Arrays.equals(envelope, persisted), "wrapped key persistence");
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            Cipher decrypt = Cipher.getInstance("AES/GCM/NoPadding");
+            decrypt.init(Cipher.DECRYPT_MODE, (SecretKey) store.getKey(alias, null),
+                    new GCMParameterSpec(128, persisted, 1, 12));
+            decrypt.updateAAD(aad);
+            byte[] recovered = decrypt.doFinal(persisted, 13, 48);
+            try {
+                check(Arrays.equals(key, recovered), "wrapped key round trip");
+                Arrays.fill(key, (byte) 0);
+                System.arraycopy(recovered, 0, key, 0, key.length);
+            } finally { Arrays.fill(recovered, (byte) 0); }
+            evidence.append("keystore=PASS wrapped_key_roundtrip=PASS wrapped_key_bytes=")
+                    .append(persisted.length).append('\n');
             try (SQLiteDatabase db = open(file, key)) {
                 evidence.append("sqlite_version=").append(scalar(db, "SELECT sqlite_version()")).append('\n');
                 String version = scalar(db, "PRAGMA cipher_version"); check(version != null && !version.isEmpty(), "cipher version"); evidence.append("cipher_version=").append(version).append('\n');
