@@ -243,7 +243,7 @@ class ConversationData private constructor(private val context: Context) :
             val db = database
             db.beginTransaction()
             try {
-                val existing = replyFacts(scope, taskId)
+                val existing = readTask(db, scope, taskId)
                 if (existing != null) {
                     val result = existing to taskContext(scope, taskId)
                     db.setTransactionSuccessful()
@@ -296,6 +296,83 @@ class ConversationData private constructor(private val context: Context) :
             throw failure
         } catch (failure: Exception) {
             throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    override fun replyFacts(scope: ConversationScope, taskId: String): ReplyTask? {
+        try {
+            val db = database
+            db.beginTransactionNonExclusive()
+            try {
+                val task = readTask(db, scope, taskId)
+                db.setTransactionSuccessful()
+                return task
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    override fun unresolvedVisitReply(scope: ConversationScope, visitId: String): ReplyTask? {
+        try {
+            val db = database
+            db.beginTransactionNonExclusive()
+            try {
+                val taskId = db.rawQuery("""SELECT task_id FROM reply_task
+                    WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND visit_id=?
+                    AND (state='SEND_UNKNOWN' OR (state='PENDING' AND
+                        (generation IS NULL OR generation NOT IN ('INPUT_REJECTED','SAFETY_REJECTED'))))
+                    ORDER BY rowid LIMIT 1""",
+                    arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, visitId)).use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                }
+                val task = taskId?.let { readTask(db, scope, it) }
+                db.setTransactionSuccessful()
+                return task
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    private fun readTask(db: SQLiteDatabase, scope: ConversationScope, taskId: String): ReplyTask? {
+        val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
+        return db.rawQuery("""SELECT visit_id,state,created_at,updated_at,generation FROM reply_task
+            WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?""", args).use { task ->
+            if (!task.moveToFirst()) return@use null
+            val targets = mutableListOf<BaselineRow>()
+            val rejected = mutableListOf<String>()
+            db.rawQuery("""SELECT message_id,revision,rejected FROM reply_target
+                WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?
+                ORDER BY target_index""", args).use {
+                while (it.moveToNext()) {
+                    val id = it.getString(0)
+                    targets.add(BaselineRow(id, it.getString(1)))
+                    if (it.getInt(2) != 0) rejected.add(id)
+                }
+            }
+            val segments = mutableListOf<ReplySegment>()
+            db.rawQuery("""SELECT segment_index,text_hash,state,dispatch_id,receipt_id,original_text FROM reply_segment
+                WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?
+                ORDER BY segment_index""", args).use {
+                while (it.moveToNext()) {
+                    segments.add(ReplySegment(it.getInt(0), it.getString(1), SegmentState.valueOf(it.getString(2)),
+                        if (it.isNull(3)) null else it.getString(3),
+                        if (it.isNull(4)) null else it.getString(4),
+                        if (it.isNull(5)) null else it.getString(5)))
+                }
+            }
+            ReplyTask(ReplyRequest(scope, taskId, targets, task.getString(0)),
+                TaskState.valueOf(task.getString(1)), task.getLong(2), task.getLong(3), segments,
+                if (task.isNull(4)) null else ReplyTask.Generation.valueOf(task.getString(4)), rejected)
         }
     }
 
