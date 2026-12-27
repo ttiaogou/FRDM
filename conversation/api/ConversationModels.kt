@@ -7,8 +7,8 @@ import java.util.Collections
 internal const val MAX_MESSAGES = 2000
 
 /** The production direct-chat entry uses the verified peer ID in one local data partition.
- * The existing four-field storage key is retained to read older snapshots without merging
- * unrelated legacy partitions. No active login identity is collected or inferred. */
+ * The four-field scope keeps existing conversation identity semantics.
+ * No active login identity is collected or inferred. */
 class ConversationScope(
     val platform: String,
     val accountId: String,
@@ -68,7 +68,7 @@ data class Badge(
     }
 }
 
-/** A caller-owned visit intent, stored in the same encrypted snapshot as its message task.
+/** A caller-owned visit intent, independent of its message task.
  * The row/name keys are transient lookup hints, never a verified platform identity. */
 data class VisitCheckpoint(
     val owner: String,
@@ -205,7 +205,7 @@ class ReplySegment internal constructor(
     val state: SegmentState,
     val dispatchId: String? = null,
     val receiptId: String? = null,
-    /** Only unconfirmed segments retain original text in the encrypted snapshot. */
+    /** Only unconfirmed segments retain original text in encrypted storage. */
     val originalText: String? = null
 )
 
@@ -230,3 +230,11 @@ class ReplyTask internal constructor(
         else request.replyTargets
 }
 
+
+// Existing independent retention and capacity limits; enforced by RT01-06-08.
+internal const val RETENTION_DAYS = 30
+internal const val RETENTION_MS = RETENTION_DAYS * 86_400_000L
+internal const val MAX_CONVERSATIONS = 512
+internal const val MAX_TASKS = 1024
+internal const val MAX_VISITS = 512
+internal const val MAX_IDENTITIES = 8192
