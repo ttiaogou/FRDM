@@ -165,6 +165,8 @@ class ConversationData private constructor(private val context: Context) :
                 check(db.enableWriteAheadLogging())
                 db.execSQL("PRAGMA synchronous=FULL")
                 db.setForeignKeyConstraintsEnabled(true)
+                if (!existing) createTables(db)
+                else check(db.version == 1) { "Unsupported conversation database schema" }
                 return db
             } catch (failure: Throwable) {
                 db.close()
@@ -172,6 +174,26 @@ class ConversationData private constructor(private val context: Context) :
             }
         } finally {
             key.fill(0)
+        }
+    }
+
+    private fun createTables(db: SQLiteDatabase) {
+        db.beginTransaction()
+        try {
+            db.execSQL("""CREATE TABLE conversation_history ($scope, first_recorded_at INTEGER NOT NULL CHECK(first_recorded_at > 0), PRIMARY KEY ($k))""")
+            db.execSQL("""CREATE TABLE message (id INTEGER PRIMARY KEY, $scope, observation_id TEXT NOT NULL, row_index INTEGER NOT NULL CHECK(row_index >= 0), visual_identity TEXT NOT NULL, content_revision TEXT NOT NULL, stable_message_id TEXT, direction TEXT NOT NULL, direction_evidence TEXT NOT NULL, kind TEXT NOT NULL, quality TEXT NOT NULL, raw_text TEXT, text_projection TEXT, observed_at INTEGER NOT NULL CHECK(observed_at > 0), message_at INTEGER CHECK(message_at > 0), projection_coverage TEXT NOT NULL, projection_confidence REAL CHECK(projection_confidence BETWEEN 0 AND 1), UNIQUE ($k, observation_id, row_index), UNIQUE ($k, stable_message_id), FOREIGN KEY ($k) REFERENCES conversation_history ($k) ON DELETE CASCADE)""")
+            db.execSQL("""CREATE INDEX message_scope_order ON message ($k, id DESC)""")
+            db.execSQL("""CREATE TABLE reply_task ($scope, task_id TEXT NOT NULL, visit_id TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('PENDING','COMPLETED','SEND_UNKNOWN')), created_at INTEGER NOT NULL CHECK(created_at > 0), updated_at INTEGER NOT NULL CHECK(updated_at >= created_at), generation TEXT CHECK(generation IN ('REMOTE','LOCAL_FALLBACK','INPUT_REJECTED','SAFETY_REJECTED')), PRIMARY KEY ($tk))""")
+            db.execSQL("""CREATE INDEX reply_task_visit ON reply_task ($k, visit_id, state)""")
+            db.execSQL("""CREATE TABLE reply_target ($scope, task_id TEXT NOT NULL, target_index INTEGER NOT NULL CHECK(target_index >= 0), message_id TEXT NOT NULL, revision TEXT NOT NULL, rejected INTEGER NOT NULL DEFAULT 0 CHECK(rejected IN (0,1)), reserved INTEGER NOT NULL DEFAULT 1 CHECK(reserved IN (0,1)), PRIMARY KEY ($tk, target_index), UNIQUE ($tk, message_id), $fk)""")
+            db.execSQL("""CREATE UNIQUE INDEX reply_target_reserved ON reply_target ($k, message_id) WHERE reserved = 1""")
+            db.execSQL("""CREATE TABLE reply_segment ($scope, task_id TEXT NOT NULL, segment_index INTEGER NOT NULL CHECK(segment_index >= 0), text_hash TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('PREPARED','SEND_UNKNOWN','CONFIRMED')), dispatch_id TEXT, receipt_id TEXT, original_text TEXT, PRIMARY KEY ($tk, segment_index), UNIQUE ($k, receipt_id), CHECK((state = 'PREPARED' AND dispatch_id IS NULL AND receipt_id IS NULL AND original_text IS NOT NULL) OR (state = 'SEND_UNKNOWN' AND dispatch_id IS NOT NULL AND receipt_id IS NULL AND original_text IS NOT NULL) OR (state = 'CONFIRMED' AND dispatch_id IS NOT NULL AND receipt_id IS NOT NULL AND original_text IS NULL)), $fk)""")
+            db.execSQL("""CREATE TABLE visit_checkpoint (owner TEXT NOT NULL, platform TEXT NOT NULL, task_id TEXT NOT NULL, name_key TEXT NOT NULL, row_key TEXT NOT NULL, contact_id TEXT, PRIMARY KEY (owner, platform, task_id))""")
+            db.execSQL("""CREATE TABLE private_reply_ledger ($scope, reply_count INTEGER NOT NULL CHECK(reply_count BETWEEN 1 AND 2147483647), image_sent INTEGER NOT NULL CHECK(image_sent IN (0,1)), interception_enabled INTEGER NOT NULL CHECK(interception_enabled IN (0,1)), image_attempt TEXT, CHECK(image_sent = 0 OR image_attempt IS NULL), PRIMARY KEY ($k))""")
+            db.setVersion(1)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
