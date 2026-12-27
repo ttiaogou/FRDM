@@ -238,6 +238,93 @@ class ConversationData private constructor(private val context: Context) :
         )
     }
 
+    override fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage> {
+        try {
+            val db = database
+            db.beginTransactionNonExclusive()
+            try {
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
+                val ids = linkedSetOf<String>()
+                db.rawQuery("SELECT task_id FROM reply_task WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?", args).use {
+                    if (!it.moveToFirst()) fail(DataError.NOT_FOUND)
+                }
+                db.rawQuery("SELECT message_id FROM reply_target WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? ORDER BY target_index", args).use {
+                    while (it.moveToNext()) ids.add(it.getString(0))
+                }
+                if (ids.isEmpty() || ids.size > 30) fail(DataError.INVALID_EVIDENCE)
+                val scopeArgs = args.copyOfRange(0, 4)
+                val placeholders = ids.joinToString(",") { "?" }
+                val targetRows = mutableListOf<Long>()
+                db.rawQuery("SELECT id FROM message WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND stable_message_id IN ($placeholders) ORDER BY id", scopeArgs + ids.toTypedArray()).use {
+                    while (it.moveToNext()) targetRows.add(it.getLong(0))
+                }
+                if (targetRows.size != ids.size) fail(DataError.INVALID_EVIDENCE)
+                val current = mutableListOf<MessageEvidence>()
+                db.rawQuery("""SELECT * FROM message WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?
+                    AND id BETWEEN ? AND ? AND (direction='TIME' OR stable_message_id IN ($placeholders)) ORDER BY id""",
+                    scopeArgs + arrayOf(targetRows.first().toString(), targetRows.last().toString()) + ids.toTypedArray()).use {
+                    while (it.moveToNext()) current.add(messageOf(it))
+                }
+                val past = recentBackground(db, scope, targetRows.first(), 30 - ids.size)
+                val result = contextOf(past, current, ids)
+                db.setTransactionSuccessful()
+                return result
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    private fun recentBackground(db: SQLiteDatabase, scope: ConversationScope, before: Long, count: Int): List<MessageEvidence> {
+        if (count == 0) return emptyList()
+        val rows = mutableListOf<MessageEvidence>()
+        var boundary = before
+        var qualified = 0
+        var done = false
+        while (!done) {
+            var fetched = 0
+            db.rawQuery("""SELECT * FROM message WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?
+                AND id < ? ORDER BY id DESC LIMIT 32""",
+                arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, boundary.toString())).use {
+                while (it.moveToNext()) {
+                    fetched++
+                    boundary = it.getLong(it.getColumnIndexOrThrow("id"))
+                    val row = messageOf(it)
+                    val admitted = row.direction != Direction.UNKNOWN && row.qualifiedText() != null
+                    val next = rows.lastOrNull()
+                    rows.add(row)
+                    if (qualified >= count && (!admitted || row.direction != Direction.TIME ||
+                            next?.observationId != row.observationId || next.rowIndex != row.rowIndex + 1)) {
+                        done = true
+                        break
+                    }
+                    if (admitted) qualified++
+                }
+            }
+            if (fetched < 32) done = true
+        }
+        return rows.asReversed()
+    }
+
+    private fun messageOf(row: android.database.Cursor): MessageEvidence {
+        fun column(name: String) = row.getColumnIndexOrThrow(name)
+        fun text(name: String) = row.getString(column(name))
+        fun nullableText(name: String) = column(name).let { if (row.isNull(it)) null else row.getString(it) }
+        return MessageEvidence(
+            text("observation_id"), row.getInt(column("row_index")), text("visual_identity"),
+            text("content_revision"), nullableText("stable_message_id"), Direction.valueOf(text("direction")),
+            text("direction_evidence"), Kind.valueOf(text("kind")), Quality.valueOf(text("quality")),
+            nullableText("raw_text"), nullableText("text_projection"), row.getLong(column("observed_at")),
+            column("message_at").let { if (row.isNull(it)) null else row.getLong(it) },
+            ProjectionCoverage.valueOf(text("projection_coverage")),
+            column("projection_confidence").let { if (row.isNull(it)) null else row.getFloat(it) }
+        )
+    }
+
     private fun fail(code: DataError): Nothing = throw ConversationDataException(code)
 
     private fun contextOf(
