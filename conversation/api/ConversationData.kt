@@ -559,14 +559,10 @@ class ConversationData private constructor(private val context: Context) :
                         db.rawQuery("SELECT 1 FROM visit_checkpoint WHERE owner='private-messages' AND platform=? AND contact_id=? AND task_id=? LIMIT 1",
                             arrayOf(scope.platform, scope.contactId, visitId)).use { it.moveToFirst() }
                     if (privateVisit) {
-                        db.execSQL("INSERT OR IGNORE INTO private_reply_ledger(platform,account_id,contact_id,conversation_id,reply_count,image_sent,interception_enabled) VALUES(?,?,?,?,1,0,0)", scopeArgs)
-                        // Only increment an existing ledger; a newly inserted ledger already counts this task.
-                        db.rawQuery("SELECT changes()", emptyArray<String>()).use {
-                            check(it.moveToFirst())
-                            if (it.getInt(0) == 0) {
-                                db.execSQL("UPDATE private_reply_ledger SET reply_count=MIN(reply_count+1,2147483647) WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", scopeArgs)
-                            }
-                        }
+                        db.execSQL("""INSERT INTO private_reply_ledger(platform,account_id,contact_id,conversation_id,reply_count,image_sent,interception_enabled)
+                            VALUES(?,?,?,?,1,0,0)
+                            ON CONFLICT(platform,account_id,contact_id,conversation_id)
+                            DO UPDATE SET reply_count=MIN(reply_count+1,2147483647)""", scopeArgs)
                     }
                 }
                 db.setTransactionSuccessful()
