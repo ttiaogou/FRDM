@@ -21,7 +21,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 public final class Smoke extends Instrumentation {
-    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    private boolean resume;
+    @Override public void onCreate(Bundle args) { super.onCreate(args); resume = "resume".equals(args.getString("phase")); start(); }
     private static void check(boolean ok, String label) {
         if (!ok) throw new AssertionError(label);
     }
@@ -34,6 +35,18 @@ public final class Smoke extends Instrumentation {
     private static SQLiteDatabase open(File file, byte[] key) {
         return SQLiteDatabase.openOrCreateDatabase(file, key.clone(), null, db -> {});
     }
+    private static byte[] unwrap(AtomicFile wrapped, String alias, byte[] aad) throws Exception {
+        byte[] persisted = wrapped.readFully();
+        check(persisted.length == 61 && persisted[0] == 1, "key envelope");
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        SecretKey secret = (SecretKey) store.getKey(alias, null);
+        if (secret == null) throw new java.security.InvalidKeyException("missing wrapping key");
+        Cipher decrypt = Cipher.getInstance("AES/GCM/NoPadding");
+        decrypt.init(Cipher.DECRYPT_MODE, secret, new GCMParameterSpec(128, persisted, 1, 12));
+        decrypt.updateAAD(aad);
+        return decrypt.doFinal(persisted, 13, 48);
+    }
     @Override public void onStart() {
         Bundle out = new Bundle();
         StringBuilder evidence = new StringBuilder();
@@ -42,11 +55,54 @@ public final class Smoke extends Instrumentation {
         try {
             evidence.append("api=").append(Build.VERSION.SDK_INT).append(" abi=").append(Build.SUPPORTED_ABIS[0]).append('\n');
             System.loadLibrary("sqlcipher"); evidence.append("native_load=PASS\n");
-            File file = File.createTempFile("rt01-", ".db", getTargetContext().getNoBackupFilesDir());
+            File file = new File(getTargetContext().getNoBackupFilesDir(), "rt01-key-smoke.db");
             // Isolated synthetic key fixture; no production storage or compatibility path.
             String alias = "rt01.experiment." + file.getName();
             byte[] aad = "rt01/database-key/v1".getBytes(StandardCharsets.UTF_8);
             AtomicFile wrapped = new AtomicFile(new File(file.getPath() + ".key"));
+            if (resume) {
+                check(file.isFile(), "existing database required");
+                byte[] recovered = unwrap(wrapped, alias, aad);
+                try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getAbsolutePath(), recovered, null,
+                        SQLiteDatabase.OPEN_READONLY, ignored -> {}, null)) {
+                    check("synthetic-committed".equals(scalar(db, "SELECT state FROM task WHERE id=1")), "restart state");
+                    check("1".equals(scalar(db, "SELECT count(*) FROM receipt")), "restart receipt");
+                } finally { Arrays.fill(recovered, (byte) 0); }
+                byte[] before = Files.readAllBytes(file.toPath());
+                byte[] envelope = wrapped.readFully();
+                byte[] tampered = envelope.clone();
+                tampered[60] ^= 1;
+                Files.write(wrapped.getBaseFile().toPath(), tampered);
+                boolean rejected = false;
+                try { byte[] unexpected = unwrap(wrapped, alias, aad); Arrays.fill(unexpected, (byte) 0); }
+                catch (javax.crypto.AEADBadTagException expected) { rejected = true; }
+                finally { Files.write(wrapped.getBaseFile().toPath(), envelope); }
+                check(rejected, "tampered envelope rejected");
+                wrapped.delete();
+                rejected = false;
+                try { byte[] unexpected = unwrap(wrapped, alias, aad); Arrays.fill(unexpected, (byte) 0); }
+                catch (java.io.FileNotFoundException expected) { rejected = true; }
+                finally { Files.write(wrapped.getBaseFile().toPath(), envelope); }
+                check(rejected, "missing envelope rejected");
+                recovered = unwrap(wrapped, alias, aad);
+                try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getAbsolutePath(), recovered, null,
+                        SQLiteDatabase.OPEN_READONLY, ignored -> {}, null)) {
+                    check("1".equals(scalar(db, "SELECT count(*) FROM receipt")), "receipt after restored fixture");
+                } finally { Arrays.fill(recovered, (byte) 0); }
+                KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+                store.load(null);
+                store.deleteEntry(alias);
+                rejected = false;
+                try { byte[] unexpected = unwrap(wrapped, alias, aad); Arrays.fill(unexpected, (byte) 0); }
+                catch (java.security.InvalidKeyException expected) { rejected = true; }
+                check(rejected && !store.containsAlias(alias), "missing alias rejected without regeneration");
+                check(Arrays.equals(before, Files.readAllBytes(file.toPath())), "database unchanged after rejection");
+                out.putString("stream", evidence + "pid=" + android.os.Process.myPid()
+                        + "\nrestart=PASS tamper=PASS missing_envelope=PASS missing_alias=PASS unchanged_file=PASS\nRT01_KEY_RESUME_OK\n");
+                finish(Activity.RESULT_OK, out);
+                return;
+            }
+            check(!file.exists() && !wrapped.getBaseFile().exists(), "fresh experiment fixture required");
             KeyGenerator generator = KeyGenerator.getInstance("AES", "AndroidKeyStore");
             generator.init(new KeyGenParameterSpec.Builder(alias,
                     KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
@@ -75,13 +131,7 @@ public final class Smoke extends Instrumentation {
             }
             byte[] persisted = wrapped.readFully();
             check(Arrays.equals(envelope, persisted), "wrapped key persistence");
-            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-            store.load(null);
-            Cipher decrypt = Cipher.getInstance("AES/GCM/NoPadding");
-            decrypt.init(Cipher.DECRYPT_MODE, (SecretKey) store.getKey(alias, null),
-                    new GCMParameterSpec(128, persisted, 1, 12));
-            decrypt.updateAAD(aad);
-            byte[] recovered = decrypt.doFinal(persisted, 13, 48);
+            byte[] recovered = unwrap(wrapped, alias, aad);
             try {
                 check(Arrays.equals(key, recovered), "wrapped key round trip");
                 Arrays.fill(key, (byte) 0);
@@ -140,7 +190,7 @@ public final class Smoke extends Instrumentation {
             }
             evidence.append("wrong_key=PASS unchanged_file=PASS correct_key_reopen=PASS\n");
             Arrays.fill(wrong, (byte)0);
-            out.putString("stream", evidence + "RT01_SMOKE_OK\n");
+            out.putString("stream", evidence + "pid=" + android.os.Process.myPid() + "\nRT01_SMOKE_OK\n");
             finish(Activity.RESULT_OK, out);
         } catch (Throwable failure) {
             out.putString("stream", evidence + "RT01_SMOKE_FAIL\n" + android.util.Log.getStackTraceString(failure));
