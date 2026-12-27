@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - experiment/rt01-06-03-01-production-dependency-20261227
   workflow_dispatch:
 
 permissions:
