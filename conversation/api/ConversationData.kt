@@ -522,6 +522,64 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
+    override fun recordSent(scope: ConversationScope, taskId: String, index: Int, dispatchId: String) {
+        requireId(dispatchId)
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
+                val visitId = db.rawQuery("SELECT visit_id FROM reply_task WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?", args).use {
+                    if (!it.moveToFirst()) fail(DataError.NOT_FOUND)
+                    it.getString(0)
+                }
+                val alreadyConfirmed = db.rawQuery("SELECT state,receipt_id FROM reply_segment WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND segment_index=?", args + index.toString()).use {
+                    if (!it.moveToFirst()) fail(DataError.INVALID_EVIDENCE)
+                    if (it.getString(0) == SegmentState.CONFIRMED.name) {
+                        if (it.getString(1) != dispatchId) fail(DataError.CONFLICT)
+                        true
+                    } else false
+                }
+                if (!alreadyConfirmed) {
+                    val scopeArgs = args.copyOfRange(0, 4)
+                    db.rawQuery("SELECT 1 FROM reply_segment WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND receipt_id=? LIMIT 1", scopeArgs + dispatchId).use {
+                        if (it.moveToFirst()) fail(DataError.CONFLICT)
+                    }
+                    db.execSQL("UPDATE reply_segment SET state='CONFIRMED',dispatch_id=?,receipt_id=?,original_text=NULL WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND segment_index=?",
+                        arrayOf(dispatchId, dispatchId, *args, index))
+                    val remaining = db.rawQuery("SELECT 1 FROM reply_segment WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND state!='CONFIRMED' LIMIT 1", args).use { it.moveToFirst() }
+                    val status = if (!remaining) TaskState.COMPLETED else {
+                        val unknown = db.rawQuery("SELECT 1 FROM reply_segment WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND state='SEND_UNKNOWN' LIMIT 1", args).use { it.moveToFirst() }
+                        if (unknown) TaskState.SEND_UNKNOWN else TaskState.PENDING
+                    }
+                    db.execSQL("UPDATE reply_task SET state=?,updated_at=? WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?",
+                        arrayOf(status.name, System.currentTimeMillis(), *args))
+                    val privateVisit = status == TaskState.COMPLETED &&
+                        scope.accountId == ConversationScope.LOCAL_PARTITION &&
+                        db.rawQuery("SELECT 1 FROM visit_checkpoint WHERE owner='private-messages' AND platform=? AND contact_id=? AND task_id=? LIMIT 1",
+                            arrayOf(scope.platform, scope.contactId, visitId)).use { it.moveToFirst() }
+                    if (privateVisit) {
+                        db.execSQL("INSERT OR IGNORE INTO private_reply_ledger(platform,account_id,contact_id,conversation_id,reply_count,image_sent,interception_enabled) VALUES(?,?,?,?,1,0,0)", scopeArgs)
+                        // Only increment an existing ledger; a newly inserted ledger already counts this task.
+                        db.rawQuery("SELECT changes()", emptyArray<String>()).use {
+                            check(it.moveToFirst())
+                            if (it.getInt(0) == 0) {
+                                db.execSQL("UPDATE private_reply_ledger SET reply_count=MIN(reply_count+1,2147483647) WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", scopeArgs)
+                            }
+                        }
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
     override fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage> {
         try {
             val db = database
