@@ -4,13 +4,38 @@ name: Freedom Android Build
 on:
   push:
     branches:
-      - main
+      - verify/rt01-06-09-02-20261227
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  candidate-retirement-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify fixed candidate source tree and retired paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=9d2cdec2131e08beebc10205764fb0310c8948da
+          echo "candidate=$candidate"
+          test "$(git rev-parse HEAD^)" = "$candidate"
+          test "$(git diff --name-only "$candidate" HEAD)" = ".github/workflows/android-build.yml"
+          test "$(git rev-parse "$candidate:conversation/api/ConversationData.kt")" = "690dcff539014d4a7fffca10734b55cdda179681"
+          test -z "$(git ls-tree -r --name-only "$candidate" -- conversation/storage)"
+          test "$(git ls-tree -r --name-only "$candidate" | wc -l)" = 199
+          git ls-tree -r --name-only "$candidate" -- conversation
+          pattern='ConversationState|EncryptedConversationStorage|ConversationStorage|ConversationCodec|HistoricalSendReceipts|ContactIdentity|PrivateReplyLedger|reservedTargets|sameKey|historicalReceipts|MAX_BYTES|conversation[./]v2|com\.freedom\.conversation\.storage|conversation/storage'
+          rc=0
+          git grep -n -I -E "$pattern" "$candidate" -- . ':!docs/**' ':!AGENTS.md' || rc=$?
+          test "$rc" = 1
+          test "$(git grep -F 'getByName("main").java.srcDirs("api")' "$candidate" -- conversation/build.gradle.kts | wc -l)" = 1
+          git grep -n -E 'ConversationData\.forProcess|ConversationVisits|ConversationReplies|PrivateReplyFollowUps' "$candidate" -- accessibility business transactions
+          echo "PASS: exact candidate tree, retired directory and consumers"
   choose-build-targets:
     runs-on: ubuntu-latest
     outputs:
@@ -100,6 +125,23 @@ jobs:
             tasks+=( :ocr-plugin:assembleDebug )
           fi
           gradle --no-daemon --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" "${tasks[@]}"
+      - name: Verify packaged SQLCipher native libraries
+        if: matrix.target != 'ocr'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile
+          apk = 'app/build/outputs/apk/debug/app-debug.apk'
+          with zipfile.ZipFile(apk) as z:
+              entries = [i for i in z.infolist() if i.filename.endswith('/libsqlcipher.so')]
+              assert entries, 'SQLCipher native library missing from actual app APK'
+              for item in entries:
+                  print(f'{item.filename} size={item.file_size} compressed={item.compress_size}')
+              print('SQLCipher ABI set:', ','.join(sorted(i.filename.split('/')[1] for i in entries)))
+          PY
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -c -P 16 4 app/build/outputs/apk/debug/app-debug.apk
+          echo "PASS: APK 16KB ZIP alignment"
       - name: Verify app graph does not include OCR SDK/model preparation
         shell: bash
         run: |
