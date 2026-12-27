@@ -85,11 +85,6 @@ data class VisitCheckpoint(
         contactId?.let(::requireId)
     }
 
-
-    internal fun sameKey(other: VisitCheckpoint) =
-        owner == other.owner &&
-            platform == other.platform &&
-            taskId == other.taskId
 }
 
 enum class Direction { INCOMING, OUTGOING, UNKNOWN, TIME }
@@ -224,10 +219,6 @@ class ReplyTask internal constructor(
     val rejectedTargetIds = immutable(rejectedTargetIds)
     val safetyTerminal: Boolean get() =
         generation in setOf(Generation.INPUT_REJECTED, Generation.SAFETY_REJECTED)
-    internal val reservedTargets: List<BaselineRow> get() =
-        if (generation == Generation.INPUT_REJECTED)
-            request.replyTargets.filter { it.messageId in rejectedTargetIds }
-        else request.replyTargets
 }
 
 

@@ -13,7 +13,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     sourceSets {
-        getByName("main").java.srcDirs("api", "storage")
+        getByName("main").java.srcDirs("api")
         getByName("test").java.srcDirs("test")
     }
 }
