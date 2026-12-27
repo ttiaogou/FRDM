@@ -417,7 +417,7 @@ class ConversationData private constructor(private val context: Context) :
                 expireHistory(db, scope, at)
                 ensureHistory(db, scope, at)
                 evidence.forEach { insertMessage(db, scope, it) }
-                trimHistory(db)
+                trimHistory(db, scope, at)
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
@@ -468,9 +468,24 @@ class ConversationData private constructor(private val context: Context) :
                 AND m.conversation_id=conversation_history.conversation_id)""", args)
     }
 
-    private fun trimHistory(db: SQLiteDatabase) {
+    private fun trimHistory(db: SQLiteDatabase, scope: ConversationScope, at: Long) {
         var excess = db.rawQuery("SELECT COUNT(*) FROM message", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) } - MAX_MESSAGES
         var histories = db.rawQuery("SELECT COUNT(*) FROM conversation_history", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) }
+        if (excess <= 0 && histories <= MAX_CONVERSATIONS) return
+        // Release expired tasks before evaluating protected history at capacity pressure.
+        expireTasks(db, null, at)
+        // The current scope was expired before insertion; do not expire its new rows again.
+        val expired = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, (at - RETENTION_MS).toString())
+        db.execSQL("""DELETE FROM message WHERE NOT (platform=? AND account_id=? AND contact_id=? AND conversation_id=?)
+            AND EXISTS (SELECT 1 FROM conversation_history h WHERE h.platform=message.platform AND h.account_id=message.account_id
+                AND h.contact_id=message.contact_id AND h.conversation_id=message.conversation_id AND h.first_recorded_at<=?)
+            AND NOT ${generationInput(true)}""", expired)
+        db.execSQL("""DELETE FROM conversation_history WHERE NOT (platform=? AND account_id=? AND contact_id=? AND conversation_id=?)
+            AND first_recorded_at<=? AND NOT EXISTS (SELECT 1 FROM message m WHERE m.platform=conversation_history.platform
+                AND m.account_id=conversation_history.account_id AND m.contact_id=conversation_history.contact_id
+                AND m.conversation_id=conversation_history.conversation_id)""", expired)
+        excess = db.rawQuery("SELECT COUNT(*) FROM message", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) } - MAX_MESSAGES
+        histories = db.rawQuery("SELECT COUNT(*) FROM conversation_history", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) }
         if (excess <= 0 && histories <= MAX_CONVERSATIONS) return
         val protected = generationInput(false)
         db.rawQuery("SELECT platform,account_id,contact_id,conversation_id FROM conversation_history ORDER BY first_recorded_at,rowid", emptyArray<String>()).use { h ->
@@ -580,7 +595,7 @@ class ConversationData private constructor(private val context: Context) :
                         if (!it.moveToFirst()) fail(DataError.INVALID_EVIDENCE)
                     }
                 }
-                trimHistory(db)
+                trimHistory(db, scope, at)
                 val result = task to contextOf(background, observed, ids)
                 db.setTransactionSuccessful()
                 return result
