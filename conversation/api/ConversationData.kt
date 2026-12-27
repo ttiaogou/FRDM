@@ -460,13 +460,12 @@ class ConversationData private constructor(private val context: Context) :
         expireTasks(db, scope, at)
         val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, (at - RETENTION_MS).toString())
         db.execSQL("""DELETE FROM message WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?
-            AND EXISTS (SELECT 1 FROM conversation_history h WHERE h.platform=message.platform AND h.account_id=message.account_id
-                AND h.contact_id=message.contact_id AND h.conversation_id=message.conversation_id AND h.first_recorded_at<=?)
+            AND observed_at<=?
             AND NOT ${generationInput(true)}""", args)
         db.execSQL("""DELETE FROM conversation_history WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?
-            AND first_recorded_at<=? AND NOT EXISTS (SELECT 1 FROM message m WHERE m.platform=conversation_history.platform
+            AND NOT EXISTS (SELECT 1 FROM message m WHERE m.platform=conversation_history.platform
                 AND m.account_id=conversation_history.account_id AND m.contact_id=conversation_history.contact_id
-                AND m.conversation_id=conversation_history.conversation_id)""", args)
+                AND m.conversation_id=conversation_history.conversation_id)""", args.copyOfRange(0, 4))
     }
 
     private fun trimHistory(db: SQLiteDatabase, scope: ConversationScope, at: Long) {
@@ -478,13 +477,12 @@ class ConversationData private constructor(private val context: Context) :
         // The current scope was expired before insertion; do not expire its new rows again.
         val expired = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, (at - RETENTION_MS).toString())
         db.execSQL("""DELETE FROM message WHERE NOT (platform=? AND account_id=? AND contact_id=? AND conversation_id=?)
-            AND EXISTS (SELECT 1 FROM conversation_history h WHERE h.platform=message.platform AND h.account_id=message.account_id
-                AND h.contact_id=message.contact_id AND h.conversation_id=message.conversation_id AND h.first_recorded_at<=?)
+            AND observed_at<=?
             AND NOT ${generationInput(true)}""", expired)
         db.execSQL("""DELETE FROM conversation_history WHERE NOT (platform=? AND account_id=? AND contact_id=? AND conversation_id=?)
-            AND first_recorded_at<=? AND NOT EXISTS (SELECT 1 FROM message m WHERE m.platform=conversation_history.platform
+            AND NOT EXISTS (SELECT 1 FROM message m WHERE m.platform=conversation_history.platform
                 AND m.account_id=conversation_history.account_id AND m.contact_id=conversation_history.contact_id
-                AND m.conversation_id=conversation_history.conversation_id)""", expired)
+                AND m.conversation_id=conversation_history.conversation_id)""", expired.copyOfRange(0, 4))
         excess = db.rawQuery("SELECT COUNT(*) FROM message", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) } - MAX_MESSAGES
         histories = db.rawQuery("SELECT COUNT(*) FROM conversation_history", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) }
         if (excess <= 0 && histories <= MAX_CONVERSATIONS) return
