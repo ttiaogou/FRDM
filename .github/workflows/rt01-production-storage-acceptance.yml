@@ -1,0 +1,65 @@
+name: RT01 Production Storage Acceptance
+on:
+  push:
+    branches:
+      - experiment/rt01-06-08-05-r3-r2-validation-20261227
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/rt01-06-08-05-r3-r2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Verify production blobs and compile actual sources
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          echo "commit=$GITHUB_SHA" | tee evidence/commit.txt
+          git -C ../.. rev-parse HEAD | tee -a evidence/commit.txt
+          test "$(git -C ../.. rev-parse HEAD:conversation/api/ConversationData.kt)" = "84975c482c9bbafd4d16551210bafa19c25e2d9d"
+          test "$(git -C ../.. rev-parse HEAD:conversation/api/ConversationModels.kt)" = "489c819a1a281ae246ae215c4589a3083d5897c4"
+          git -C ../.. ls-tree -r HEAD conversation | tee evidence/production-tree.txt
+          git -C ../.. diff --exit-code 088e8648797e475c38da05ee9ff0fee73b6235a3 HEAD -- conversation
+          gradle --version | tee evidence/gradle.txt
+          gradle --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath | tee evidence/dependencies.txt
+          gradle --no-daemon --console=plain :app:assembleDebug 2>&1 | tee evidence/build.txt
+          cp app/build/outputs/apk/debug/*.apk evidence/acceptance.apk
+          sha256sum evidence/acceptance.apk | tee evidence/apk.sha256
+      - name: Enable KVM permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android API 35 actual production T01-T11
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: experiments/rt01-06-08-05-r3-r2
+          script: bash smoke.sh
+      - name: Upload actual experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rt01-r3-r2-production-evidence
+          path: experiments/rt01-06-08-05-r3-r2/evidence/
+          if-no-files-found: warn
+          retention-days: 7
