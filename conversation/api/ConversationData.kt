@@ -278,6 +278,99 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
+    override fun savePrivateImageEvidence(scope: ConversationScope, checkpoint: String): Boolean {
+        require(checkpoint.isNotBlank() && checkpoint.length <= 512)
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId)
+                val saved = db.rawQuery("SELECT image_attempt FROM private_reply_ledger WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", args).use {
+                    if (!it.moveToFirst()) false
+                    else if (!it.isNull(0)) it.getString(0) == checkpoint
+                    else {
+                        db.execSQL("UPDATE private_reply_ledger SET image_attempt=? WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?",
+                            arrayOf(checkpoint, *args))
+                        true
+                    }
+                }
+                db.setTransactionSuccessful()
+                return saved
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    override fun clearPrivateImageEvidence(scope: ConversationScope, checkpoint: String): Boolean {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId)
+                val cleared = db.rawQuery("SELECT image_sent,image_attempt FROM private_reply_ledger WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", args).use {
+                    when {
+                        !it.moveToFirst() || it.getInt(0) != 0 -> false
+                        it.isNull(1) -> true
+                        it.getString(1) != checkpoint -> false
+                        else -> {
+                            db.execSQL("UPDATE private_reply_ledger SET image_attempt=NULL WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", args)
+                            true
+                        }
+                    }
+                }
+                db.setTransactionSuccessful()
+                return cleared
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    override fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String?): Boolean {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId)
+                val completed = db.rawQuery("SELECT image_sent,interception_enabled,image_attempt FROM private_reply_ledger WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", args).use {
+                    when {
+                        !it.moveToFirst() -> false
+                        it.getInt(if (image) 0 else 1) != 0 -> true
+                        image -> {
+                            if (checkpoint == null || it.isNull(2) || it.getString(2) != checkpoint) false
+                            else {
+                                db.execSQL("UPDATE private_reply_ledger SET image_sent=1,image_attempt=NULL WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", args)
+                                true
+                            }
+                        }
+                        checkpoint != null -> false
+                        else -> {
+                            db.execSQL("UPDATE private_reply_ledger SET interception_enabled=1 WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", args)
+                            true
+                        }
+                    }
+                }
+                db.setTransactionSuccessful()
+                return completed
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
     override fun privateReplyProgress(scope: ConversationScope): PrivateReplyFollowUps.Progress {
         try {
             return database.rawQuery("""SELECT reply_count,image_sent,interception_enabled,image_attempt
