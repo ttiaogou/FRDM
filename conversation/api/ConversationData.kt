@@ -286,6 +286,13 @@ class ConversationData private constructor(private val context: Context) :
                     db.execSQL("INSERT INTO reply_target(platform,account_id,contact_id,conversation_id,task_id,target_index,message_id,revision) VALUES(?,?,?,?,?,?,?,?)",
                         arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId, index, target.messageId, target.revision))
                 }
+                // Every selected identity must actually have been persisted in this scope.
+                request.replyTargets.forEach { target ->
+                    db.rawQuery("SELECT 1 FROM message WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND stable_message_id=?",
+                        arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, target.messageId)).use {
+                        if (!it.moveToFirst()) fail(DataError.INVALID_EVIDENCE)
+                    }
+                }
                 val result = task to contextOf(background, observed, ids)
                 db.setTransactionSuccessful()
                 return result
@@ -390,6 +397,11 @@ class ConversationData private constructor(private val context: Context) :
                 }
                 val at = System.currentTimeMillis()
                 val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
+                // Preserve the former persisted generation invariants for this task only.
+                if (task.rejectedTargetIds.isNotEmpty() ||
+                    generation == ReplyTask.Generation.INPUT_REJECTED ||
+                    generation == ReplyTask.Generation.SAFETY_REJECTED ||
+                    (generation != null && hashes.isEmpty())) fail(DataError.STORAGE_FAILED)
                 val prepared = hashes.mapIndexed { index, hash ->
                     ReplySegment(index, hash, SegmentState.PREPARED, originalText = segments[index])
                 }
