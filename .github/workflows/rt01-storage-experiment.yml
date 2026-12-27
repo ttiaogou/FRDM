@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - experiment/rt01-05-04-r1-03-performance-20261226
+      - experiment/rt01-05-04-r1-04-key-protection-20261226
   workflow_dispatch:
 permissions:
   contents: read
