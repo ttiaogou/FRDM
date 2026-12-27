@@ -7,9 +7,9 @@ adb shell getprop ro.product.cpu.abi | tee evidence/android-abi.txt
 adb shell getconf PAGE_SIZE | tee evidence/android-page-size.txt
 adb install -r evidence/acceptance.apk | tee evidence/install.txt
 adb shell pm clear "$pkg" | tee evidence/clear.txt
-adb shell am instrument -w -e mode initial "$runner" 2>&1 | tee evidence/initial.txt
+adb shell am instrument -w -r -e mode initial "$runner" 2>&1 | tee evidence/initial.txt
 adb shell am force-stop "$pkg"
-adb shell am instrument -w -e mode reopen "$runner" 2>&1 | tee evidence/reopen.txt
+adb shell am instrument -w -r -e mode reopen "$runner" 2>&1 | tee evidence/reopen.txt
 adb logcat -d -t 1500 > evidence/logcat.txt
 python3 - <<'PY'
 import re,pathlib
