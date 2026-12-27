@@ -197,6 +197,25 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
+    override fun pendingVisits(owner: String, platform: String): List<VisitCheckpoint> {
+        listOf(owner, platform).forEach(::requireId)
+        try {
+            val visits = mutableListOf<VisitCheckpoint>()
+            database.rawQuery("""SELECT task_id,name_key,row_key,contact_id FROM visit_checkpoint
+                WHERE owner=? AND platform=? ORDER BY rowid""", arrayOf(owner, platform)).use {
+                while (it.moveToNext()) {
+                    visits.add(VisitCheckpoint(owner, platform, it.getString(0), it.getString(1),
+                        it.getString(2), if (it.isNull(3)) null else it.getString(3)))
+                }
+            }
+            return immutable(visits)
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
     override fun recordAppended(scope: ConversationScope, evidence: List<MessageEvidence>) {
         if (evidence.isEmpty()) return
         try {
