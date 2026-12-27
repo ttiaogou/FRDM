@@ -440,7 +440,21 @@ class ConversationData private constructor(private val context: Context) :
                 AND s.contact_id=t.contact_id AND s.conversation_id=t.conversation_id AND s.task_id=t.task_id))
     """.trimIndent()
 
+    private fun expireTasks(db: SQLiteDatabase, scope: ConversationScope, at: Long) {
+        db.execSQL("""DELETE FROM reply_task
+            WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND updated_at<=?
+            AND (state='COMPLETED' OR (state='PENDING' AND NOT EXISTS (
+                SELECT 1 FROM reply_segment s WHERE s.platform=reply_task.platform AND s.account_id=reply_task.account_id
+                AND s.contact_id=reply_task.contact_id AND s.conversation_id=reply_task.conversation_id
+                AND s.task_id=reply_task.task_id AND s.state='CONFIRMED')))
+            AND NOT EXISTS (SELECT 1 FROM visit_checkpoint v WHERE reply_task.account_id=?
+                AND v.platform=reply_task.platform AND v.contact_id=reply_task.contact_id AND v.task_id=reply_task.visit_id)""",
+            arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId,
+                (at - RETENTION_MS).toString(), ConversationScope.LOCAL_PARTITION))
+    }
+
     private fun expireHistory(db: SQLiteDatabase, scope: ConversationScope, at: Long) {
+        expireTasks(db, scope, at)
         val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, (at - RETENTION_MS).toString())
         db.execSQL("""DELETE FROM message WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?
             AND EXISTS (SELECT 1 FROM conversation_history h WHERE h.platform=message.platform AND h.account_id=message.account_id
@@ -579,6 +593,7 @@ class ConversationData private constructor(private val context: Context) :
             val db = database
             db.beginTransactionNonExclusive()
             try {
+                expireTasks(db, scope, System.currentTimeMillis())
                 val task = readTask(db, scope, taskId)
                 db.setTransactionSuccessful()
                 return task
@@ -597,6 +612,7 @@ class ConversationData private constructor(private val context: Context) :
             val db = database
             db.beginTransactionNonExclusive()
             try {
+                expireTasks(db, scope, System.currentTimeMillis())
                 val taskId = db.rawQuery("""SELECT task_id FROM reply_task
                     WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND visit_id=?
                     AND (state='SEND_UNKNOWN' OR (state='PENDING' AND
@@ -656,6 +672,7 @@ class ConversationData private constructor(private val context: Context) :
             val db = database
             db.beginTransaction()
             try {
+                expireTasks(db, scope, System.currentTimeMillis())
                 val task = readTask(db, scope, taskId) ?: fail(DataError.NOT_FOUND)
                 val hashes = segments.map(::hashText)
                 if (task.segments.isNotEmpty()) {
@@ -697,6 +714,7 @@ class ConversationData private constructor(private val context: Context) :
             val db = database
             db.beginTransaction()
             try {
+                expireTasks(db, scope, System.currentTimeMillis())
                 val task = readTask(db, scope, taskId) ?: fail(DataError.NOT_FOUND)
                 val targets = task.request.replyTargets.map { it.messageId }
                 if (task.segments.isNotEmpty() || rejectedTargetIds.isEmpty() ||
@@ -732,6 +750,7 @@ class ConversationData private constructor(private val context: Context) :
             val db = database
             db.beginTransaction()
             try {
+                expireTasks(db, scope, System.currentTimeMillis())
                 val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
                 db.rawQuery("SELECT task_id FROM reply_task WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?", args).use {
                     if (!it.moveToFirst()) fail(DataError.NOT_FOUND)
@@ -764,6 +783,7 @@ class ConversationData private constructor(private val context: Context) :
             val db = database
             db.beginTransaction()
             try {
+                expireTasks(db, scope, System.currentTimeMillis())
                 val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
                 db.rawQuery("SELECT task_id FROM reply_task WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?", args).use {
                     if (!it.moveToFirst()) fail(DataError.NOT_FOUND)
@@ -796,6 +816,7 @@ class ConversationData private constructor(private val context: Context) :
             val db = database
             db.beginTransaction()
             try {
+                expireTasks(db, scope, System.currentTimeMillis())
                 val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
                 val visitId = db.rawQuery("SELECT visit_id FROM reply_task WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?", args).use {
                     if (!it.moveToFirst()) fail(DataError.NOT_FOUND)
