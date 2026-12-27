@@ -376,6 +376,77 @@ class ConversationData private constructor(private val context: Context) :
         }
     }
 
+    override fun prepare(scope: ConversationScope, taskId: String, segments: List<String>, generation: ReplyTask.Generation?): ReplyTask {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val task = readTask(db, scope, taskId) ?: fail(DataError.NOT_FOUND)
+                val hashes = segments.map(::hashText)
+                if (task.segments.isNotEmpty()) {
+                    if (task.segments.map { it.textHash } != hashes || task.generation != generation) fail(DataError.CONFLICT)
+                    db.setTransactionSuccessful()
+                    return task
+                }
+                val at = System.currentTimeMillis()
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
+                val prepared = hashes.mapIndexed { index, hash ->
+                    ReplySegment(index, hash, SegmentState.PREPARED, originalText = segments[index])
+                }
+                db.execSQL("UPDATE reply_task SET generation=?,updated_at=? WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?",
+                    arrayOf(generation?.name, at, *args))
+                prepared.forEach { segment ->
+                    db.execSQL("INSERT INTO reply_segment(platform,account_id,contact_id,conversation_id,task_id,segment_index,text_hash,state,original_text) VALUES(?,?,?,?,?,?,?,?,?)",
+                        arrayOf(*args, segment.index, segment.textHash, segment.state.name, segment.originalText))
+                }
+                val result = ReplyTask(task.request, task.state, task.createdAtMillis, at, prepared, generation, task.rejectedTargetIds)
+                db.setTransactionSuccessful()
+                return result
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
+    override fun rejectGeneration(scope: ConversationScope, taskId: String, generation: ReplyTask.Generation, rejectedTargetIds: List<String>): ReplyTask {
+        try {
+            val db = database
+            db.beginTransaction()
+            try {
+                val task = readTask(db, scope, taskId) ?: fail(DataError.NOT_FOUND)
+                val targets = task.request.replyTargets.map { it.messageId }
+                if (task.segments.isNotEmpty() || rejectedTargetIds.isEmpty() ||
+                    rejectedTargetIds.distinct().size != rejectedTargetIds.size ||
+                    !targets.containsAll(rejectedTargetIds) ||
+                    generation !in setOf(ReplyTask.Generation.INPUT_REJECTED, ReplyTask.Generation.SAFETY_REJECTED))
+                    fail(DataError.INVALID_EVIDENCE)
+                val at = System.currentTimeMillis()
+                val args = arrayOf(scope.platform, scope.accountId, scope.contactId, scope.conversationId, taskId)
+                db.execSQL("UPDATE reply_task SET state=?,generation=?,updated_at=? WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=?",
+                    arrayOf(TaskState.PENDING.name, generation.name, at, *args))
+                val rejected = rejectedTargetIds.toSet()
+                targets.forEach { id ->
+                    db.execSQL("UPDATE reply_target SET rejected=?,reserved=? WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=? AND task_id=? AND message_id=?",
+                        arrayOf(if (id in rejected) 1 else 0,
+                            if (generation != ReplyTask.Generation.INPUT_REJECTED || id in rejected) 1 else 0, *args, id))
+                }
+                val result = ReplyTask(task.request, TaskState.PENDING, task.createdAtMillis, at, task.segments, generation, rejectedTargetIds)
+                db.setTransactionSuccessful()
+                return result
+            } finally {
+                db.endTransaction()
+            }
+        } catch (failure: ConversationDataException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw ConversationDataException(DataError.STORAGE_FAILED).apply { initCause(failure) }
+        }
+    }
+
     override fun taskContext(scope: ConversationScope, taskId: String): List<ContextMessage> {
         try {
             val db = database
