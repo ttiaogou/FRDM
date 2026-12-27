@@ -19,5 +19,7 @@ android {
 }
 
 dependencies {
+    implementation("net.zetetic:sqlcipher-android:4.6.1")
+    implementation("androidx.sqlite:sqlite:2.2.0")
     testImplementation("junit:junit:4.13.2")
 }
