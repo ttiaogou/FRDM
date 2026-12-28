@@ -1,17 +1,8 @@
 package com.freedom.conversation.api
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.AtomicFile
+import android.database.sqlite.SQLiteDatabase
 import java.io.File
-import java.security.KeyStore
-import java.security.SecureRandom
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
-import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 /** Main business consumes visit data, not reply task state or dispatch receipts. */
 interface ConversationVisits {
@@ -83,7 +74,7 @@ interface PrivateReplyFollowUps {
     fun completePrivateFollowUp(scope: ConversationScope, image: Boolean, checkpoint: String? = null): Boolean
 }
 
-/** Process-owned data boundary. Incremental persistence is supplied by subsequent RT01 units. */
+/** Process-owned data boundary backed by Android native incremental SQLite. */
 class ConversationData private constructor(private val context: Context) :
     ConversationVisits, ConversationReplies, PrivateReplyFollowUps {
     companion object {
@@ -97,83 +88,26 @@ class ConversationData private constructor(private val context: Context) :
     private val database: SQLiteDatabase by lazy { openDatabase(context) }
 
     private fun openDatabase(context: Context): SQLiteDatabase {
-        System.loadLibrary("sqlcipher")
-        val file = File(context.noBackupFilesDir, "conversation.db")
-        val wrapped = AtomicFile(File(context.noBackupFilesDir, "conversation.db.key"))
-        val alias = "freedom.conversation.database"
-        val aad = "com.freedom.conversation/database-key/v1".toByteArray(Charsets.UTF_8)
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val file = File(context.noBackupFilesDir, "conversation-native.db")
         val existing = file.exists()
-        val keyExists = wrapped.baseFile.exists() || File(wrapped.baseFile.path + ".bak").exists()
-        val key = if (existing || keyExists) {
-            check(existing && keyExists) { "Incomplete conversation database/key pair" }
-            val envelope = wrapped.readFully()
-            check(envelope.size == 61 && envelope[0] == 1.toByte()) { "Invalid database key envelope" }
-            val secret = store.getKey(alias, null) as? SecretKey
-                ?: error("Missing conversation database wrapping key")
-            Cipher.getInstance("AES/GCM/NoPadding").run {
-                init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, envelope, 1, 12))
-                updateAAD(aad)
-                doFinal(envelope, 13, 48)
-            }
-        } else {
-            check(!store.containsAlias(alias) &&
-                !File(wrapped.baseFile.path + ".new").exists() &&
-                !File(file.path + "-wal").exists() &&
-                !File(file.path + "-shm").exists() &&
-                !File(file.path + "-journal").exists()) { "Incomplete conversation database initialization" }
-            val secret = KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
-                init(KeyGenParameterSpec.Builder(alias,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setRandomizedEncryptionRequired(true).build())
-                generateKey()
-            }
-            val fresh = ByteArray(32).also { SecureRandom().nextBytes(it) }
-            try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.ENCRYPT_MODE, secret)
-                cipher.updateAAD(aad)
-                val encrypted = cipher.doFinal(fresh)
-                check(cipher.iv.size == 12 && encrypted.size == 48)
-                val envelope = byteArrayOf(1) + cipher.iv + encrypted
-                val output = wrapped.startWrite()
-                try {
-                    output.write(envelope)
-                    wrapped.finishWrite(output)
-                } catch (failure: Exception) {
-                    wrapped.failWrite(output)
-                    throw failure
-                }
-                check(wrapped.readFully().contentEquals(envelope)) { "Database key persistence failed" }
-                fresh
-            } catch (failure: Throwable) {
-                fresh.fill(0)
-                throw failure
-            }
+        val flags = SQLiteDatabase.OPEN_READWRITE or
+            (if (existing) 0 else SQLiteDatabase.CREATE_IF_NECESSARY)
+        val db = SQLiteDatabase.openDatabase(file.absolutePath, null, flags) {
+            throw IllegalStateException("Conversation database corruption")
         }
         try {
-            val flags = SQLiteDatabase.OPEN_READWRITE or
-                (if (existing) 0 else SQLiteDatabase.CREATE_IF_NECESSARY)
-            val db = SQLiteDatabase.openDatabase(file.absolutePath, key, null, flags,
-                { throw IllegalStateException("Conversation database corruption") }, null)
-            try {
-                db.rawQuery("SELECT count(*) FROM sqlite_master", emptyArray<String>()).use {
-                    check(it.moveToFirst())
-                }
-                check(db.enableWriteAheadLogging())
-                db.execSQL("PRAGMA synchronous=FULL")
-                db.setForeignKeyConstraintsEnabled(true)
-                if (!existing) createTables(db)
-                else check(db.version == 1) { "Unsupported conversation database schema" }
-                return db
-            } catch (failure: Throwable) {
-                db.close()
-                throw failure
+            db.rawQuery("SELECT count(*) FROM sqlite_master", emptyArray<String>()).use {
+                check(it.moveToFirst())
             }
-        } finally {
-            key.fill(0)
+            check(db.enableWriteAheadLogging())
+            db.setForeignKeyConstraintsEnabled(true)
+            db.execSQL("PRAGMA synchronous=FULL")
+            if (!existing) createTables(db)
+            else check(db.version == 1) { "Unsupported conversation database schema" }
+            return db
+        } catch (failure: Throwable) {
+            db.close()
+            throw failure
         }
     }
 
@@ -870,10 +804,11 @@ class ConversationData private constructor(private val context: Context) :
                     if (privateVisit) {
                         val exists = db.rawQuery("SELECT 1 FROM private_reply_ledger WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", scopeArgs).use { it.moveToFirst() }
                         if (!exists && db.rawQuery("SELECT COUNT(*) FROM private_reply_ledger", emptyArray<String>()).use { it.moveToFirst(); it.getInt(0) } >= MAX_IDENTITIES) fail(DataError.CAPACITY)
-                        db.execSQL("""INSERT INTO private_reply_ledger(platform,account_id,contact_id,conversation_id,reply_count,image_sent,interception_enabled)
-                            VALUES(?,?,?,?,1,0,0)
-                            ON CONFLICT(platform,account_id,contact_id,conversation_id)
-                            DO UPDATE SET reply_count=MIN(reply_count+1,2147483647)""", scopeArgs)
+                        if (exists) {
+                            db.execSQL("UPDATE private_reply_ledger SET reply_count=MIN(reply_count+1,2147483647) WHERE platform=? AND account_id=? AND contact_id=? AND conversation_id=?", scopeArgs)
+                        } else {
+                            db.execSQL("INSERT INTO private_reply_ledger(platform,account_id,contact_id,conversation_id,reply_count,image_sent,interception_enabled) VALUES(?,?,?,?,1,0,0)", scopeArgs)
+                        }
                     }
                 }
                 db.setTransactionSuccessful()
