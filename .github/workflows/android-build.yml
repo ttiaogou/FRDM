@@ -4,7 +4,7 @@ name: Freedom Android Build
 on:
   push:
     branches:
-      - main
+      - verify/rt01-06-10-01-native-sqlite-20261228
   workflow_dispatch:
 
 permissions:
@@ -109,6 +109,25 @@ jobs:
             echo "Main app task graph unexpectedly includes plugin SDK or model tasks" >&2
             exit 1
           fi
+      - name: Verify native retirement and measure main APK
+        if: matrix.target != 'ocr'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:conversation/api/ConversationData.kt)" = "440680f3811e4ff3b61fb52f05aaa479ff0eac23"
+          gradle --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath | tee app-dependencies.txt
+          if grep -Ei 'net\.zetetic|sqlcipher' app-dependencies.txt; then exit 1; fi
+          python3 - <<'PY'
+          import os, zipfile
+          p = 'app/build/outputs/apk/debug/app-debug.apk'
+          with zipfile.ZipFile(p) as z:
+              libs=[(i.filename,i.file_size,i.compress_size) for i in z.infolist() if i.filename.endswith('.so')]
+              print('APK_BYTES',os.path.getsize(p))
+              print('NATIVE_LIBS',libs)
+              assert not any('sqlcipher' in n.lower() for n in z.namelist())
+              open('app-native-evidence.txt','w').write('APK_BYTES '+str(os.path.getsize(p))+'\nNATIVE_LIBS '+repr(libs)+'\n')
+          PY
+          if git grep -n -i -E 'net\.zetetic|sqlcipher|conversation\.db\.key|freedom\.conversation\.database' 4a825bf7a616568231157d5c0ccfa3eafd8b3996 -- . ':!docs/**' ':!AGENTS.md'; then exit 1; else test "$?" = 1; fi
       - name: Verify paired APK signatures and record delivery evidence
         shell: bash
         env:
@@ -150,6 +169,8 @@ jobs:
           path: |
             ocr-paired-delivery/*.apk
             ocr-paired-delivery/*-evidence.txt
+            app-native-evidence.txt
+            app-dependencies.txt
           if-no-files-found: error
           retention-days: 1
           overwrite: true
