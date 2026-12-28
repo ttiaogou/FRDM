@@ -1,5 +1,15 @@
 # Main 检查点
 
+## RT01-06-10-01 — 原生SQLite直连与SQLCipher完整退役（独立候选，远端实验通过，真机待验）
+
+- 固定基线 `51a027ffb5ebb02f98bc0608c04c864e97255139`；当时 main `fd65af6cd63b174ceac6c13ff44a57504b268494`，基线领先27、落后0。生产提交 `4a825bf7a616568231157d5c0ccfa3eafd8b3996`，ConversationData Blob `440680f3811e4ff3b61fb52f05aaa479ff0eac23`。生产代码/配置2文件净-67，职责文档2增2删；无新增生产文件、迁移、适配层、管理器、双写或回退。
+- 原生 Android SQLiteDatabase 直连 `noBackupFilesDir/conversation-native.db`，保持原有唯一进程所有者、七张业务表（DDL逐字节相同）、四个显式索引、18个业务接口、14个 beginTransaction、17个 endTransaction、19个 setTransactionSuccessful 调用及容量清理函数原样。保持 WAL/FULL、外键及损坏失败边界；API26 不支持 UPSERT，复用原有事务内存在性判断直接 INSERT/UPDATE，未新增读查询，现有计数上限保留。无数据库独立密钥、封装或SQLCipher加载；AI配置独立加密不变。已有加密文件/密钥不主动清除或读取，历史不继承；应用沙箱与系统存储保护不等同于数据库独立加密。
+- 正向/反向/上下游：逐个读取149个源码与构建配置文件，零读取失败，未发现SQLCipher、Zetetic、AndroidX SQLite、旧数据库密钥或快照消费者；宿主 FreedomAccessibilityService.kt:115 原有进程所有者向私聊/招呼访问、消息事务、私聊后续事实直接注入。生产候选与运行实验仅额外存在隔离实验和工作流；APK独立构建提交与生产候选仅差工作流。生产、实验均未合入main。
+- 真实 Android x86_64 4KiB 模拟器：API35 SQLite 3.44.3，T01–T11 11/11 PASS，日志及产物 [run 52229380993](https://github.com/ttiaogou/FRDM/actions/runs/52229380993) / [artifact 18022788412](https://github.com/ttiaogou/FRDM/actions/runs/52229380993/artifacts/18022788412)，进程2486→2737；API26 SQLite 3.18.2，T01–T11 11/11 PASS，日志及产物 [run 52230073689](https://github.com/ttiaogou/FRDM/actions/runs/52230073689) / [artifact 18022929910](https://github.com/ttiaogou/FRDM/actions/runs/52230073689/artifacts/18022929910)，进程4252→4390；两个归档实际下载并核对APK SHA256、断言及版本。T09兼容原生查询计划两种输出格式，仍要求索引命中；T11在实际写入事务连接读取FULL及外键，并增加原生文件头断言。首次API26运行因旧取证脚本getconf不存在在安装前退出；仅改隔离脚本读取/proc/self/smaps，未降低断言。
+- T01 2000消息滚动保护、T02 512会话历史、T03全部受保护回滚、T04过期释放顺序、T05当前及最近消息保护、T06 1024任务、T07 512检查点、T08 8192身份及计数/回执原子性、T09四索引及SQL查询计划、T10跨游标边界裁剪、T11进程重开/完整性/外键/WAL/FULL/原生文件头：两组全部通过。
+- 统一远端构建：首次 run 52229380949 主程序编译成功，后续核销脚本浅克隆无法解析父提交，未上传主程序；修复仅隔离构建工作流 fetch-depth:0。最终 [run 52229695203](https://github.com/ttiaogou/FRDM/actions/runs/52229695203) SUCCESS（app及独立OCR插件均成功），构建提交 `7d804da6a080d3dbc78d4e149a4ace956992fb69`，主程序 [artifact 18023168980](https://github.com/ttiaogou/FRDM/actions/runs/52229695203/artifacts/18023168980) 实际下载核对：3,283,728字节，SHA256 `4d56ab3e1917c7d4c6811b5e692050481b69f388ed89500b8d8686c5faaed8f8`，固定开发签名，APK内.so为0，Gradle运行依赖无SQLCipher/Zetetic/AndroidX SQLite。对比旧 run 52094774170 artifact 17970136784 实际APK 24,989,258字节、4个SQLCipher .so，净减21,705,530字节（86.86%）。
+- 真实手机完整业务长跑、实际延时以及日志完整性仍 NOT_RUN；本记录不进入正式核销索引。建议备份必要配置后干净安装，旧加密数据不继承，未修改main。
+
 ## RT01-06-09-02 — 累计正反向及交叉验收（候选软件通过，真机待验）
 - 固定候选 `9d2cdec2131e08beebc10205764fb0310c8948da`；main `fd65af6cd63b174ceac6c13ff44a57504b268494`，领先26、落后0。三组既有接口及18实现、7表4显式索引、17处事务开启/结束、宿主唯一装配及私聊/招呼/消息事务直接消费者静态交叉核验；全仓反向核销通过。
 - 独立验证提交 `38e0b928a39f85dbd5d3d3a24921b2a565014776` 相较固定候选仅修改临时工作流，实际 [CI 52094774170](https://github.com/ttiaogou/FRDM/actions/runs/52094774170) SUCCESS，4 job 均通过。主APK 24,989,258字节、OCR APK 235,213,868字节；下载两组产物校验ZIP及APK SHA-256一致、配对开发签名一致。主APK四ABI SQLCipher原生库齐全，ZIP及四ABI ELF PT_LOAD均16KB对齐（设备实际16KB运行未测）。
