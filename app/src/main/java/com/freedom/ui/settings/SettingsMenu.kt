@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityManager
 import com.freedom.accessibility.service.FreedomAccessibilityService
+import com.freedom.runtimelog.RuntimeLog
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -375,14 +376,33 @@ class SettingsMenu(
     }
 
     private fun refreshAuthorization() {
+        val component = ComponentName(context, FreedomAccessibilityService::class.java)
+        val deviceFacts = "component=${component.flattenToString()}; sdk=${android.os.Build.VERSION.SDK_INT}; uid=${android.os.Process.myUid()}; build=${android.os.Build.FINGERPRINT}"
         val authorization = runCatching {
             val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
-            val component = ComponentName(context, FreedomAccessibilityService::class.java)
-            manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any {
-                val info = it.resolveInfo.serviceInfo
-                ComponentName(info.packageName, info.name) == component
+            manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).let { services ->
+                val matched = services.any {
+                    val info = it.resolveInfo.serviceInfo
+                    ComponentName(info.packageName, info.name) == component
+                }
+                RuntimeLog.normal("无障碍", "原生服务列表", "$deviceFacts; count=${services.size}; matched=$matched")
+                matched
             }
+        }.onFailure { failure ->
+            RuntimeLog.fault("无障碍", "原生服务列表", "$deviceFacts; exception=${failure.javaClass.name}; message=${failure.message}")
         }.getOrNull()
+        // Read only our own authorization bit for comparison; never use it to drive this switch.
+        val secureAuthorization = runCatching {
+            val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            enabled?.split(':')?.any { ComponentName.unflattenFromString(it) == component }
+        }.onFailure { failure ->
+            RuntimeLog.fault("无障碍", "原生授权记录", "$deviceFacts; exception=${failure.javaClass.name}; message=${failure.message}")
+        }.getOrNull()
+        val connected = FreedomAccessibilityService.isConnected
+        val facts = "$deviceFacts; secureMatched=$secureAuthorization; listMatched=$authorization; connected=$connected"
+        if (secureAuthorization != null && authorization != null && secureAuthorization != authorization)
+            RuntimeLog.fault("无障碍", "原生状态对照", facts)
+        else RuntimeLog.normal("无障碍", "原生状态对照", facts)
         val state = when (authorization) {
             true -> "已授权"
             false -> "未授权"

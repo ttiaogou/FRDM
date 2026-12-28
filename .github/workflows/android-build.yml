@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - test/os01-02-native-status-20261228
   workflow_dispatch:
 
 permissions:

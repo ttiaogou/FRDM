@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
 import android.os.SystemClock
+import com.freedom.runtimelog.RuntimeLog
 import com.freedom.ocr.api.common.PluginInfo
 import com.freedom.ocr.api.IOcrPlugin
 import com.freedom.ocr.api.OcrPluginContract
@@ -185,8 +186,13 @@ internal class OcrPluginHost(
         )
     }
 
-    fun installedVersionCode(packageName: String): Long? =
-        if (isFreedomOcrPackage(packageName)) readOcrPackageRevision(appContext, packageName)?.versionCode else null
+    fun installedVersionCode(packageName: String): Long? {
+        if (!isFreedomOcrPackage(packageName)) return null
+        val revision = readOcrPackageRevision(appContext, packageName)
+        if (revision != null) RuntimeLog.normal("OCR", "原生包信息",
+            "package=$packageName; sdk=${Build.VERSION.SDK_INT}; uid=${android.os.Process.myUid()}; versionCode=${revision.versionCode}; lastUpdateTime=${revision.lastUpdateTime}")
+        return revision?.versionCode
+    }
 
     /** Reuse a verified Binder while its installation and connection remain current. */
     internal fun cachedBindingFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? =
@@ -283,11 +289,23 @@ internal class OcrPluginHost(
                 @Suppress("DEPRECATION")
                 packageManager.getServiceInfo(component, PackageManager.MATCH_DISABLED_COMPONENTS)
             }
-            service.takeIf { isFreedomOcrService(it.packageName, it.name) }
+            service.takeIf { isFreedomOcrService(it.packageName, it.name) }.also { matched ->
+                val facts = "component=${component.flattenToString()}; sdk=${Build.VERSION.SDK_INT}; uid=${android.os.Process.myUid()}; returned=${service.packageName}/${service.name}; enabled=${service.enabled}; appEnabled=${service.applicationInfo.enabled}; exported=${service.exported}; matched=${matched != null}"
+                if (matched == null) RuntimeLog.fault("OCR", "原生服务查询", facts)
+                else RuntimeLog.normal("OCR", "原生服务查询", facts)
+            }
         } catch (failure: PackageManager.NameNotFoundException) {
+            RuntimeLog.fault("OCR", "原生服务查询",
+                "component=${component.flattenToString()}; sdk=${Build.VERSION.SDK_INT}; uid=${android.os.Process.myUid()}; exception=${failure.javaClass.name}; message=${failure.message}")
             null
         } catch (failure: SecurityException) {
+            RuntimeLog.fault("OCR", "原生服务查询",
+                "component=${component.flattenToString()}; sdk=${Build.VERSION.SDK_INT}; uid=${android.os.Process.myUid()}; exception=${failure.javaClass.name}; message=${failure.message}")
             throw OcrPluginUnavailableException("系统拒绝查询 Freedom OCR 固定服务组件", OcrPluginFailureKind.PERMISSION_DENIED, failure)
+        } catch (failure: Exception) {
+            RuntimeLog.fault("OCR", "原生服务查询",
+                "component=${component.flattenToString()}; sdk=${Build.VERSION.SDK_INT}; uid=${android.os.Process.myUid()}; exception=${failure.javaClass.name}; message=${failure.message}")
+            throw failure
         }
     }
 
@@ -432,6 +450,9 @@ internal fun readOcrPackageRevision(
             info.versionCode.toLong()
         }
         OcrPackageRevision(versionCode, info.lastUpdateTime)
+    }.onFailure { failure ->
+        RuntimeLog.fault("OCR", "原生包信息",
+            "package=$packageName; sdk=${Build.VERSION.SDK_INT}; uid=${android.os.Process.myUid()}; exception=${failure.javaClass.name}; message=${failure.message}")
     }.getOrNull()
 
 /** The installed host's signer is the existing companion-plugin trust anchor. */
